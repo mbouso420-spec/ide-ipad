@@ -149,6 +149,7 @@ export function getImageMimeType(fileNameOrPath) {
 }
 
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_GITHUB_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB para fotos de alta resolución en repositorios GitHub
 const SNIFF_BYTES = 8000;
 
 export function uint8ArrayToBase64(bytes) {

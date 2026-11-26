@@ -17,7 +17,7 @@ import {
 import { buildConsoleBridgeScript } from "../js/preview/html/consoleBridge.js";
 import { buildMarkdownPreview } from "../js/preview/markdownPreview.js";
 import { initLivePreviewModal } from "../js/ui/livePreviewModal.js";
-import { isImageFile, getImageMimeType } from "../js/storage/fileImport.js";
+import { isImageFile, getImageMimeType, MAX_IMPORT_FILE_BYTES, MAX_GITHUB_IMAGE_BYTES } from "../js/storage/fileImport.js";
 import { downloadBatchBlobs } from "../js/github/githubService.js";
 import { createGithubLazySync } from "../js/workspace/githubLazySync.js";
 
@@ -794,5 +794,170 @@ describe("HTML Live Preview Images & AppSec Hardening", () => {
     imgCapture.fn({ target: brokenImgEl }); // deduplicated
     assert.equal(posted.filter((m) => m.level === "warn").length, 1);
     assert.match(posted[0].text, /No se pudo cargar la imagen local.*img\/missing\.png/);
+  });
+
+  test("19. MAX_GITHUB_IMAGE_BYTES is 25 MB while MAX_IMPORT_FILE_BYTES stays 5 MB", () => {
+    assert.equal(MAX_IMPORT_FILE_BYTES, 5 * 1024 * 1024);
+    assert.equal(MAX_GITHUB_IMAGE_BYTES, 25 * 1024 * 1024);
+  });
+
+  test("20. livePreviewModal resolves unloaded images on demand via nonce-authenticated action:'resolve-asset' and blocks secrets/non-images", async () => {
+    const origAdd = window.addEventListener;
+    const origRemove = window.removeEventListener;
+    const msgListeners = new Set();
+    window.addEventListener = (type, fn, opts) => {
+      if (type === "message") {
+        msgListeners.add(fn);
+        opts?.signal?.addEventListener?.("abort", () => msgListeners.delete(fn), { once: true });
+      }
+    };
+    window.removeEventListener = (type, fn) => {
+      if (type === "message") msgListeners.delete(fn);
+    };
+
+    document.body.children = [];
+    const dialog = document.createElement("dialog");
+    dialog.id = "preview-dialog";
+    dialog.open = false;
+    dialog.showModal = function () { this.open = true; };
+    dialog.close = function () { this.open = false; };
+    const postedToIframe = [];
+    const iframe = document.createElement("iframe");
+    iframe.id = "preview-iframe";
+    iframe.contentWindow = { postMessage(msg) { postedToIframe.push(msg); } };
+    const consoleList = document.createElement("div");
+    consoleList.id = "preview-console-list";
+    dialog.append(iframe, consoleList);
+    document.body.appendChild(dialog);
+
+    const extraPhoto = { path: "fotos/foto30.jpg", shortName: "foto30.jpg", isBinary: true, contentLoaded: false, blobSha: "sha-f30" };
+    const modal = initLivePreviewModal({
+      bindOpenButton: false,
+      generateBridgeNonce: () => "nonce-on-demand",
+      ensureFileLoaded: async (f) => {
+        if (f.path === "fotos/foto30.jpg") {
+          f.contentLoaded = true;
+          f.base64 = SAMPLE_PNG_B64;
+        }
+      },
+      ensureFilesLoaded: async () => {},
+      getWorkspaceSnapshot: () => ({
+        projectId: "proj-photobook",
+        activeFileId: "index.html",
+        files: [
+          { path: "index.html", shortName: "index.html", content: "<html><body><h1>Album</h1></body></html>" },
+          { path: ".env", content: "SECRET=1" },
+          { path: "data.json", content: '{"a":1}' },
+          extraPhoto
+        ]
+      })
+    });
+
+    try {
+      await modal.openPreview();
+      for (const fn of msgListeners) {
+        fn({
+          origin: "null",
+          source: iframe.contentWindow,
+          data: { source: "studio-ide-preview", nonce: "nonce-on-demand", action: "resolve-asset", requestId: "req-1", ref: "fotos/foto30.jpg", baseDir: "" }
+        });
+        fn({
+          origin: "null",
+          source: iframe.contentWindow,
+          data: { source: "studio-ide-preview", nonce: "nonce-on-demand", action: "resolve-asset", requestId: "req-2", ref: ".env", baseDir: "" }
+        });
+        fn({
+          origin: "null",
+          source: iframe.contentWindow,
+          data: { source: "studio-ide-preview", nonce: "wrong-nonce", action: "resolve-asset", requestId: "req-3", ref: "fotos/foto30.jpg", baseDir: "" }
+        });
+        fn({
+          origin: "null",
+          source: iframe.contentWindow,
+          data: { source: "studio-ide-preview", nonce: "nonce-on-demand", action: "resolve-asset", requestId: "req-4", ref: "data.json", baseDir: "" }
+        });
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      const res1 = postedToIframe.find((m) => m.requestId === "req-1");
+      const res2 = postedToIframe.find((m) => m.requestId === "req-2");
+      const res3 = postedToIframe.find((m) => m.requestId === "req-3");
+      const res4 = postedToIframe.find((m) => m.requestId === "req-4");
+      assert.ok(res1 && res1.dataUrl && res1.dataUrl.startsWith("data:image/jpeg;base64,"));
+      assert.equal(res1.nonce, "nonce-on-demand");
+      assert.equal(res2?.dataUrl, null, ".env must be refused");
+      assert.equal(res3, undefined, "forged nonce must be ignored");
+      assert.equal(res4?.dataUrl, null, "non-image data.json must be refused");
+    } finally {
+      modal.destroy();
+      window.addEventListener = origAdd;
+      window.removeEventListener = origRemove;
+    }
+  });
+
+  test("21. Runtime bridge VM requests unresolved images from parent via nonce-verified postMessage and patches <img> when resolved", () => {
+    const bridgeHtml = buildRuntimeAssetsBridgeScript(
+      "",
+      new Map(),
+      true,
+      () => null,
+      undefined,
+      { bridgeNonce: "nonce-vm-30", hasUnresolvedMedia: true }
+    );
+    const [scriptCode] = extractInlineScripts(bridgeHtml);
+    assert.ok(scriptCode, "Bridge must emit when hasUnresolvedMedia & bridgeNonce are present");
+
+    const posted = [];
+    const msgListeners = [];
+    const parentMock = { postMessage(msg) { posted.push(msg); } };
+    function FakeElem(tagName) {
+      this.nodeType = 1;
+      this.tagName = tagName;
+      this._attrs = Object.create(null);
+      this.style = { setProperty() {} };
+    }
+    FakeElem.prototype.setAttribute = function (k, v) { this._attrs[String(k).toLowerCase()] = String(v); };
+    FakeElem.prototype.getAttribute = function (k) {
+      const low = String(k).toLowerCase();
+      return Object.prototype.hasOwnProperty.call(this._attrs, low) ? this._attrs[low] : null;
+    };
+    FakeElem.prototype.removeAttribute = function (k) { delete this._attrs[String(k).toLowerCase()]; };
+
+    const sandbox = {
+      Object, Array, String, RegExp, Number, Boolean, Math, JSON, Promise, decodeURIComponent,
+      parent: parentMock,
+      Element: FakeElem,
+      document: { hidden: false, readyState: "complete", documentElement: new FakeElem("HTML"), addEventListener() {} },
+      addEventListener(type, fn) { if (type === "message") msgListeners.push(fn); }
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(scriptCode, sandbox);
+    assert.equal(sandbox.bridgeNonce, undefined, "bridgeNonce must stay private in closure");
+
+    const img = new FakeElem("IMG");
+    img.setAttribute("src", "fotos/foto30.jpg");
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].action, "resolve-asset");
+    assert.equal(posted[0].nonce, "nonce-vm-30");
+    assert.equal(posted[0].ref, "fotos/foto30.jpg");
+    assert.equal(img.getAttribute("data-studio-resolving"), "1");
+
+    // Ignored wrong nonce
+    for (const fn of msgListeners) {
+      fn({
+        source: parentMock,
+        data: { source: "studio-ide-repl", action: "asset-resolved", nonce: "bad", requestId: posted[0].requestId, ref: "fotos/foto30.jpg", dataUrl: `data:image/png;base64,${SAMPLE_PNG_B64}` }
+      });
+    }
+    assert.equal(img.getAttribute("src"), "fotos/foto30.jpg");
+
+    // Matching nonce updates src cleanly
+    for (const fn of msgListeners) {
+      fn({
+        source: parentMock,
+        data: { source: "studio-ide-repl", action: "asset-resolved", nonce: "nonce-vm-30", requestId: posted[0].requestId, ref: "fotos/foto30.jpg", canonicalPath: "fotos/foto30.jpg", dataUrl: `data:image/png;base64,${SAMPLE_PNG_B64}` }
+      });
+    }
+    assert.equal(img.getAttribute("src"), `data:image/png;base64,${SAMPLE_PNG_B64}`);
+    assert.equal(img.getAttribute("data-studio-resolving"), null);
   });
 });

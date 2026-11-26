@@ -15,7 +15,7 @@ import {
   sanitizeErrorCause,
   validateCredentialFormat
 } from "../security/credentialGuard.js";
-import { isBinaryFile, isImageFile, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
+import { isBinaryFile, isImageFile, MAX_GITHUB_IMAGE_BYTES, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
 import { base64ToBytes, hasNullBytes, slugifyName, utf8ToBase64 } from "../utils/encoding.js";
 
 const GH_TOKEN_KEY = "ide.github.pat";
@@ -795,7 +795,11 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
       if (node.mode === "120000") return false;
       if (safePath.startsWith("node_modules/") || safePath.startsWith(".git/")) return false;
       const isBin = isBinaryFile(safePath);
-      const maxSize = isBin || isImageFile(safePath) ? MAX_IMPORT_FILE_BYTES : MAX_TEXT_FILE_BYTES;
+      const maxSize = isImageFile(safePath)
+        ? MAX_GITHUB_IMAGE_BYTES
+        : isBin
+          ? MAX_IMPORT_FILE_BYTES
+          : MAX_TEXT_FILE_BYTES;
       if (typeof node.size === "number" && node.size > maxSize) return false;
       return true;
     })
@@ -1060,7 +1064,11 @@ export async function compareRemoteCommits({ token, owner, repo, base, head }) {
       if (safePath.startsWith("node_modules/") || safePath.startsWith(".git/")) return null;
       if (f?.status !== "removed" && typeof f?.size === "number") {
         const isBin = isBinaryFile(safePath);
-        const maxSize = isBin || isImageFile(safePath) ? MAX_IMPORT_FILE_BYTES : MAX_TEXT_FILE_BYTES;
+        const maxSize = isImageFile(safePath)
+          ? MAX_GITHUB_IMAGE_BYTES
+          : isBin
+            ? MAX_IMPORT_FILE_BYTES
+            : MAX_TEXT_FILE_BYTES;
         if (f.size > maxSize) return null;
       }
       const safePrevRaw = f?.previous_filename ? sanitizeRemoteRepoPath(f.previous_filename) || null : null;

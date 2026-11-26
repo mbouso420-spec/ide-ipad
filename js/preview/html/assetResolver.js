@@ -765,9 +765,9 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
   let totalInlinedCssBytes = 0;
   let totalInlinedCssMediaBytes = 0;
   const inlinedCssMediaPaths = new Set();
-  const MAX_SINGLE_CSS_MEDIA_CHARS = 7 * 1024 * 1024; // ~5.2 MB raw en Base64 (alineado con MAX_IMPORT_FILE_BYTES)
+  const MAX_SINGLE_CSS_MEDIA_CHARS = 34 * 1024 * 1024; // ~25 MB raw en Base64 (soporte fotolibros)
   const MAX_SINGLE_CSS_SVG_CHARS = 2 * 1024 * 1024;
-  const MAX_TOTAL_CSS_MEDIA_CHARS = 16 * 1024 * 1024;
+  const MAX_TOTAL_CSS_MEDIA_CHARS = 96 * 1024 * 1024;
 
   function resolveCssAssetMime(filePath) {
     const ext = getFileExtension(filePath || "");
@@ -939,8 +939,8 @@ const RUNTIME_MEDIA_EXTENSIONS = new Set([
   "mp3", "wav", "ogg", "m4a", "flac",
   "woff2", "woff", "ttf", "otf", "eot"
 ]);
-const MAX_RUNTIME_ASSET_MAP_CHARS_DESKTOP = 32 * 1024 * 1024;
-const MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE = 16 * 1024 * 1024;
+const MAX_RUNTIME_ASSET_MAP_CHARS_DESKTOP = 128 * 1024 * 1024;
+const MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE = 64 * 1024 * 1024;
 
 function isStrictlySensitiveSecretPath(normPath) {
   const clean = String(normPath || "").trim().toLowerCase();
@@ -985,7 +985,9 @@ export function buildRuntimeAssetsBridgeScript(
   mimeResolver = getMediaMimeType,
   options = {}
 ) {
-  if (!fileMap || fileMap.size === 0) return "";
+  const rawBridgeNonce = typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "";
+  const hasUnresolvedMedia = Boolean(options?.hasUnresolvedMedia);
+  if ((!fileMap || fileMap.size === 0) && !(rawBridgeNonce && hasUnresolvedMedia)) return "";
   const scopeDir = dir ? normalizePath(dir) : "";
   const scopePrefix = scopeDir ? `${scopeDir}/` : "";
   const urlEntries = Object.create(null);
@@ -1021,7 +1023,7 @@ export function buildRuntimeAssetsBridgeScript(
   const textCandidates = [];
   const mediaCandidates = [];
 
-  for (const [rawKey, entry] of fileMap.entries()) {
+  for (const [rawKey, entry] of (fileMap ? fileMap.entries() : [])) {
     if (!entry || !entry.path || entry.contentLoaded === false) continue;
     const normPath = normalizePath(entry.path || rawKey);
     if (!normPath || seenPaths.has(normPath)) continue;
@@ -1074,8 +1076,9 @@ export function buildRuntimeAssetsBridgeScript(
     }
   }
 
-  if (!hasEntries) return "";
+  if (!hasEntries && !(rawBridgeNonce && hasUnresolvedMedia)) return "";
 
+  const serializedBridgeNonce = JSON.stringify(rawBridgeNonce);
   const payloadJson = escapeJsonForInlineScript({
     baseDir: scopeDir,
     allowParent: Boolean(allowParentTraversal),
@@ -1086,6 +1089,11 @@ export function buildRuntimeAssetsBridgeScript(
   return `<script>
 (function () {
   var cfg = ${payloadJson};
+  var bridgeNonce = ${serializedBridgeNonce};
+  var canResolveFromParent = Boolean(bridgeNonce && typeof parent !== "undefined" && parent && typeof parent.postMessage === "function");
+  var inFlightAssetRefs = Object.create(null);
+  var missedAssetRefs = Object.create(null);
+  var assetReqSeq = 0;
   var normNfc = function (s) {
     var str = String(s == null ? "" : s);
     return typeof str.normalize === "function" ? str.normalize("NFC") : str;
@@ -1260,9 +1268,104 @@ export function buildRuntimeAssetsBridgeScript(
     });
   }
 
-  if (urlIdx.keysLower.length > 0) {
+  function registerResolvedUrlInMap(canonKey, dataUrl) {
+    if (!canonKey || !dataUrl) return;
+    cfg.urls[canonKey] = dataUrl;
+    var lk = normNfc(canonKey).toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(urlIdx.lowerToKey, lk)) {
+      urlIdx.keysLower.push(lk);
+      var base = lk.split("/").pop();
+      if (base) {
+        urlIdx.baseCounts[base] = (urlIdx.baseCounts[base] || 0) + 1;
+        urlIdx.byBase[base] = { key: canonKey, path: lk };
+      }
+    }
+    urlIdx.lowerToKey[lk] = canonKey;
+  }
+
+  function isLocalRelativeRef(raw) {
+    if (!raw || typeof raw !== "string") return false;
+    var t = raw.trim();
+    if (!t || t.length > 400) return false;
+    if (t.indexOf("//") === 0 || /^(https?:|data:|blob:|#|javascript:|vbscript:|file:|filesystem:)/i.test(t)) return false;
+    return true;
+  }
+
+  if (canResolveFromParent && typeof window.addEventListener === "function") {
+    window.addEventListener("message", function (ev) {
+      var d = ev && ev.data;
+      if (!d || d.source !== "studio-ide-repl" || d.action !== "asset-resolved") return;
+      if (typeof window.parent !== "undefined" && ev.source !== window.parent) return;
+      if (!bridgeNonce || typeof d.nonce !== "string" || d.nonce !== bridgeNonce) return;
+      var ref = String(d.ref || "");
+      var dataUrl = typeof d.dataUrl === "string" && d.dataUrl.indexOf("data:image/") === 0 ? d.dataUrl : null;
+      if (dataUrl) {
+        registerResolvedUrlInMap(String(d.canonicalPath || ref), dataUrl);
+      } else if (ref) {
+        missedAssetRefs[ref] = true;
+      }
+      var cbs = inFlightAssetRefs[ref];
+      if (cbs) {
+        delete inFlightAssetRefs[ref];
+        for (var ci = 0; ci < cbs.length; ci += 1) {
+          try { cbs[ci](dataUrl); } catch (_) {}
+        }
+      }
+    });
+  }
+
+  if (urlIdx.keysLower.length > 0 || canResolveFromParent) {
     var origSetAttr = Element.prototype.setAttribute;
     var origSetAttrNS = typeof Element.prototype.setAttributeNS === "function" ? Element.prototype.setAttributeNS : null;
+
+    function requestAssetFromParent(el, attrName, rawRef) {
+      if (!canResolveFromParent || !el || el.nodeType !== 1 || !isLocalRelativeRef(rawRef)) return;
+      if (missedAssetRefs[rawRef]) return;
+      try { origSetAttr.call(el, "data-studio-resolving", "1"); } catch (_) {}
+      var cb = function (dataUrl) {
+        try {
+          if (typeof el.removeAttribute === "function") {
+            el.removeAttribute("data-studio-resolving");
+          } else {
+            origSetAttr.call(el, "data-studio-resolving", "");
+          }
+        } catch (_) {}
+        if (dataUrl) {
+          var currentAttr = el.getAttribute ? el.getAttribute(attrName) : null;
+          if (currentAttr === null || currentAttr === rawRef) {
+            origSetAttr.call(el, attrName, dataUrl);
+          }
+        } else {
+          try {
+            parent.postMessage({
+              source: "studio-ide-preview",
+              nonce: bridgeNonce,
+              level: "warn",
+              text: '[Vista previa] No se pudo cargar la imagen local: "' + String(rawRef).slice(0, 120) + '" (verificá que exista en el repositorio y pese ≤ 25 MB; si ya estaba en GitHub, tocá Repositorio → Actualizar remoto).'
+            }, "*");
+          } catch (_) {}
+        }
+      };
+      if (inFlightAssetRefs[rawRef]) {
+        inFlightAssetRefs[rawRef].push(cb);
+        return;
+      }
+      inFlightAssetRefs[rawRef] = [cb];
+      var requestId = "asset-" + (++assetReqSeq);
+      try {
+        parent.postMessage({
+          source: "studio-ide-preview",
+          nonce: bridgeNonce,
+          action: "resolve-asset",
+          requestId: requestId,
+          ref: rawRef,
+          baseDir: cfg.baseDir
+        }, "*");
+      } catch (_) {
+        delete inFlightAssetRefs[rawRef];
+        cb(null);
+      }
+    }
 
     function patchElementMedia(el, attrName) {
       if (!el || el.nodeType !== 1 || !el.getAttribute) return;
@@ -1274,6 +1377,8 @@ export function buildRuntimeAssetsBridgeScript(
           var resolvedSrc = resolveUrl(curSrc);
           if (resolvedSrc && curSrc !== resolvedSrc) {
             origSetAttr.call(el, "src", resolvedSrc);
+          } else if (!resolvedSrc && tag === "IMG" && canResolveFromParent && isLocalRelativeRef(curSrc)) {
+            requestAssetFromParent(el, "src", curSrc);
           }
         }
       }
@@ -1344,21 +1449,28 @@ export function buildRuntimeAssetsBridgeScript(
     Element.prototype.setAttribute = function (name, value) {
       var lowerName = String(name || "").toLowerCase();
       var tagUpper = String(this.tagName || "").toUpperCase();
+      var rawValStr = String(value);
+      var needsParentResolve = false;
       if (lowerName === "src" && (tagUpper === "IMG" || tagUpper === "SOURCE" || tagUpper === "VIDEO" || tagUpper === "AUDIO" || tagUpper === "INPUT")) {
-        var r = resolveUrl(String(value));
+        var r = resolveUrl(rawValStr);
         if (r) value = r;
+        else if (tagUpper === "IMG" && canResolveFromParent && isLocalRelativeRef(rawValStr)) needsParentResolve = true;
       } else if (lowerName === "srcset" && (tagUpper === "IMG" || tagUpper === "SOURCE")) {
-        value = resolveSrcset(String(value));
+        value = resolveSrcset(rawValStr);
       } else if (lowerName === "poster" && tagUpper === "VIDEO") {
-        var rp = resolveUrl(String(value));
+        var rp = resolveUrl(rawValStr);
         if (rp) value = rp;
       } else if (lowerName === "style") {
-        value = rewriteCssUrls(String(value));
+        value = rewriteCssUrls(rawValStr);
       } else if ((lowerName === "href" || lowerName === "xlink:href") && tagUpper === "IMAGE") {
-        var rh = resolveUrl(String(value));
+        var rh = resolveUrl(rawValStr);
         if (rh) value = rh;
       }
-      return origSetAttr.call(this, name, value);
+      var setRet = origSetAttr.call(this, name, value);
+      if (needsParentResolve) {
+        requestAssetFromParent(this, "src", rawValStr);
+      }
+      return setRet;
     };
 
     if (origSetAttrNS) {
@@ -1373,7 +1485,7 @@ export function buildRuntimeAssetsBridgeScript(
       };
     }
 
-    function wrapUrlProp(proto, prop, resolverFn) {
+    function wrapUrlProp(proto, prop, resolverFn, triggerParentOnMiss) {
       try {
         var desc = Object.getOwnPropertyDescriptor(proto, prop);
         if (desc && desc.configurable && typeof desc.set === "function") {
@@ -1382,15 +1494,20 @@ export function buildRuntimeAssetsBridgeScript(
             enumerable: desc.enumerable,
             get: desc.get,
             set: function (val) {
-              var r = resolverFn(String(val == null ? "" : val));
-              return desc.set.call(this, r || val);
+              var rawStr = String(val == null ? "" : val);
+              var r = resolverFn(rawStr);
+              var res = desc.set.call(this, r || val);
+              if (!r && triggerParentOnMiss && canResolveFromParent && isLocalRelativeRef(rawStr)) {
+                requestAssetFromParent(this, "src", rawStr);
+              }
+              return res;
             }
           });
         }
       } catch (_) {}
     }
     if (typeof HTMLImageElement !== "undefined") {
-      wrapUrlProp(HTMLImageElement.prototype, "src", resolveUrl);
+      wrapUrlProp(HTMLImageElement.prototype, "src", resolveUrl, true);
       wrapUrlProp(HTMLImageElement.prototype, "srcset", resolveSrcset);
     }
     if (typeof HTMLSourceElement !== "undefined") {
@@ -1523,6 +1640,15 @@ export function buildRuntimeAssetsBridgeScript(
         window.addEventListener("pagehide", disposeObs);
         window.addEventListener("unload", disposeObs);
       } catch (_) {}
+    }
+    if (canResolveFromParent && typeof document !== "undefined") {
+      if (document.readyState === "loading" && typeof document.addEventListener === "function") {
+        document.addEventListener("DOMContentLoaded", function () {
+          if (document.body) scanSubtree(document.body);
+        });
+      } else if (document.body) {
+        scanSubtree(document.body);
+      }
     }
   }
 

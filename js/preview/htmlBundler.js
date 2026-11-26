@@ -105,6 +105,8 @@ export {
   wrapCssWithConditions,
   extractCssImportPaths,
   extractTextAssetPaths,
+  createProjectAssetHelpers,
+  isSensitivePreviewAssetPath,
   getSavedPreviewHtml,
   savePreviewHtml,
   findBestHtmlEntrypoint,
@@ -804,6 +806,7 @@ export function bundleHtmlWithFolderAssets(
     }
   }
 
+  let hasUnresolvedLocalMedia = false;
   function resolveEntryToDataUrl(rawUrl, baseDir = dir) {
     if (!rawUrl || typeof rawUrl !== "string") return null;
     const cleanUrl = decodeHtmlAttrEntities(rawUrl).trim();
@@ -813,7 +816,11 @@ export function bundleHtmlWithFolderAssets(
     }
     if (/^(https?:|data:|blob:|#|\/\/)/i.test(cleanUrl)) return null;
     const entry = resolveEntryFromDir(cleanUrl, baseDir);
-    return buildEntryDataUrl(entry, cleanUrl, getMediaMimeType);
+    const dataUrl = buildEntryDataUrl(entry, cleanUrl, getMediaMimeType);
+    if (!dataUrl) {
+      hasUnresolvedLocalMedia = true;
+    }
+    return dataUrl;
   }
 
   function inlineSrcsetString(rawSrcset, baseDir = dir) {
@@ -1132,13 +1139,24 @@ export function bundleHtmlWithFolderAssets(
   if (options?.maxRuntimeAssetChars) {
     runtimeBridgeOptions.maxChars = options.maxRuntimeAssetChars;
   }
+  if (bridgeNonce) {
+    runtimeBridgeOptions.bridgeNonce = bridgeNonce;
+  }
+  if (hasUnresolvedLocalMedia) {
+    runtimeBridgeOptions.hasUnresolvedMedia = true;
+  }
   if (runtimePriorityPaths && runtimePriorityPaths.size > 0) {
     runtimeBridgeOptions.priorityPaths = runtimePriorityPaths;
   }
   if (staticallyInlinedPaths.size > 0) {
     runtimeBridgeOptions.staticallyInlinedPaths = staticallyInlinedPaths;
   }
-  const runtimeAssetsBridge = (processedScripts.length > 0 || ensureJsFile || hasInlineHandlers)
+  const runtimeAssetsBridge = (
+    processedScripts.length > 0 ||
+    ensureJsFile ||
+    hasInlineHandlers ||
+    (hasUnresolvedLocalMedia && Boolean(bridgeNonce))
+  )
     ? buildRuntimeAssetsBridgeScript(
         dir,
         fileMap,

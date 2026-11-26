@@ -2,7 +2,7 @@ import { loadAcornModule } from "../editor/liveLinter.js";
 import { normalizePath } from "../storage/workspaceDb.js";
 import { redactSensitiveTokens } from "../security/credentialGuard.js";
 import { instrumentLoops } from "../preview/loopGuard.js";
-import { isBlockedPreviewUrlScheme, isIgnoredPreviewPath } from "../preview/previewUtils.js";
+import { isBlockedPreviewUrlScheme, isIgnoredPreviewPath, buildSafeImageDataUrl } from "../preview/previewUtils.js";
 import { downloadBlob } from "../utils/dom.js";
 
 function defaultGenerateBridgeNonce() {
@@ -88,6 +88,8 @@ import {
   extractCssImportPaths,
   extractModuleDependencyPaths,
   extractTextAssetPaths,
+  createProjectAssetHelpers,
+  isSensitivePreviewAssetPath,
   getSavedPreviewHtml,
   savePreviewHtml,
   findBestHtmlEntrypoint,
@@ -765,8 +767,65 @@ export function initLivePreviewModal({
       handlePreviewNavigation(data.href);
       return;
     }
+    if (data.action === "resolve-asset" && typeof data.ref === "string" && typeof data.requestId === "string") {
+      void handleResolvePreviewAsset(data, currentBridgeNonce);
+      return;
+    }
     appendConsoleLine(data.level || "log", data.text || "");
   }, listenOpts);
+
+  async function handleResolvePreviewAsset(data, reqNonce) {
+    if (currentSandboxMode !== "web") return;
+    const rawRef = String(data.ref || "");
+    const requestId = String(data.requestId || "");
+    if (!rawRef || rawRef.length > 400 || !requestId) return;
+
+    const baseDir =
+      typeof data.baseDir === "string"
+        ? normalizePath(data.baseDir)
+        : getParentFolder(currentPreviewPath || "");
+    const { files } = getWorkspaceSnapshot();
+    const { resolveEntryFromDir } = createProjectAssetHelpers(baseDir, buildWorkspaceAssetMap(files), true);
+    const entry = resolveEntryFromDir(rawRef, baseDir);
+
+    let allowedEntry = null;
+    if (
+      entry &&
+      !entry.isFolder &&
+      !isSensitivePreviewAssetPath(entry.path) &&
+      IMAGE_EXTENSIONS.has(getFileExtension(entry.path))
+    ) {
+      allowedEntry = entry;
+      if (isFileContentUnloaded(entry)) {
+        try {
+          if (typeof ensureFileLoaded === "function") {
+            await ensureFileLoaded(entry);
+          } else if (typeof ensureFilesLoaded === "function") {
+            await ensureFilesLoaded([entry]);
+          }
+        } catch (_) {
+          /* continuar con estado en memoria */
+        }
+      }
+    }
+
+    if (destroyed || !hasControlledSrcdoc || currentBridgeNonce !== reqNonce || !iframe?.contentWindow) {
+      return;
+    }
+    const built = allowedEntry ? buildSafeImageDataUrl(allowedEntry, allowedEntry.path) : null;
+    iframe.contentWindow.postMessage(
+      {
+        source: "studio-ide-repl",
+        action: "asset-resolved",
+        nonce: reqNonce,
+        requestId,
+        ref: rawRef,
+        canonicalPath: allowedEntry?.path || "",
+        dataUrl: built?.src || null
+      },
+      "*"
+    );
+  }
 
   function handlePreviewNavigation(href) {
     if (isBlockedPreviewUrlScheme(href)) {

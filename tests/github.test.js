@@ -36,7 +36,8 @@ describe("Cliente REST GitHub (fallback sin Octokit)", () => {
         tree: [
           { type: "blob", path: "a.js", sha: "s1", size: 10 },
           { type: "blob", path: "img.PNG", sha: "s2", size: 10 },
-          { type: "blob", path: "huge.png", sha: "s2b", size: 20000000 },
+          { type: "blob", path: "photo_12mb.jpg", sha: "s2c", size: 12000000 },
+          { type: "blob", path: "huge.png", sha: "s2b", size: 30000000 },
           { type: "blob", path: ".git/config", sha: "s4b", size: 10 },
           { type: "blob", path: "big.txt", sha: "s3", size: 400000 },
           { type: "blob", path: "node_modules/x.js", sha: "s4", size: 1 },
@@ -49,9 +50,10 @@ describe("Cliente REST GitHub (fallback sin Octokit)", () => {
     const idx = await gh.fetchRepoTreeIndex({ token: GH_TOK, owner: "o", repo: "r", branch: "main" });
     assert.equal(idx.commitSha, "C1");
     assert.equal(idx.isTruncated, false);
-    assert.deepEqual(idx.entries.map((e) => e.path), ["a.js", "img.PNG", "src/ñ.py"]);
+    assert.deepEqual(idx.entries.map((e) => e.path), ["a.js", "img.PNG", "photo_12mb.jpg", "src/ñ.py"]);
     assert.equal(idx.entries.find((e) => e.path === "a.js")?.isBinary, false);
     assert.equal(idx.entries.find((e) => e.path === "img.PNG")?.isBinary, true);
+    assert.equal(idx.entries.find((e) => e.path === "photo_12mb.jpg")?.isBinary, true);
     assert.equal(idx.entries.find((e) => e.path === "src/ñ.py")?.isBinary, false);
   });
 

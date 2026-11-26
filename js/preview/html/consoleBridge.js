@@ -495,6 +495,7 @@ ${buildLoopGuardRuntime()}
       if (!e || !e.target || e.target === window) return;
       var tag = String(e.target.tagName || "").toUpperCase();
       if (tag !== "IMG") return;
+      if (typeof e.target.getAttribute === "function" && e.target.getAttribute("data-studio-resolving") === "1") return;
       var rawSrc = (typeof e.target.getAttribute === "function" ? e.target.getAttribute("src") : "") || e.target.src || "";
       var key = String(rawSrc || "(sin src)").slice(0, 120);
       if (reportedImgErrors[key] || reportedImgCount >= 20) return;
@@ -507,7 +508,7 @@ ${buildLoopGuardRuntime()}
       } else if (/^https:\\/\\//i.test(key)) {
         send("warn", ["[Vista previa] No se pudo cargar la imagen externa: " + key]);
       } else {
-        send("warn", ['[Vista previa] No se pudo cargar la imagen local: "' + key + '" (verificá que exista en el repositorio y pese ≤ 5 MB).']);
+        send("warn", ['[Vista previa] No se pudo cargar la imagen local: "' + key + '" (verificá que exista en el repositorio y pese ≤ 25 MB; si ya estaba en GitHub, tocá Repositorio → Actualizar remoto).']);
       }
     } catch (_) {}
   }, true);
