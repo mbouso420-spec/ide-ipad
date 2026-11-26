@@ -1,6 +1,6 @@
 import { getKeyStorageMode, notifyCredentialsUpdated } from "../ai/providers.js";
 import { sanitizeRemoteRepoPath } from "../storage/db/dbCore.js";
-import { isNetworkFailure, toFriendlyNetworkError } from "../net/networkErrors.js";
+import { toFriendlyNetworkError } from "../net/networkErrors.js";
 import {
   AuthLockoutError,
   assertNotLockedOut,
@@ -27,6 +27,7 @@ const MAX_TEXT_FILE_BYTES = 350000;
 const GITHUB_REQUEST_TIMEOUT_MS = 25000;
 const GIST_PRETTY_JSON_THRESHOLD_CHARS = 512 * 1024;
 const MAX_GIST_PAYLOAD_BYTES = 9 * 1024 * 1024;
+const MAX_GIST_RESTORE_ENTRIES = 2000;
 const VALID_REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const RESERVED_GIST_FILENAMES = new Set(["__proto__", "constructor", "prototype", "studio_project.json"]);
 
@@ -256,7 +257,7 @@ function saveCachedUserRepositories(repos) {
 }
 
 /**
- * Crea un cliente ligero sobre Octokit (@octokit/core vía ESM) con respaldo directo a GitHub REST API v3.
+ * Crea un cliente REST nativo sobre fetch para GitHub REST API v3 (sin dependencias externas ni CDN).
  * @param {string} token
  */
 async function createGithubClient(token, { requireToken = true } = {}) {
@@ -412,45 +413,6 @@ function isGithubCredentialRejection403(lowerMsg) {
 }
 
 async function createRawGithubClient(token) {
-  try {
-    const mod = await import("@octokit/core");
-    if (mod && typeof mod.Octokit === "function") {
-      const octokit = new mod.Octokit({ auth: token || undefined });
-      return {
-        async request(route, params = {}) {
-          const [, rawPath = ""] = route.split(" ");
-          for (const match of rawPath.matchAll(/\{([^}]+)\}/g)) {
-            validateGithubRouteParam(match[1], params?.[match[1]]);
-          }
-          const { signal: externalSignal = null, request: extraRequestOpts, ...restParams } = params || {};
-          const timeout = createRequestTimeoutSignal(externalSignal);
-          try {
-            const res = await octokit.request(route, {
-              ...restParams,
-              request: { ...(extraRequestOpts || {}), signal: timeout.signal }
-            });
-            return res.data;
-          } catch (octoErr) {
-            // Octokit envuelve TypeError("Failed to fetch" / "Load failed") con status=500 sin response HTTP real.
-            if (
-              octoErr &&
-              Number(octoErr.status) === 500 &&
-              !octoErr.response &&
-              isNetworkFailure(new TypeError(String(octoErr.message || "")))
-            ) {
-              throw new TypeError(String(octoErr.message || "Failed to fetch"));
-            }
-            throw octoErr;
-          } finally {
-            timeout.dispose();
-          }
-        }
-      };
-    }
-  } catch {
-    // Si falla la carga desde CDN, usar cliente REST directo compatible con las mismas rutas
-  }
-
   return {
     async request(route, params = {}) {
       const [method, rawPath] = route.split(" ");
@@ -1006,7 +968,24 @@ export class RemoteAheadError extends Error {
 }
 
 /**
+ * Obtiene el commit SHA HEAD actual de una rama remota de GitHub.
+ * @param {{ token?: string, owner: string, repo: string, branch: string }} params
+ * @returns {Promise<string | null>}
+ */
+export async function fetchBranchHeadSha({ token = "", owner, repo, branch }) {
+  const client = await createGithubClient(token, { requireToken: false });
+  const branchInfo = await client.request("GET /repos/{owner}/{repo}/branches/{branch}", {
+    owner,
+    repo,
+    branch
+  });
+  return branchInfo?.commit?.sha || null;
+}
+
+/**
  * Lista los archivos que cambiaron en GitHub entre dos commits (compare API).
+ * Filtra symlinks (120000), rutas reservadas y archivos que exceden el límite de tamaño
+ * de forma consistente con `fetchRepoTreeIndex`.
  * @returns {Promise<Array<{ path: string, status: string, blobSha: string | null }>>}
  */
 export async function compareRemoteCommits({ token, owner, repo, base, head }) {
@@ -1019,9 +998,15 @@ export async function compareRemoteCommits({ token, owner, repo, base, head }) {
   const files = Array.isArray(data?.files) ? data.files : [];
   const result = files
     .map((f) => {
+      if (f?.mode === "120000") return null;
       const safePath = sanitizeRemoteRepoPath(f?.filename);
       if (!safePath) return null;
       if (safePath.startsWith("node_modules/") || safePath.startsWith(".git/")) return null;
+      if (f?.status !== "removed" && typeof f?.size === "number") {
+        const isBin = isBinaryFile(safePath);
+        const maxSize = isBin ? MAX_IMPORT_FILE_BYTES : MAX_TEXT_FILE_BYTES;
+        if (f.size > maxSize) return null;
+      }
       const safePrevRaw = f?.previous_filename ? sanitizeRemoteRepoPath(f.previous_filename) || null : null;
       const safePrev =
         safePrevRaw && !safePrevRaw.startsWith("node_modules/") && !safePrevRaw.startsWith(".git/")
@@ -1094,8 +1079,11 @@ export async function pushAtomicCommit({
       }
       const firstFile = remainingChanges[firstAddedIdx];
       const isBin = firstFile.isBinary || firstFile.encoding === "base64" || Boolean(firstFile.base64);
+      if (firstFile.isBinary && firstFile.base64 == null) {
+        throw new Error(`No se puede subir el archivo binario "${firstFile.path}" porque su contenido Base64 no está cargado.`);
+      }
       const contentPayload = isBin
-        ? (firstFile.base64 || firstFile.content)
+        ? (firstFile.base64 ?? firstFile.content)
         : utf8ToBase64(firstFile.content);
       const initRes = await client.request("PUT /repos/{owner}/{repo}/contents/{path}", {
         owner,
@@ -1112,7 +1100,7 @@ export async function pushAtomicCommit({
       remainingChanges.splice(firstAddedIdx, 1);
 
       if (remainingChanges.length === 0 && latestCommitSha) {
-        return { commitSha: latestCommitSha };
+        return { commitSha: latestCommitSha, previousRemoteSha: null };
       }
 
       if (!latestCommitSha || !baseTreeSha) {
@@ -1128,7 +1116,7 @@ export async function pushAtomicCommit({
         }
       }
       if (remainingChanges.length === 0 && latestCommitSha) {
-        return { commitSha: latestCommitSha };
+        return { commitSha: latestCommitSha, previousRemoteSha: null };
       }
     } else {
       throw err;
@@ -1164,15 +1152,28 @@ export async function pushAtomicCommit({
         }
         const mode = change.mode === "100755" ? "100755" : "100644";
         if (change.isBinary || change.encoding === "base64" || (change.base64 && typeof change.base64 === "string")) {
-          const b64 = change.base64 || (typeof change.content === "string" ? change.content : "");
-          let createdBlob;
+          if (change.isBinary && change.base64 == null) {
+            const missingB64Err = new Error(
+              `No se puede subir el archivo binario "${change.path}" porque su contenido Base64 no está cargado.`
+            );
+            if (!uploadPoolAbort.signal.aborted) {
+              uploadPoolAbort.abort(missingB64Err);
+            }
+            throw missingB64Err;
+          }
+          const b64 = change.base64 != null
+            ? change.base64
+            : (typeof change.content === "string" ? change.content : "");
+          let blobSha;
           try {
-            createdBlob = await client.request("POST /repos/{owner}/{repo}/git/blobs", {
+            blobSha = await createGitBlob({
+              token,
               owner,
               repo,
               content: b64,
               encoding: "base64",
-              signal: uploadPoolAbort.signal
+              signal: uploadPoolAbort.signal,
+              client
             });
           } catch (uploadErr) {
             if (!uploadPoolAbort.signal.aborted) {
@@ -1180,7 +1181,6 @@ export async function pushAtomicCommit({
             }
             throw uploadErr;
           }
-          const blobSha = createdBlob?.sha || createdBlob?.data?.sha || "";
           if (typeof blobSha !== "string" || !blobSha.trim()) {
             const invalidShaErr = new Error(`GitHub no devolvió un SHA de blob válido para "${change.path}".`);
             if (!uploadPoolAbort.signal.aborted) {
@@ -1239,7 +1239,8 @@ export async function pushAtomicCommit({
     });
 
     return {
-      commitSha: createdCommit.sha
+      commitSha: createdCommit.sha,
+      previousRemoteSha: latestCommitSha
     };
   } catch (phase2Err) {
     // Si falló la fase 2 después de inicializar un repo vacío en fase 1, propagar qué archivo ya se publicó
@@ -1341,7 +1342,7 @@ export async function saveProjectToGist(token, { projectName, entries, existingG
     .slice(0, 10)
     .forEach((entry) => {
       const flatName = String(entry.path || "").replace(/[/\\:]/g, "__");
-      if (flatName && !RESERVED_GIST_FILENAMES.has(flatName)) {
+      if (flatName && !RESERVED_GIST_FILENAMES.has(flatName) && !Object.prototype.hasOwnProperty.call(filesPayload, flatName)) {
         filesPayload[flatName] = { content: entry.content || "// vacío" };
       }
     });
@@ -1357,11 +1358,29 @@ export async function saveProjectToGist(token, { projectName, entries, existingG
   }
 
   if (existingGistId) {
+    const patchFiles = Object.assign(Object.create(null), filesPayload);
+    try {
+      const existingGist = await client.request("GET /gists/{gist_id}", {
+        gist_id: existingGistId
+      });
+      for (const oldName of Object.keys(existingGist?.files || {})) {
+        if (
+          oldName &&
+          oldName !== "studio_project.json" &&
+          !RESERVED_GIST_FILENAMES.has(oldName) &&
+          !Object.prototype.hasOwnProperty.call(patchFiles, oldName)
+        ) {
+          patchFiles[oldName] = null;
+        }
+      }
+    } catch {
+      // Si el Gist no pudo pre-leerse (404 o entorno mock solo-PATCH), continuar directamente con PATCH
+    }
     try {
       const res = await client.request("PATCH /gists/{gist_id}", {
         gist_id: existingGistId,
         description,
-        files: filesPayload
+        files: patchFiles
       });
       return {
         id: res.id,
@@ -1470,7 +1489,12 @@ export async function fetchGistBackupContent(token, gistId) {
       throw new Error("El manifiesto studio_project.json del Gist tiene un formato inválido.");
     }
 
-    const sanitizedEntries = (Array.isArray(parsed.entries) ? parsed.entries : [])
+    const rawEntries = Array.isArray(parsed.entries) ? parsed.entries : [];
+    if (rawEntries.length > MAX_GIST_RESTORE_ENTRIES) {
+      throw new Error(`El manifiesto del Gist excede el límite máximo permitido (${MAX_GIST_RESTORE_ENTRIES} archivos).`);
+    }
+
+    const sanitizedEntries = rawEntries
       .map((e) => {
         if (!e || typeof e.path !== "string") return null;
         const safePath = sanitizeRemoteRepoPath(e.path);
@@ -1495,10 +1519,29 @@ export async function fetchGistBackupContent(token, gistId) {
     };
   }
 
+  function decodeFallbackGistFilename(filename) {
+    const raw = String(filename || "");
+    if (!raw.includes("__")) return raw;
+    // Preservar nombres tipo dunder en raíz (p. ej. __init__.py, __main__.py, __init.py)
+    if (/^__[A-Za-z0-9._-]+$/.test(raw) && !raw.slice(2).replace(/__(?=\.[^./]+$|$)/, "").includes("__")) {
+      return raw;
+    }
+    // Convertir secuencias "____" (carpeta + archivo dunder como src____init__.py) en "src/__init__.py"
+    let decoded = raw.replace(/([^_])____([A-Za-z0-9])/g, "$1/__$2");
+    // Convertir separadores de carpeta "__" únicamente cuando no cierran un dunder antes de la extensión (p. ej. __init__.py)
+    decoded = decoded.replace(/([^_/])__(?![.]|$)/g, "$1/");
+    return decoded;
+  }
+
+  const gistFilePairs = Object.entries(gist.files || {});
+  if (gistFilePairs.length > MAX_GIST_RESTORE_ENTRIES) {
+    throw new Error(`El Gist excede el límite máximo permitido (${MAX_GIST_RESTORE_ENTRIES} archivos).`);
+  }
+
   const entries = [];
-  for (const [filename, fileObj] of Object.entries(gist.files || {})) {
+  for (const [filename, fileObj] of gistFilePairs) {
     if (filename === "studio_project.json") continue;
-    const safePath = sanitizeRemoteRepoPath(filename.replace(/__/g, "/"));
+    const safePath = sanitizeRemoteRepoPath(decodeFallbackGistFilename(filename));
     if (!safePath) continue;
     entries.push({
       path: safePath,
@@ -1538,22 +1581,35 @@ export async function publishProjectAsNewRepository(token, { repoName, isPrivate
   let commitSha = null;
   const fileEntries = entries.filter((e) => !e.isFolder && !e.deleted && e.path);
   if (fileEntries.length > 0) {
-    const pushRes = await pushAtomicCommit({
-      token,
-      owner,
-      repo,
-      branch,
-      message: "Initial commit from Studio IDE",
-      changes: fileEntries.map((f) => ({
-        path: f.path,
-        content: typeof f.content === "string" ? f.content : "",
-        isBinary: Boolean(f.isBinary),
-        base64: f.base64 || null,
-        mode: f.mode || null,
-        status: "added"
-      }))
-    });
-    commitSha = pushRes?.commitSha || null;
+    try {
+      const pushRes = await pushAtomicCommit({
+        token,
+        owner,
+        repo,
+        branch,
+        message: "Initial commit from Studio IDE",
+        changes: fileEntries.map((f) => ({
+          path: f.path,
+          content: typeof f.content === "string" ? f.content : "",
+          isBinary: Boolean(f.isBinary),
+          base64: f.base64 || null,
+          mode: f.mode || null,
+          status: "added"
+        }))
+      });
+      commitSha = pushRes?.commitSha || null;
+    } catch (pushErr) {
+      if (pushErr && typeof pushErr === "object") {
+        pushErr.createdRepo = {
+          owner,
+          repo,
+          branch,
+          fullName: createdRepo.full_name,
+          url: createdRepo.html_url
+        };
+      }
+      throw pushErr;
+    }
   }
 
   return {
@@ -1568,15 +1624,19 @@ export async function publishProjectAsNewRepository(token, { repoName, isPrivate
 
 /**
  * Crea un blob Git en el repositorio remoto usando GitHub REST API.
- * @param {{ token: string, owner: string, repo: string, content: string, encoding?: "utf-8" | "base64" }} options
+ * @param {{ token: string, owner: string, repo: string, content: string, encoding?: "utf-8" | "base64", signal?: AbortSignal | null, client?: { request: Function } | null }} options
  */
-export async function createGitBlob({ token, owner, repo, content, encoding = "utf-8" }) {
-  const client = await createGithubClient(token);
-  const res = await client.request("POST /repos/{owner}/{repo}/git/blobs", {
+export async function createGitBlob({ token, owner, repo, content, encoding = "utf-8", signal = null, client = null }) {
+  const ghClient = client || (await createGithubClient(token));
+  const payload = {
     owner,
     repo,
     content,
     encoding
-  });
+  };
+  if (signal) {
+    payload.signal = signal;
+  }
+  const res = await ghClient.request("POST /repos/{owner}/{repo}/git/blobs", payload);
   return res?.sha || res?.data?.sha || "";
 }

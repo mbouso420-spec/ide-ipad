@@ -732,7 +732,9 @@ describe("Fase 3 QA: AppSec, Integridad, Concurrencia y Estrés", () => {
       }
       document.body.appendChild(host);
 
+      const testNonce = "phase3-preview-nonce";
       const ctrl = initLivePreviewModal({
+        generateBridgeNonce: () => testNonce,
         getWorkspaceSnapshot: () => ({
           projectId: "p-sec",
           activeFileId: "index.html",
@@ -745,19 +747,19 @@ describe("Fase 3 QA: AppSec, Integridad, Concurrencia y Estrés", () => {
         // Primer load esperado del srcdoc controlado
         iframe.dispatchEvent(new Event("load"));
 
-        // 1. Origen distinto de "null" debe ignorarse aunque source coincida
+        // 1. Origen distinto de "null" debe ignorarse aunque source y nonce coincidan
         emitWindowMessage({
           origin: "https://evil.example",
           source: fakeIframeWin,
-          data: { source: "studio-ide-preview", level: "log", text: "forged-origin" }
+          data: { source: "studio-ide-preview", nonce: testNonce, level: "log", text: "forged-origin" }
         });
         assert.equal(consoleList.children.length, 0);
 
-        // 2. Mensaje válido con origin === "null" y srcdoc controlado sí entra
+        // 2. Mensaje válido con origin === "null", nonce válido y srcdoc controlado sí entra
         emitWindowMessage({
           origin: "null",
           source: fakeIframeWin,
-          data: { source: "studio-ide-preview", level: "log", text: "trusted-log" }
+          data: { source: "studio-ide-preview", nonce: testNonce, level: "log", text: "trusted-log" }
         });
         assert.equal(consoleList.children.length, 1);
         assert.equal(consoleList.children[0].textContent, "trusted-log");
@@ -767,7 +769,7 @@ describe("Fase 3 QA: AppSec, Integridad, Concurrencia y Estrés", () => {
         emitWindowMessage({
           origin: "null",
           source: fakeIframeWin,
-          data: { source: "studio-ide-preview", action: "navigate", href: " \n\tjavascript:alert(1)" }
+          data: { source: "studio-ide-preview", nonce: testNonce, action: "navigate", href: " \n\tjavascript:alert(1)" }
         });
         assert.equal(consoleList.children.length, 2);
         assert.match(consoleList.children[1].textContent, /bloqueada por política de seguridad/i);
@@ -778,7 +780,7 @@ describe("Fase 3 QA: AppSec, Integridad, Concurrencia y Estrés", () => {
         emitWindowMessage({
           origin: "null",
           source: fakeIframeWin,
-          data: { source: "studio-ide-preview", level: "log", text: "post-navigation-evil" }
+          data: { source: "studio-ide-preview", nonce: testNonce, level: "log", text: "post-navigation-evil" }
         });
         assert.equal(consoleList.children.length, 2, "Tras navegar fuera de srcdoc controlado debe ignorar mensajes");
       } finally {

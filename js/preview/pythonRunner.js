@@ -6,7 +6,9 @@
 import { normalizePath } from "../storage/workspaceDb.js";
 import { getFileExtension, escapeHtmlText, escapeJsonForInlineScript, PYTHON_EXTENSIONS } from "./previewUtils.js";
 
-export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseFolder = "") {
+export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseFolder = "", options = {}) {
+  const bridgeNonce = typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "";
+  const serializedBridgeNonce = JSON.stringify(bridgeNonce);
   const pyPath = String(pyFile?.path || "main.py");
   const pyShortName = String(pyFile?.shortName || pyPath.split("/").pop() || "main.py");
   const pyCode = String(pyFile?.content || "");
@@ -127,6 +129,7 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
 <html lang="es">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; connect-src https://cdn.jsdelivr.net blob: data:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; object-src 'none'; form-action 'none';">
   <style>
     :root {
       --bg: oklch(15% 0.011 255);
@@ -455,44 +458,125 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       var runnerSrc = document.getElementById("__py_runner_src").textContent;
 
       var sessionSeed = Math.floor(Math.random() * 1000000000);
+      var bridgeNonce = ${serializedBridgeNonce};
       var submittedInputs = [];
       var MAX_INPUT_STEPS = 200;
+      var WORKER_IDLE_TTL_MS = 75000;
       var runner = null;
       var running = false;
       var runStartedAt = 0;
       var ticker = 0;
+      var idleTimer = 0;
+      var emitRaf = 0;
+      var pendingScreenRows = [];
       var sawWorkerMessage = false;
       var stoppedByUser = false;
       var mainThreadWarned = false;
       var lastJobMode = "run";
       var pendingEvalCode = "";
 
-      function clearOutputs() {
-        if (screenBox) screenBox.innerHTML = "";
+      function postToParent(msg) {
+        if (bridgeNonce) {
+          msg.nonce = bridgeNonce;
+        }
         try {
-          parent.postMessage({ source: "studio-ide-preview", action: "clear" }, "*");
-        } catch (_) {}
+          parent.postMessage(msg, "*");
+        } catch (_) {
+          /* iframe sin parent accesible */
+        }
+      }
+
+      function cancelEmitRaf() {
+        if (emitRaf) {
+          if (typeof window.cancelAnimationFrame === "function") {
+            window.cancelAnimationFrame(emitRaf);
+          } else {
+            window.clearTimeout(emitRaf);
+          }
+          emitRaf = 0;
+        }
+      }
+
+      function flushScreenQueue() {
+        emitRaf = 0;
+        if (!screenBox || pendingScreenRows.length === 0) return;
+        var batch = pendingScreenRows;
+        pendingScreenRows = [];
+        if (batch.length > MAX_SCREEN_LINES) {
+          batch = batch.slice(batch.length - MAX_SCREEN_LINES);
+        }
+        var frag = typeof document.createDocumentFragment === "function"
+          ? document.createDocumentFragment()
+          : null;
+        for (var i = 0; i < batch.length; i += 1) {
+          var entry = batch[i];
+          var row = document.createElement("div");
+          row.className = entry.level === "error"
+            ? "py-line py-line-error"
+            : entry.level === "warn"
+              ? "py-line py-line-warn"
+              : "py-line";
+          row.textContent = entry.text;
+          (frag || screenBox).appendChild(row);
+        }
+        if (frag) {
+          screenBox.appendChild(frag);
+        }
+        while (screenBox.children.length > MAX_SCREEN_LINES) {
+          screenBox.removeChild(screenBox.firstChild);
+        }
+      }
+
+      function clearIdleTimer() {
+        if (idleTimer) {
+          window.clearTimeout(idleTimer);
+          idleTimer = 0;
+        }
+      }
+
+      function terminateIdleWorker() {
+        clearIdleTimer();
+        if (!running && runner && runner.canStop) {
+          try { runner.stop(); } catch (_) {}
+          runner = null;
+        }
+      }
+
+      function scheduleIdleShutdown() {
+        clearIdleTimer();
+        if (running || !runner || !runner.canStop) return;
+        if (typeof document !== "undefined" && document.hidden) {
+          terminateIdleWorker();
+          return;
+        }
+        idleTimer = window.setTimeout(function () {
+          idleTimer = 0;
+          terminateIdleWorker();
+        }, WORKER_IDLE_TTL_MS);
+      }
+
+      function clearOutputs() {
+        cancelEmitRaf();
+        pendingScreenRows = [];
+        if (screenBox) screenBox.innerHTML = "";
+        postToParent({ source: "studio-ide-preview", action: "clear" });
       }
 
       var MAX_SCREEN_LINES = 2000;
       function emit(level, text) {
         var msg = String(text == null ? "" : text);
-        try {
-          parent.postMessage({ source: "studio-ide-preview", level: level, text: msg }, "*");
-        } catch (_) {
-          /* iframe sin parent accesible */
-        }
+        postToParent({ source: "studio-ide-preview", level: level, text: msg });
         if (screenBox) {
-          var row = document.createElement("div");
-          row.className = level === "error"
-            ? "py-line py-line-error"
-            : level === "warn"
-              ? "py-line py-line-warn"
-              : "py-line";
-          row.textContent = msg;
-          screenBox.appendChild(row);
-          while (screenBox.children.length > MAX_SCREEN_LINES) {
-            screenBox.removeChild(screenBox.firstChild);
+          pendingScreenRows.push({ level: level, text: msg });
+          if (pendingScreenRows.length > MAX_SCREEN_LINES * 2) {
+            pendingScreenRows = pendingScreenRows.slice(pendingScreenRows.length - MAX_SCREEN_LINES);
+          }
+          if (!emitRaf) {
+            if (typeof window.requestAnimationFrame === "function") {
+              emitRaf = window.requestAnimationFrame(flushScreenQueue);
+            } else {
+              emitRaf = window.setTimeout(flushScreenQueue, 16);
+            }
           }
         }
       }
@@ -540,9 +624,12 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
 
       function setRunning(next) {
         running = next;
-        if (!next) {
+        if (next) {
+          clearIdleTimer();
+        } else {
           tickerActive = false;
           stopTicker();
+          scheduleIdleShutdown();
         }
         if (stopBtn) stopBtn.hidden = !(next && runner && runner.canStop);
       }
@@ -732,6 +819,7 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
             setStatus("Error en ejecución", "var(--err)");
           } else {
             setStatus(runner && !runner.canStop ? "Ejecutado correctamente (hilo principal)" : "Ejecutado correctamente", "var(--ok)");
+            flushScreenQueue();
             if (screenBox && screenBox.children.length === 0) {
               var note = document.createElement("div");
               note.className = "py-empty";
@@ -820,8 +908,14 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
 
       window.addEventListener("message", function (ev) {
         var d = ev.data;
-        if (!d || d.source !== "studio-ide-repl" || d.action !== "eval") return;
+        if (!d || d.source !== "studio-ide-repl") return;
         if (ev.source !== window.parent) return;
+        if (bridgeNonce && d.nonce !== bridgeNonce) return;
+        if (d.action === "dispose") {
+          disposePythonRunner();
+          return;
+        }
+        if (d.action !== "eval") return;
         var code = String(d.code || "").trim();
         if (!code) return;
         emit("log", ">>> " + code);
@@ -836,6 +930,9 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
         document.addEventListener("visibilitychange", function () {
           if (document.hidden) {
             stopTicker();
+            if (!running && runner && runner.canStop) {
+              terminateIdleWorker();
+            }
           } else if (running && tickerActive) {
             startTicker();
           }
@@ -845,6 +942,9 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       function disposePythonRunner() {
         tickerActive = false;
         stopTicker();
+        clearIdleTimer();
+        cancelEmitRaf();
+        pendingScreenRows = [];
         if (runner) {
           try { runner.stop(); } catch (_) {}
           runner = null;

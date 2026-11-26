@@ -1,0 +1,591 @@
+/**
+ * Submódulo de vista del flujo de mensajes del Asistente IA:
+ * motor incremental DOM durante streaming SSE, promoción de párrafos, planes multi-archivo,
+ * bloques de código con acciones táctiles y sincronización de estado de botones.
+ */
+
+import { icon } from "../ui/icons.js";
+import { escapeHtml } from "../utils/dom.js";
+import {
+  copyToClipboardSafe,
+  formatProseHtml,
+  parseMarkdownSegments,
+  parseMarkdownSegmentsIncremental
+} from "./markdownRenderer.js";
+import { MAX_AI_ATTACHMENTS } from "./mentionPopover.js";
+
+export function createChatMessageView({
+  streamContainer,
+  scrollBody,
+  promptInput,
+  composerForm,
+  getSelectionSnapshot,
+  getCurrentStreamStatus,
+  onInsertAtCursor,
+  onReplaceSelection,
+  onApplyWholeFile,
+  onApplyToFile,
+  onApplyMultiFile,
+  onAfterTurnDomChange,
+  passiveListenOpts
+}) {
+  const streamDomState = new WeakMap();
+  let autoScrollPinned = true;
+  let lastHasSelection = null;
+
+  scrollBody?.addEventListener?.(
+    "scroll",
+    () => {
+      if (!scrollBody) return;
+      const gap = (scrollBody.scrollHeight || 0) - (scrollBody.scrollTop || 0) - (scrollBody.clientHeight || 0);
+      autoScrollPinned = gap <= 48;
+    },
+    passiveListenOpts
+  );
+
+  function scrollToBottom(force = false) {
+    if (scrollBody && (force || autoScrollPinned)) {
+      scrollBody.scrollTop = scrollBody.scrollHeight;
+    }
+  }
+
+  function createCodeActionButton(iconName, label, title, onClick) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-ghost btn-sm";
+    btn.title = title;
+    btn.innerHTML = `${icon(iconName)}<span>${escapeHtml(label)}</span>`;
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  function buildMultiFilePlanElement(multiFiles) {
+    const planEl = document.createElement("div");
+    planEl.className = "chat-multi-file-plan";
+
+    const planHeader = document.createElement("div");
+    planHeader.className = "chat-multi-file-plan-header";
+
+    const planBadge = document.createElement("span");
+    planBadge.className = "chat-multi-file-plan-badge";
+    planBadge.innerHTML = `${icon("sparkles")}<span>Plan multi-archivo detectado (${multiFiles.length} archivos)</span>`;
+
+    const btnApplyAll = document.createElement("button");
+    btnApplyAll.type = "button";
+    btnApplyAll.className = "btn btn-primary btn-sm chat-multi-apply-all-btn";
+    btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
+    btnApplyAll.addEventListener("click", async () => {
+      btnApplyAll.disabled = true;
+      btnApplyAll.innerHTML = `${icon("refreshCw")}<span>Revisando lote…</span>`;
+      if (typeof onApplyMultiFile === "function") {
+        try {
+          const applied = await onApplyMultiFile(
+            multiFiles.map((m) => ({ path: m.filePath, code: m.code, lang: m.lang }))
+          );
+          if (applied === false || applied === 0) {
+            btnApplyAll.disabled = false;
+            btnApplyAll.innerHTML = `${icon("x")}<span>Sin cambios aplicados</span>`;
+            window.setTimeout(() => {
+              if (!btnApplyAll.isConnected) return;
+              btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
+            }, 1500);
+          } else {
+            const countLabel = typeof applied === "number" ? applied : multiFiles.length;
+            btnApplyAll.innerHTML = `${icon("check")}<span>¡${countLabel} archivo(s) aplicados!</span>`;
+            window.setTimeout(() => {
+              if (!btnApplyAll.isConnected) return;
+              btnApplyAll.disabled = false;
+              btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
+            }, 2500);
+          }
+        } catch {
+          btnApplyAll.disabled = false;
+          btnApplyAll.innerHTML = `${icon("x")}<span>Error al aplicar</span>`;
+          window.setTimeout(() => {
+            if (!btnApplyAll.isConnected) return;
+            btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
+          }, 1500);
+        }
+      } else {
+        btnApplyAll.disabled = false;
+      }
+    });
+
+    planHeader.append(planBadge, btnApplyAll);
+
+    const chipsTrack = document.createElement("div");
+    chipsTrack.className = "chat-multi-file-chips";
+    for (const mf of multiFiles) {
+      const chip = document.createElement("span");
+      chip.className = "chat-multi-file-chip";
+      chip.innerHTML = `${icon("fileCode")}<span>${escapeHtml(mf.filePath)}</span>`;
+      chipsTrack.appendChild(chip);
+    }
+
+    planEl.append(planHeader, chipsTrack);
+    return planEl;
+  }
+
+  function buildCodeBlockElement(lang, code, filePath = null, contextHint = null) {
+    const block = document.createElement("div");
+    block.className = "chat-code-block";
+
+    const header = document.createElement("div");
+    header.className = "chat-code-header-wrap";
+
+    const infoWrap = document.createElement("div");
+    infoWrap.style.display = "flex";
+    infoWrap.style.alignItems = "center";
+    infoWrap.style.gap = "var(--space-2xs)";
+
+    const langSpan = document.createElement("span");
+    langSpan.className = "code-font";
+    langSpan.textContent = lang || "código";
+    infoWrap.appendChild(langSpan);
+
+    if (filePath) {
+      const pathBadge = document.createElement("span");
+      pathBadge.className = "chat-code-filepath";
+      pathBadge.innerHTML = `${icon("fileCode")}<span>${escapeHtml(filePath)}</span>`;
+      infoWrap.appendChild(pathBadge);
+    }
+
+    const pre = document.createElement("pre");
+    pre.className = "chat-code-pre code-font";
+    const codeEl = document.createElement("code");
+    codeEl.textContent = code;
+    pre.appendChild(codeEl);
+    const getLiveCode = () => codeEl.textContent || "";
+
+    const actions = document.createElement("div");
+    actions.className = "chat-code-actions-wrap";
+
+    const btnInsert = createCodeActionButton(
+      "arrowDownLeft",
+      "En cursor",
+      "Insertar en la posición del cursor",
+      async () => {
+        btnInsert.disabled = true;
+        let inserted = false;
+        try {
+          inserted = (await onInsertAtCursor?.(getLiveCode(), lang)) !== false;
+        } catch {
+          inserted = false;
+        } finally {
+          btnInsert.disabled = false;
+        }
+        btnInsert.innerHTML = inserted
+          ? `${icon("check")}<span>Insertado</span>`
+          : `${icon("x")}<span>Sin archivo abierto</span>`;
+        window.setTimeout(() => {
+          if (!btnInsert.isConnected) return;
+          btnInsert.innerHTML = `${icon("arrowDownLeft")}<span>En cursor</span>`;
+        }, inserted ? 1300 : 2200);
+      }
+    );
+
+    const hasSelNow = Boolean(getSelectionSnapshot?.()?.selection?.lineCount > 0);
+    const btnReplace = createCodeActionButton(
+      "replace",
+      "Reemplazar código",
+      hasSelNow
+        ? "Reemplazar las líneas seleccionadas"
+        : "Reemplazar línea o bloque correspondiente en el editor",
+      async () => {
+        if (typeof onReplaceSelection !== "function") return;
+        btnReplace.disabled = true;
+        let applied = false;
+        try {
+          applied = (await onReplaceSelection(getLiveCode(), contextHint)) !== false;
+        } catch {
+          applied = false;
+        } finally {
+          btnReplace.disabled = false;
+        }
+        btnReplace.innerHTML = applied
+          ? `${icon("check")}<span>Reemplazado</span>`
+          : `${icon("x")}<span>No aplicado</span>`;
+        window.setTimeout(() => {
+          if (!btnReplace.isConnected) return;
+          btnReplace.innerHTML = `${icon("replace")}<span>Reemplazar código</span>`;
+        }, applied ? 1300 : 2000);
+      }
+    );
+    btnReplace.dataset.action = "replace-selection";
+    btnReplace.disabled = false;
+
+    let btnApplyAction;
+    if (filePath && typeof onApplyToFile === "function") {
+      const baseName = filePath.split("/").pop();
+      btnApplyAction = createCodeActionButton(
+        "fileCheck",
+        `Aplicar a ${baseName}`,
+        `Aplicar o crear archivo ${filePath}`,
+        async () => {
+          btnApplyAction.disabled = true;
+          try {
+            const applied = await onApplyToFile(filePath, getLiveCode(), lang);
+            btnApplyAction.innerHTML =
+              applied === false
+                ? `${icon("x")}<span>Cancelado</span>`
+                : `${icon("check")}<span>Guardado</span>`;
+          } catch {
+            btnApplyAction.innerHTML = `${icon("x")}<span>Error</span>`;
+          }
+          window.setTimeout(() => {
+            if (!btnApplyAction.isConnected) return;
+            btnApplyAction.disabled = false;
+            btnApplyAction.innerHTML = `${icon("fileCheck")}<span>Aplicar a ${escapeHtml(baseName)}</span>`;
+          }, 1500);
+        }
+      );
+    } else {
+      btnApplyAction = createCodeActionButton(
+        "fileCheck",
+        "Aplicar cambios",
+        "Revisar diferencias y aplicar al archivo (reversible con Deshacer)",
+        () => {
+          onApplyWholeFile?.(getLiveCode(), lang, contextHint);
+        }
+      );
+    }
+
+    const btnCopy = createCodeActionButton("copy", "Copiar", "Copiar bloque al portapapeles", async () => {
+      const copied = await copyToClipboardSafe(getLiveCode());
+      btnCopy.innerHTML = copied
+        ? `${icon("check")}<span>Copiado</span>`
+        : `${icon("x")}<span>Sin acceso</span>`;
+      window.setTimeout(() => {
+        if (!btnCopy.isConnected) return;
+        btnCopy.innerHTML = `${icon("copy")}<span>Copiar</span>`;
+      }, 1400);
+    });
+
+    actions.append(btnInsert, btnReplace, btnApplyAction, btnCopy);
+    header.append(infoWrap, actions);
+
+    block.append(header, pre);
+    return block;
+  }
+
+  function appendSegmentNodes(targetParent, seg, contextHint, insertBeforeNode = null) {
+    if (seg.type === "prose") {
+      const wrapper = document.createElement("div");
+      wrapper.innerHTML = formatProseHtml(seg.content);
+      while (wrapper.firstChild) {
+        targetParent.insertBefore(wrapper.firstChild, insertBeforeNode);
+      }
+      return;
+    }
+    const block = buildCodeBlockElement(seg.lang, seg.code, seg.filePath, contextHint);
+    targetParent.insertBefore(block, insertBeforeNode);
+  }
+
+  function appendClosedSegmentsRange(container, state, segments, targetCount) {
+    for (let i = 0; i < targetCount; i += 1) {
+      const seg = segments[i];
+      if (seg.type === "prose") {
+        state.lastProseContent += (state.lastProseContent ? "\n" : "") + (seg.content || "");
+        appendSegmentNodes(container, seg, null, state.tailHost);
+      } else {
+        const contextHint = {
+          precedingProse: state.lastProseContent,
+          previousCodeBlock: state.previousCodeBlock
+        };
+        appendSegmentNodes(container, seg, contextHint, state.tailHost);
+        state.previousCodeBlock = seg.code || "";
+        state.lastProseContent = "";
+        if (seg.filePath) {
+          state.closedFileSegments.push(seg);
+        }
+      }
+      state.closedCount += 1;
+    }
+  }
+
+  function populateAssistantNode(container, markdownText, isStreaming) {
+    let state = streamDomState.get(container);
+    const hasValidState =
+      Boolean(state) &&
+      state.tailHost.parentNode === container &&
+      markdownText.length >= state.closedOffset &&
+      (state.closedOffset === 0 ||
+        markdownText.slice(Math.max(0, state.closedOffset - 32), state.closedOffset) === state.closedAnchor);
+
+    if (!hasValidState) {
+      streamDomState.delete(container);
+      state = null;
+    }
+
+    if (isStreaming) {
+      const parsed = parseMarkdownSegmentsIncremental(
+        markdownText,
+        state ? state.closedOffset : 0,
+        state ? state.lastProseContent : ""
+      );
+      const tailSegs = parsed.segments;
+      const tailOffsets = parsed.segmentOffsets;
+
+      if ((!state || state.closedCount === 0) && tailSegs.length === 0) {
+        streamDomState.delete(container);
+        container.innerHTML = "";
+        const waiting = document.createElement("p");
+        waiting.className = "chat-streaming-note";
+        waiting.textContent = getCurrentStreamStatus?.() || "Generando respuesta…";
+        container.appendChild(waiting);
+        return;
+      }
+
+      if (!state) {
+        container.innerHTML = "";
+        const tailHost = document.createElement("div");
+        tailHost.className = "chat-streaming-tail";
+        const indicator = document.createElement("span");
+        indicator.className = "chat-streaming-note";
+        indicator.textContent = "Escribiendo…";
+        container.append(tailHost, indicator);
+        state = {
+          closedCount: 0,
+          closedOffset: 0,
+          closedAnchor: "",
+          closedFileSegments: [],
+          lastProseContent: "",
+          previousCodeBlock: "",
+          tailHost,
+          indicator,
+          lastTailKey: "",
+          lastCodeText: ""
+        };
+        streamDomState.set(container, state);
+      }
+
+      const localClosedCount = Math.max(0, tailSegs.length - 1);
+      if (localClosedCount > 0) {
+        appendClosedSegmentsRange(container, state, tailSegs, localClosedCount);
+        if (tailOffsets.length > localClosedCount) {
+          state.closedOffset = tailOffsets[localClosedCount];
+          state.closedAnchor = markdownText.slice(Math.max(0, state.closedOffset - 32), state.closedOffset);
+        }
+        state.lastTailKey = "";
+        state.lastCodeText = "";
+      }
+
+      const activeSeg = tailSegs[tailSegs.length - 1];
+      if (activeSeg) {
+        if (activeSeg.type === "code") {
+          const tailKey = `code:${state.closedCount}:${activeSeg.lang || ""}:${activeSeg.filePath || ""}`;
+          const existingCodeEl =
+            state.lastTailKey === tailKey ? state.tailHost.querySelector(".chat-code-pre code") : null;
+          if (existingCodeEl) {
+            if (
+              state.lastCodeText &&
+              activeSeg.code.startsWith(state.lastCodeText) &&
+              existingCodeEl.firstChild &&
+              typeof existingCodeEl.firstChild.appendData === "function"
+            ) {
+              const delta = activeSeg.code.slice(state.lastCodeText.length);
+              if (delta) {
+                existingCodeEl.firstChild.appendData(delta);
+              }
+            } else {
+              existingCodeEl.textContent = activeSeg.code;
+            }
+            state.lastCodeText = activeSeg.code;
+          } else {
+            state.tailHost.innerHTML = "";
+            const contextHint = {
+              precedingProse: state.lastProseContent,
+              previousCodeBlock: state.previousCodeBlock
+            };
+            appendSegmentNodes(state.tailHost, activeSeg, contextHint, null);
+            state.lastTailKey = tailKey;
+            state.lastCodeText = activeSeg.code;
+          }
+        } else {
+          // Promocionar párrafos de prosa ya completados (delimitados por \n\n) para evitar re-parseo O(N²) en respuestas largas
+          const rawTail = markdownText.slice(state.closedOffset);
+          const paraSplitIdx = tailSegs.length === 1 ? rawTail.lastIndexOf("\n\n") : -1;
+          if (paraSplitIdx > 0) {
+            const stableText = rawTail.slice(0, paraSplitIdx).trim();
+            if (stableText) {
+              appendClosedSegmentsRange(container, state, [{ type: "prose", content: stableText }], 1);
+            }
+            state.closedOffset += paraSplitIdx + 2;
+            state.closedAnchor = markdownText.slice(Math.max(0, state.closedOffset - 32), state.closedOffset);
+            const remProse = rawTail.slice(paraSplitIdx + 2).trim();
+            state.tailHost.innerHTML = "";
+            state.lastTailKey = `prose:${state.closedCount}`;
+            state.lastCodeText = "";
+            if (remProse) {
+              appendSegmentNodes(state.tailHost, { type: "prose", content: remProse }, null, null);
+            }
+          } else {
+            state.tailHost.innerHTML = "";
+            state.lastTailKey = `prose:${state.closedCount}`;
+            state.lastCodeText = "";
+            appendSegmentNodes(state.tailHost, activeSeg, null, null);
+          }
+        }
+      }
+      return;
+    }
+
+    if (state) {
+      const parsed = parseMarkdownSegmentsIncremental(
+        markdownText,
+        state.closedOffset,
+        state.lastProseContent
+      );
+      appendClosedSegmentsRange(container, state, parsed.segments, parsed.segments.length);
+      state.tailHost.remove();
+      state.indicator.remove();
+      streamDomState.delete(container);
+
+      if (state.closedFileSegments.length >= 2) {
+        container.insertBefore(buildMultiFilePlanElement(state.closedFileSegments), container.firstChild);
+      }
+      return;
+    }
+
+    const segments = parseMarkdownSegments(markdownText);
+    streamDomState.delete(container);
+    container.innerHTML = "";
+
+    const multiFiles = segments.filter((s) => s.type === "code" && s.filePath);
+    if (multiFiles.length >= 2) {
+      container.appendChild(buildMultiFilePlanElement(multiFiles));
+    }
+
+    let lastProseContent = "";
+    let previousCodeBlock = "";
+    for (const seg of segments) {
+      if (seg.type === "prose") {
+        lastProseContent += (lastProseContent ? "\n" : "") + (seg.content || "");
+        appendSegmentNodes(container, seg, null, null);
+      } else {
+        const contextHint = {
+          precedingProse: lastProseContent,
+          previousCodeBlock
+        };
+        appendSegmentNodes(container, seg, contextHint, null);
+        previousCodeBlock = seg.code || "";
+        lastProseContent = "";
+      }
+    }
+  }
+
+  function appendConversationTurnToDom(userText, assistantIndex) {
+    if (!streamContainer) return false;
+    if (streamContainer.children.length === 0 || streamContainer.querySelector?.(".chat-empty-welcome")) {
+      return false;
+    }
+    const capsule = document.createElement("div");
+    capsule.className = "chat-user-capsule";
+    capsule.textContent = userText;
+    const aiNode = document.createElement("div");
+    aiNode.className = "chat-ai-response";
+    aiNode.dataset.assistantIndex = String(assistantIndex);
+    populateAssistantNode(aiNode, "", true);
+    streamContainer.append(capsule, aiNode);
+    onAfterTurnDomChange?.();
+    return true;
+  }
+
+  function renderConversation(conversation, isLiveStreamActive) {
+    if (!streamContainer) return;
+    streamContainer.innerHTML = "";
+
+    if (conversation.length === 0) {
+      const welcome = document.createElement("div");
+      welcome.className = "chat-empty-welcome";
+      welcome.innerHTML = `
+        <div class="chat-empty-title">Asistente contextual listo</div>
+        <p>Configurado exclusivamente con proveedores y modelos gratuitos. Leo automáticamente el archivo abierto y podés sumar hasta ${MAX_AI_ATTACHMENTS} archivos con <code>@archivo</code>.</p>
+        <div class="chat-quick-prompts">
+          <button type="button" class="btn btn-sm" data-quick-prompt="Revisá este archivo y sugerí mejoras concretas.">Revisar archivo</button>
+          <button type="button" class="btn btn-sm" data-quick-prompt="Explicame paso a paso cómo funciona este código.">Explicar código</button>
+        </div>
+      `;
+      welcome.querySelectorAll("[data-quick-prompt]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const text = btn.getAttribute("data-quick-prompt") || "";
+          if (promptInput) {
+            promptInput.value = text;
+            composerForm?.requestSubmit();
+          }
+        });
+      });
+      streamContainer.appendChild(welcome);
+      return;
+    }
+
+    conversation.forEach((msg, index) => {
+      if (msg.role === "user") {
+        const capsule = document.createElement("div");
+        capsule.className = "chat-user-capsule";
+        capsule.textContent = msg.content;
+        streamContainer.appendChild(capsule);
+      } else {
+        const aiNode = document.createElement("div");
+        aiNode.className = "chat-ai-response";
+        aiNode.dataset.assistantIndex = String(index);
+        const isLiveTail = index === conversation.length - 1 && isLiveStreamActive;
+        populateAssistantNode(aiNode, msg.content, isLiveTail);
+        streamContainer.appendChild(aiNode);
+      }
+    });
+
+    onAfterTurnDomChange?.();
+  }
+
+  function updateLastAssistantMessage(markdownText, isStreaming) {
+    if (!streamContainer) return;
+    const nodes = streamContainer.querySelectorAll(".chat-ai-response");
+    const lastNode = nodes[nodes.length - 1];
+    if (lastNode && (typeof HTMLElement === "undefined" || lastNode instanceof HTMLElement)) {
+      populateAssistantNode(lastNode, markdownText, isStreaming);
+    }
+  }
+
+  function appendErrorBanner(message) {
+    if (!streamContainer) return;
+    const banner = document.createElement("div");
+    banner.className = "chat-error-banner";
+    banner.setAttribute("role", "alert");
+    banner.textContent = message;
+    streamContainer.appendChild(banner);
+    scrollToBottom(true);
+  }
+
+  function syncReplaceButtonsState(providedSnapshot = null) {
+    if (!streamContainer) return;
+    const snapshot = providedSnapshot || getSelectionSnapshot?.();
+    const hasSel = Boolean(snapshot?.selection?.lineCount > 0);
+    if (lastHasSelection === hasSel) return;
+    lastHasSelection = hasSel;
+    const buttons = streamContainer.querySelectorAll('button[data-action="replace-selection"]');
+    for (const btn of buttons) {
+      if (btn instanceof HTMLButtonElement) {
+        btn.disabled = false;
+        btn.title = hasSel
+          ? "Reemplazar las líneas seleccionadas"
+          : "Reemplazar línea o bloque correspondiente en el editor";
+      }
+    }
+  }
+
+  return {
+    appendConversationTurnToDom,
+    renderConversation,
+    updateLastAssistantMessage,
+    appendErrorBanner,
+    scrollToBottom,
+    syncReplaceButtonsState,
+    setAutoScrollPinned(pinned) {
+      autoScrollPinned = Boolean(pinned);
+    },
+    resetSelectionCache() {
+      lastHasSelection = null;
+    }
+  };
+}

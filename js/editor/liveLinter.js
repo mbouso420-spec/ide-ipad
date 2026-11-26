@@ -1,10 +1,14 @@
 /**
  * Diagnóstico / linting en vivo bajo demanda (debounce 500 ms) para JavaScript (Acorn lazy),
- * JSON (`JSON.parse` + localizador de línea/columna) y HTML (escáner estructural puro).
+ * TypeScript / TSX (transpilación offline + Acorn), JSON (`JSON.parse` + localizador de línea/columna),
+ * HTML (escáner estructural puro) y CSS (escáner estructural puro sin dependencias).
  */
 
+import { transpileTypeScriptAndJsx } from "../preview/tsTranspiler.js";
+import { JSX_RUNTIME_HELPER } from "../preview/ts/jsxExpander.js";
+
 export const LIVE_LINT_DEBOUNCE_MS = 500;
-export const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
+const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
 const MAX_LIVE_DIAGNOSTICS = 25;
 const ACORN_LOAD_TIMEOUT_MS = 4000;
 const ACORN_RETRY_COOLDOWN_MS = 60_000;
@@ -13,9 +17,12 @@ const LIVE_LINT_EXTENSIONS = new Set([
   "js",
   "mjs",
   "cjs",
+  "ts",
+  "tsx",
   "json",
   "html",
-  "htm"
+  "htm",
+  "css"
 ]);
 
 const HTML_VOID_TAGS = new Set([
@@ -719,6 +726,251 @@ export async function lintJavaScript(code, ext = "js", { parseFn = null } = {}) 
 }
 
 /**
+ * Valida estructura básica CSS (comentarios/cadenas sin cerrar, llaves/paréntesis/corchetes
+ * desbalanceados, declaraciones malformadas y bloques vacíos) sin dependencias externas.
+ * @param {string} code
+ * @returns {Array<{ line: number, column: number, severity: "error" | "warning", message: string }>}
+ */
+export function lintCss(code) {
+  const src = String(code ?? "");
+  if (!src.trim()) return [];
+
+  const issues = [];
+  const stack = [];
+  const pairs = { "{": "}", "(": ")", "[": "]" };
+  const closeToOpen = { "}": "{", ")": "(", "]": "[" };
+  const len = src.length;
+  let i = 0;
+
+  // Seguimiento de contenido de declaración dentro de bloques `{ ... }`
+  let declStartIdx = -1;
+  let declText = "";
+  let inBlockHasContent = false;
+  const blockStack = []; // { openIdx, hasContent, isAtRule }
+  let seenAtSinceBoundary = false;
+
+  const pushIssue = (index, severity, message) => {
+    if (issues.length >= MAX_LIVE_DIAGNOSTICS) return;
+    const { line, column } = indexToLineCol(src, index);
+    issues.push({ line, column, severity, message });
+  };
+
+  const checkDeclaration = (rawText, startIndex) => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return;
+    if (trimmed.startsWith("@")) return;
+    const topBlock = blockStack.length > 0 ? blockStack[blockStack.length - 1] : null;
+    if (!topBlock || topBlock.isAtRule) return;
+    const colonIdx = trimmed.indexOf(":");
+    if (colonIdx === -1) {
+      pushIssue(startIndex, "error", `[CSS] Declaración sin ':' ("${trimmed.slice(0, 40)}").`);
+      return;
+    }
+    const prop = trimmed.slice(0, colonIdx).trim();
+    const val = trimmed.slice(colonIdx + 1).trim();
+    if (!prop) {
+      pushIssue(startIndex, "error", "[CSS] Falta el nombre de la propiedad antes de ':'.");
+    } else if (!val) {
+      pushIssue(startIndex, "error", `[CSS] Falta el valor para la propiedad "${prop}".`);
+    }
+  };
+
+  const resetDecl = () => {
+    declStartIdx = -1;
+    declText = "";
+  };
+
+  while (i < len && issues.length < MAX_LIVE_DIAGNOSTICS) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    // Comentario /* ... */
+    if (ch === "/" && next === "*") {
+      const end = src.indexOf("*/", i + 2);
+      if (end === -1) {
+        pushIssue(i, "error", "[CSS] Comentario '/*' sin cerrar con '*/'.");
+        return issues.slice(0, MAX_LIVE_DIAGNOSTICS);
+      }
+      i = end + 2;
+      continue;
+    }
+
+    // Cadena '...' o "..."
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      const start = i;
+      let closed = false;
+      if (declStartIdx === -1 && blockStack.length > 0) declStartIdx = i;
+      i += 1;
+      while (i < len) {
+        if (src[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === "\n" || src[i] === "\r") {
+          pushIssue(start, "error", `[CSS] Cadena ${quote}...${quote} sin cerrar antes del fin de línea.`);
+          closed = true;
+          break;
+        }
+        if (src[i] === quote) {
+          closed = true;
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) {
+        pushIssue(start, "error", `[CSS] Cadena ${quote}...${quote} sin cerrar.`);
+        return issues.slice(0, MAX_LIVE_DIAGNOSTICS);
+      }
+      if (blockStack.length > 0 && stack.every((s) => s.ch === "{")) {
+        declText += src.slice(start, i);
+        inBlockHasContent = true;
+      }
+      continue;
+    }
+
+    if (ch === "@" && stack.every((s) => s.ch === "{")) {
+      seenAtSinceBoundary = true;
+    }
+
+    if (ch === "{") {
+      if (blockStack.length > 0) {
+        blockStack[blockStack.length - 1].hasContent = true;
+      }
+      stack.push({ ch: "{", index: i });
+      blockStack.push({ openIdx: i, hasContent: false, isAtRule: seenAtSinceBoundary });
+      seenAtSinceBoundary = false;
+      inBlockHasContent = false;
+      resetDecl();
+      i += 1;
+      continue;
+    }
+
+    if (ch === "}") {
+      if (stack.length === 0 || stack[stack.length - 1].ch !== "{") {
+        pushIssue(i, "error", "[CSS] Llave de cierre '}' inesperada sin apertura.");
+        i += 1;
+        continue;
+      }
+      checkDeclaration(declText, declStartIdx === -1 ? i : declStartIdx);
+      resetDecl();
+      stack.pop();
+      const closedBlock = blockStack.pop();
+      if (closedBlock && !closedBlock.hasContent && !inBlockHasContent && !closedBlock.isAtRule) {
+        pushIssue(closedBlock.openIdx, "warning", "[CSS warning] Regla CSS vacía sin declaraciones.");
+      }
+      inBlockHasContent = blockStack.length > 0 ? blockStack[blockStack.length - 1].hasContent : false;
+      seenAtSinceBoundary = false;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "(" || ch === "[") {
+      stack.push({ ch, index: i });
+      if (blockStack.length > 0 && stack.filter((s) => s.ch !== "{").length === 1) {
+        if (declStartIdx === -1) declStartIdx = i;
+        declText += ch;
+        inBlockHasContent = true;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === ")" || ch === "]") {
+      if (stack.length === 0 || stack[stack.length - 1].ch !== closeToOpen[ch]) {
+        pushIssue(i, "error", `[CSS] Delimitador inesperado '${ch}' sin apertura.`);
+      } else {
+        stack.pop();
+        if (blockStack.length > 0 && stack.every((s) => s.ch === "{")) {
+          declText += ch;
+        }
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === ";" && stack.every((s) => s.ch === "{")) {
+      if (blockStack.length > 0) {
+        checkDeclaration(declText, declStartIdx === -1 ? i : declStartIdx);
+        if (declText.trim()) {
+          blockStack[blockStack.length - 1].hasContent = true;
+          inBlockHasContent = true;
+        }
+      }
+      seenAtSinceBoundary = false;
+      resetDecl();
+      i += 1;
+      continue;
+    }
+
+    if (blockStack.length > 0 && stack.every((s) => s.ch === "{")) {
+      if (ch > " ") {
+        if (declStartIdx === -1) declStartIdx = i;
+        blockStack[blockStack.length - 1].hasContent = true;
+        inBlockHasContent = true;
+      }
+      if (declStartIdx !== -1) {
+        declText += ch;
+      }
+    }
+
+    i += 1;
+  }
+
+  for (let s = stack.length - 1; s >= 0; s -= 1) {
+    const unclosed = stack[s];
+    pushIssue(unclosed.index, "error", `[CSS] Falta cerrar '${pairs[unclosed.ch]}' abierto aquí.`);
+  }
+
+  return issues.slice(0, MAX_LIVE_DIAGNOSTICS);
+}
+
+/**
+ * Valida sintaxis TypeScript / TSX 100% offline transpilando tipos/JSX con `tsTranspiler.js`
+ * y verificando el JavaScript resultante con Acorn (o respaldo léxico offline).
+ * @param {string} code
+ * @param {"ts" | "tsx"} [ext="ts"]
+ * @param {{ parseFn?: Function }} [options]
+ */
+export async function lintTypeScript(code, ext = "ts", { parseFn = null } = {}) {
+  const src = String(code ?? "");
+  if (!src.trim()) return [];
+  const isTsx = ext === "tsx";
+  const tag = isTsx ? "[TSX]" : "[TS]";
+  const maxLines = src.split("\n").length;
+
+  let transpiledCode;
+  try {
+    const res = transpileTypeScriptAndJsx(src, {
+      jsx: isTsx,
+      fileName: isTsx ? "document.tsx" : "document.ts"
+    });
+    transpiledCode = res.code;
+    if (res.usedJsx && transpiledCode.startsWith(JSX_RUNTIME_HELPER)) {
+      transpiledCode = transpiledCode.slice(JSX_RUNTIME_HELPER.length);
+    }
+  } catch (err) {
+    const line = Math.min(maxLines, Math.max(1, Number(err?.line || err?.loc?.line) || 1));
+    const column = Math.max(1, Number(err?.column || err?.loc?.column) || 1);
+    return [{
+      line,
+      column,
+      severity: "error",
+      message: `${tag} ${String(err?.message || "Error de sintaxis TypeScript/JSX")}`
+    }];
+  }
+
+  const jsIssues = await lintJavaScript(transpiledCode, "js", { parseFn });
+  return jsIssues.map((issue) => ({
+    line: Math.min(maxLines, Math.max(1, Number(issue.line) || 1)),
+    column: Math.max(1, Number(issue.column) || 1),
+    severity: issue.severity || "error",
+    message: String(issue.message || "Error de sintaxis").replace(/^\[JS\]\s*/i, `${tag} `)
+  }));
+}
+
+/**
  * Ejecuta diagnóstico en vivo sobre el archivo indicado si su extensión está soportada.
  * @param {string} filePath
  * @param {string} content
@@ -734,6 +986,12 @@ export async function lintDocument(filePath, content, { parseJsFn = null } = {})
   }
   if (ext === "html" || ext === "htm") {
     return lintHtml(content);
+  }
+  if (ext === "css") {
+    return lintCss(content);
+  }
+  if (ext === "ts" || ext === "tsx") {
+    return lintTypeScript(content, ext, { parseFn: parseJsFn });
   }
   return lintJavaScript(content, ext, { parseFn: parseJsFn });
 }

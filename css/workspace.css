@@ -317,6 +317,8 @@
   gap: var(--space-md);
   padding: var(--space-md);
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  contain: layout style;
 }
 
 .gh-section {
@@ -514,6 +516,8 @@
   font-size: var(--text-xs);
   line-height: 1.6;
   overflow: auto;
+  overscroll-behavior-y: contain;
+  contain: layout style;
   max-height: calc(var(--vvh) - 180px);
 }
 
@@ -720,7 +724,6 @@
   border: 0;
   background: #ffffff;
   color: #111827;
-  transition: max-width var(--dur-short) var(--ease-out);
 }
 
 .preview-iframe.device-mobile {
@@ -779,6 +782,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  contain: layout style;
   padding: var(--space-xs);
   display: flex;
   flex-direction: column;
@@ -856,6 +861,8 @@
   gap: var(--space-3xs);
   max-height: calc(var(--vvh) - 210px);
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  contain: layout style;
 }
 
 .quick-open-item {
@@ -963,8 +970,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
   animation: contextMenuFadeIn var(--dur-micro) var(--ease-out);
 }
 
@@ -1047,6 +1052,8 @@
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  contain: layout style;
   background: var(--color-editor-bg, oklch(14% 0.01 255));
   padding: var(--space-md);
   gap: var(--space-md);
@@ -1279,6 +1286,8 @@
   min-height: 160px;
   max-height: 380px;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  contain: layout style;
   font-family: var(--font-outlier);
   font-size: var(--text-xs);
   line-height: 1.6;

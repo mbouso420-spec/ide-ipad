@@ -25,10 +25,23 @@ function sanitizeBase64Payload(raw) {
  */
 export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateFileContent }) {
   let currentActiveFile = null;
+  let activeReader = null;
   const listenerController = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = listenerController ? { signal: listenerController.signal } : undefined;
 
+  function abortActiveReader() {
+    if (!activeReader) return;
+    const reader = activeReader;
+    activeReader = null;
+    try {
+      reader.abort?.();
+    } catch (_) {
+      /* entorno sin abort o lector ya finalizado */
+    }
+  }
+
   function hide() {
+    abortActiveReader();
     currentActiveFile = null;
     if (binaryPreviewEl) {
       binaryPreviewEl.hidden = true;
@@ -65,9 +78,12 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
     }
     const ext = (file.path || "").split(".").pop().toLowerCase();
     const targetFileId = file.id;
+    abortActiveReader();
     if (ext === "svg") {
       const reader = new FileReader();
+      activeReader = reader;
       reader.onload = () => {
+        if (activeReader === reader) activeReader = null;
         if (!currentActiveFile || currentActiveFile.id !== targetFileId) return;
         const text = String(reader.result || "");
         if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text)) {
@@ -82,12 +98,18 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
         void onUpdateFileContent(file, { text: safeSvg });
       };
       reader.onerror = () => {
+        if (activeReader === reader) activeReader = null;
         showInlineUploadError("No se pudo leer el archivo SVG seleccionado.");
+      };
+      reader.onabort = () => {
+        if (activeReader === reader) activeReader = null;
       };
       reader.readAsText(selectedFileBlob, "utf-8");
     } else {
       const reader = new FileReader();
+      activeReader = reader;
       reader.onload = () => {
+        if (activeReader === reader) activeReader = null;
         if (!currentActiveFile || currentActiveFile.id !== targetFileId) return;
         const res = String(reader.result || "");
         const commaIdx = res.indexOf(",");
@@ -118,7 +140,11 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
         void onUpdateFileContent(file, { base64: cleanB64 });
       };
       reader.onerror = () => {
+        if (activeReader === reader) activeReader = null;
         showInlineUploadError("No se pudo leer la imagen seleccionada.");
+      };
+      reader.onabort = () => {
+        if (activeReader === reader) activeReader = null;
       };
       reader.readAsDataURL(selectedFileBlob);
     }

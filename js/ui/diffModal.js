@@ -110,9 +110,10 @@ export function initDiffModal() {
     return rowEl;
   }
 
-  function renderLinesDiff(oldCode, newCode) {
-    if (!bodyEl) return;
-    const { rows, addedCount, removedCount, lineEndingsOnly } = computeLineDiff(oldCode || "", newCode || "");
+  function renderLinesDiff(oldCode, newCode, precomputed = null) {
+    if (!bodyEl) return null;
+    const diffResult = precomputed || computeLineDiff(oldCode || "", newCode || "");
+    const { rows, addedCount, removedCount, lineEndingsOnly } = diffResult;
     if (statsEl) {
       statsEl.innerHTML = `
         <span class="diff-stat-add">+${addedCount}</span>
@@ -128,7 +129,7 @@ export function initDiffModal() {
         ? "Los archivos solo difieren en el formato de fin de línea (CRLF de Windows vs LF de Unix)."
         : "El contenido nuevo es idéntico al actual (sin diferencias).";
       bodyEl.appendChild(empty);
-      return;
+      return diffResult;
     }
 
     let renderedCount = 0;
@@ -156,9 +157,10 @@ export function initDiffModal() {
     };
 
     appendChunk(null);
+    return diffResult;
   }
 
-  function renderMultiBar() {
+  function buildMultiBar() {
     if (!multiBarEl || !multiState) return;
     const { items, activeIndex, selectable } = multiState;
     multiBarEl.hidden = false;
@@ -201,6 +203,7 @@ export function initDiffModal() {
 
     const chipsList = document.createElement("div");
     chipsList.className = "diff-multi-files";
+    const pillEls = [];
 
     items.forEach((item, idx) => {
       const wrap = document.createElement("div");
@@ -231,9 +234,26 @@ export function initDiffModal() {
 
       wrap.appendChild(fileBtn);
       chipsList.appendChild(wrap);
+      pillEls.push(wrap);
     });
 
     multiBarEl.append(navRow, chipsList);
+    multiState.barRefs = { btnPrev, btnNext, counter, pillEls };
+  }
+
+  function renderMultiBar() {
+    if (!multiBarEl || !multiState) return;
+    if (!multiState.barRefs) {
+      buildMultiBar();
+      return;
+    }
+    const { items, activeIndex, barRefs } = multiState;
+    barRefs.btnPrev.disabled = activeIndex <= 0;
+    barRefs.btnNext.disabled = activeIndex >= items.length - 1;
+    barRefs.counter.textContent = `Archivo ${activeIndex + 1} de ${items.length}`;
+    for (let idx = 0; idx < barRefs.pillEls.length; idx += 1) {
+      barRefs.pillEls[idx].classList?.toggle("is-active", idx === activeIndex);
+    }
   }
 
   function syncConfirmMultiButton() {
@@ -245,11 +265,16 @@ export function initDiffModal() {
 
   function syncActiveMultiItem() {
     if (!multiState || multiState.items.length === 0) return;
-    const current = multiState.items[multiState.activeIndex];
+    const idx = multiState.activeIndex;
+    const current = multiState.items[idx];
     if (titleEl) {
       titleEl.textContent = current.title || `${multiState.baseTitle}: ${current.path}`;
     }
-    renderLinesDiff(current.oldCode || "", current.newCode || "");
+    const cached = multiState.diffCache?.get(idx) || null;
+    const computed = renderLinesDiff(current.oldCode || "", current.newCode || "", cached);
+    if (!cached && computed && multiState.diffCache) {
+      multiState.diffCache.set(idx, computed);
+    }
     renderMultiBar();
     syncConfirmMultiButton();
   }
@@ -298,6 +323,8 @@ export function initDiffModal() {
       baseTitle: title,
       selectable: Boolean(selectable),
       activeIndex: safeIdx,
+      barRefs: null,
+      diffCache: new Map(),
       items: items.map((it) => ({
         ...it,
         checked: it.checked !== false

@@ -390,7 +390,7 @@ function isValidImportedSecretString(raw) {
   return trimmed.length > 0 && trimmed.length <= 512 && !/\s/.test(trimmed);
 }
 
-export function importKeysBundle(rawJson) {
+export function importKeysBundle(rawJson, options = null) {
   if (typeof rawJson !== "string" || rawJson.length > MAX_KEY_BUNDLE_JSON_BYTES) {
     throw new Error("Formato de claves inválido.");
   }
@@ -406,35 +406,66 @@ export function importKeysBundle(rawJson) {
   if (Array.isArray(parsed)) {
     return 0;
   }
+
+  const recordRejected = (provider, reason, code = "ERR_INVALID_FORMAT") => {
+    const entry = { provider, reason, code };
+    if (Array.isArray(options?.rejected)) {
+      options.rejected.push(entry);
+    }
+    if (typeof options?.onRejected === "function") {
+      options.onRejected(entry);
+    }
+  };
+
   let count = 0;
   for (const id of Object.keys(AI_PROVIDERS)) {
-    if (Object.hasOwn(parsed, id) && isValidImportedSecretString(parsed[id])) {
-      saveApiKey(id, parsed[id].trim());
-      count += 1;
+    if (!Object.hasOwn(parsed, id)) continue;
+    const rawVal = parsed[id];
+    if (typeof rawVal !== "string" || !rawVal.trim()) continue;
+    if (!isValidImportedSecretString(rawVal)) {
+      recordRejected(id, "La credencial contiene caracteres de control, espacios o excede la longitud permitida.");
+      continue;
     }
+    const fmt = validateCredentialFormat(id, rawVal);
+    if (!fmt.valid) {
+      recordRejected(id, fmt.reason || "Formato de API Key inválido.", fmt.code || "ERR_INVALID_FORMAT");
+      continue;
+    }
+    saveApiKey(id, fmt.clean || rawVal.trim());
+    count += 1;
   }
+
   const ghVal =
     (Object.hasOwn(parsed, "githubPat") && parsed.githubPat) ||
     (Object.hasOwn(parsed, "github") && parsed.github) ||
     (Object.hasOwn(parsed, "ghToken") && parsed.ghToken) ||
     (Object.hasOwn(parsed, "token") && parsed.token) ||
     null;
-  if (isValidImportedSecretString(ghVal)) {
-    try {
-      const cleanPat = ghVal.trim();
-      const local = getStorageArea("localStorage");
-      const session = getStorageArea("sessionStorage");
-      local?.removeItem(GH_TOKEN_STORAGE_KEY);
-      session?.removeItem(GH_TOKEN_STORAGE_KEY);
-      local?.removeItem(GH_REPOS_CACHE_KEY);
-      session?.removeItem(GH_REPOS_CACHE_KEY);
-      local?.removeItem(GH_USER_CACHE_KEY);
-      session?.removeItem(GH_USER_CACHE_KEY);
-      const target = getKeyStorageMode() === "session" ? session : local;
-      target?.setItem(GH_TOKEN_STORAGE_KEY, cleanPat);
-      count += 1;
-    } catch {
-      // Ignorar
+  if (typeof ghVal === "string" && ghVal.trim()) {
+    if (!isValidImportedSecretString(ghVal)) {
+      recordRejected("github", "El token de GitHub contiene caracteres de control, espacios o excede la longitud permitida.");
+    } else {
+      const fmt = validateCredentialFormat("github", ghVal);
+      if (!fmt.valid) {
+        recordRejected("github", fmt.reason || "Formato de token de GitHub inválido.", fmt.code || "ERR_INVALID_FORMAT");
+      } else {
+        try {
+          const cleanPat = fmt.clean || ghVal.trim();
+          const local = getStorageArea("localStorage");
+          const session = getStorageArea("sessionStorage");
+          local?.removeItem(GH_TOKEN_STORAGE_KEY);
+          session?.removeItem(GH_TOKEN_STORAGE_KEY);
+          local?.removeItem(GH_REPOS_CACHE_KEY);
+          session?.removeItem(GH_REPOS_CACHE_KEY);
+          local?.removeItem(GH_USER_CACHE_KEY);
+          session?.removeItem(GH_USER_CACHE_KEY);
+          const target = getKeyStorageMode() === "session" ? session : local;
+          target?.setItem(GH_TOKEN_STORAGE_KEY, cleanPat);
+          count += 1;
+        } catch {
+          // Ignorar
+        }
+      }
     }
   }
   if (typeof parsed.activeProvider === "string" && Object.hasOwn(AI_PROVIDERS, parsed.activeProvider)) {

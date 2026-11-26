@@ -9,11 +9,12 @@ const DEFAULT_MAX_TRACKED_FILES = 50;
 
 /**
  * Renderiza los marcadores de error en la regla visual global (#editor-error-ruler).
- * @param {Array<{ lineNum: number, errorMessage: string }>} markers
+ * @param {Array<{ lineNum: number, errorMessage: string, severity?: "error" | "warning" }>} markers
  * @param {number} totalLines
  * @param {(lineNum: number) => void} onJump
+ * @param {(() => void) | null} [onOpenDiagnosticsPanel]
  */
-function renderErrorRuler(markers, totalLines, onJump) {
+function renderErrorRuler(markers, totalLines, onJump, onOpenDiagnosticsPanel = null) {
   const rulerEl = typeof document !== "undefined" ? document.getElementById("editor-error-ruler") : null;
   if (!rulerEl) return;
   if (!markers || markers.length === 0) {
@@ -32,7 +33,7 @@ function renderErrorRuler(markers, totalLines, onJump) {
   for (const m of markers) {
     const pill = document.createElement("button");
     pill.type = "button";
-    const isWarn = /warning/i.test(m.errorMessage || "");
+    const isWarn = m.severity === "warning" || (m.severity !== "error" && /warning/i.test(m.errorMessage || ""));
     pill.className = isWarn ? "editor-error-marker-pill is-warning" : "editor-error-marker-pill";
     pill.title = `Línea ${m.lineNum}: ${m.errorMessage} (tocá para ir a la línea)`;
     pill.setAttribute("aria-label", `Línea ${m.lineNum}: ${m.errorMessage}`);
@@ -41,6 +42,7 @@ function renderErrorRuler(markers, totalLines, onJump) {
     pill.addEventListener("click", (e) => {
       e.stopPropagation();
       onJump?.(m.lineNum);
+      onOpenDiagnosticsPanel?.();
     });
     if (frag) {
       frag.appendChild(pill);
@@ -60,6 +62,7 @@ function renderErrorRuler(markers, totalLines, onJump) {
 export function createErrorMarkersController({
   enableGlobalRuler = true,
   onJump = null,
+  onOpenDiagnosticsPanel = null,
   maxMarkersPerFile = DEFAULT_MAX_MARKERS_PER_FILE,
   maxTrackedFiles = DEFAULT_MAX_TRACKED_FILES
 } = {}) {
@@ -85,13 +88,28 @@ export function createErrorMarkersController({
     return [...(markersByFile.get(resolveKey(fileId)) || [])];
   }
 
-  function addMarker(fileId, lineNum, errorMessage) {
+  function getDiagnostics(fileId) {
+    const list = markersByFile.get(resolveKey(fileId)) || [];
+    return list.map((m) => ({
+      line: m.lineNum,
+      column: m.column || 1,
+      severity: m.severity || (/warning/i.test(m.errorMessage || "") ? "warning" : "error"),
+      message: m.errorMessage
+    }));
+  }
+
+  function addMarker(fileId, lineNum, errorMessage, meta = null) {
     const num = Math.max(1, parseInt(lineNum, 10) || 1);
     const msg = String(errorMessage || "Error de compilación / sintaxis");
+    const column = Math.max(1, parseInt(meta?.column, 10) || 1);
+    const severity =
+      meta?.severity === "warning" || (meta?.severity !== "error" && /warning/i.test(msg))
+        ? "warning"
+        : "error";
     const key = resolveKey(fileId);
     const existing = markersByFile.get(key) || [];
     const isDuplicate = existing.some((m) => m.lineNum === num && m.errorMessage === msg);
-    const marker = { lineNum: num, errorMessage: msg };
+    const marker = { lineNum: num, errorMessage: msg, column, severity };
 
     if (!isDuplicate) {
       existing.push(marker);
@@ -139,18 +157,19 @@ export function createErrorMarkersController({
   function syncRuler(fileId, totalLines = 1) {
     if (!enableGlobalRuler) return;
     const list = markersByFile.get(resolveKey(fileId)) || [];
-    renderErrorRuler(list, totalLines, onJump);
+    renderErrorRuler(list, totalLines, onJump, onOpenDiagnosticsPanel);
   }
 
   function destroy() {
     markersByFile.clear();
     if (enableGlobalRuler) {
-      renderErrorRuler([], 1, () => {});
+      renderErrorRuler([], 1, () => {}, null);
     }
   }
 
   return {
     getMarkers,
+    getDiagnostics,
     addMarker,
     clearFile,
     dropFile,

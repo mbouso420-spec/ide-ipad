@@ -132,11 +132,19 @@
   color: var(--color-muted);
   font-size: var(--text-xs);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition:
     background-color var(--dur-micro) var(--ease-out),
     color var(--dur-micro) var(--ease-out),
     border-color var(--dur-micro) var(--ease-out);
+}
+
+.storage-mode-btn:hover {
+  background: var(--color-paper-2);
+  border-color: var(--color-rule-strong);
+  color: var(--color-ink);
 }
 
 .storage-mode-btn[aria-pressed="true"] {

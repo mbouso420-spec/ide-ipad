@@ -407,6 +407,129 @@ function maskHtmlScripts(src) {
   return { maskedHtml: chunks.join(""), entries, prefix };
 }
 
+function decodeHtmlAttrEntities(value) {
+  let out = String(value || "");
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = out
+      .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+        const cp = Number.parseInt(hex, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&#(\d+);?/g, (_, dec) => {
+        const cp = Number.parseInt(dec, 10);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&colon;/gi, ":")
+      .replace(/&tab;/gi, "\t")
+      .replace(/&newline;/gi, "\n")
+      .replace(/&quot;/gi, '"')
+      .replace(/&apos;/gi, "'")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&amp;/gi, "&");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function readTagAttrQuoteAware(tagSource, targetName) {
+  const wanted = String(targetName || "").toLowerCase();
+  const len = tagSource.length;
+  let i = 1;
+  while (i < len && !/[\s/>]/.test(tagSource[i])) i += 1;
+  while (i < len) {
+    while (i < len && (tagSource[i] === "/" || /\s/.test(tagSource[i]))) i += 1;
+    if (i >= len || tagSource[i] === ">") break;
+    const nameStart = i;
+    while (i < len && !/[\s=/>"']/.test(tagSource[i])) i += 1;
+    const name = tagSource.slice(nameStart, i).toLowerCase();
+    if (!name) {
+      i += 1;
+      continue;
+    }
+    while (i < len && /\s/.test(tagSource[i])) i += 1;
+    let val = "";
+    if (i < len && tagSource[i] === "=") {
+      i += 1;
+      while (i < len && /\s/.test(tagSource[i])) i += 1;
+      if (i < len && (tagSource[i] === '"' || tagSource[i] === "'")) {
+        const q = tagSource[i];
+        i += 1;
+        const valStart = i;
+        while (i < len && tagSource[i] !== q) i += 1;
+        val = tagSource.slice(valStart, i);
+        if (i < len && tagSource[i] === q) i += 1;
+      } else {
+        const valStart = i;
+        while (i < len && !/[\s>]/.test(tagSource[i])) {
+          if (tagSource[i] === "/" && i + 1 < len && tagSource[i + 1] === ">") break;
+          i += 1;
+        }
+        val = tagSource.slice(valStart, i);
+      }
+    }
+    if (name === wanted) {
+      return val;
+    }
+  }
+  return null;
+}
+
+/**
+ * Escáner respetuoso con comillas y entidades HTML para neutralizar `<meta http-equiv="refresh">`
+ * (incluso ofuscados con entidades numéricas o `>` dentro de atributos) y etiquetas `<base>`.
+ */
+function stripDangerousMetaAndBaseTags(src) {
+  const input = String(src || "");
+  const out = [];
+  let cursor = 0;
+  const len = input.length;
+
+  while (cursor < len) {
+    const lt = input.indexOf("<", cursor);
+    if (lt === -1) {
+      out.push(input.slice(cursor));
+      break;
+    }
+    if (lt > cursor) {
+      out.push(input.slice(cursor, lt));
+    }
+    const headSlice = input.slice(lt, lt + 8).toLowerCase();
+    const isMeta = /^<meta(?=[\s/>])/.test(headSlice);
+    const isBase = /^<base(?=[\s/>])/.test(headSlice);
+    if (!isMeta && !isBase) {
+      out.push("<");
+      cursor = lt + 1;
+      continue;
+    }
+    const tagEnd = scanScriptOpenTagEnd(input, lt + 5);
+    if (tagEnd === -1) {
+      out.push(input.slice(lt));
+      break;
+    }
+    const fullTag = input.slice(lt, tagEnd + 1);
+    cursor = tagEnd + 1;
+    if (isBase) {
+      continue;
+    }
+    const rawHttpEquiv = readTagAttrQuoteAware(fullTag, "http-equiv");
+    if (rawHttpEquiv !== null) {
+      const normalizedEquiv = decodeHtmlAttrEntities(rawHttpEquiv)
+        .replace(/[\u0000-\u0020\u007f]+/g, "")
+        .toLowerCase();
+      if (normalizedEquiv === "refresh") {
+        continue;
+      }
+    }
+    out.push(fullTag);
+  }
+  return out.join("");
+}
+
+const HTML_PREVIEW_CSP_META =
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\' \'wasm-unsafe-eval\' https: blob:; style-src \'unsafe-inline\' https: data: blob:; img-src data: blob: https:; media-src data: blob: https:; font-src data: blob: https:; connect-src https: data: blob:; worker-src blob:; base-uri \'none\'; object-src \'none\'; form-action \'none\';">';
+
 export function bundleHtmlWithFolderAssets(
   entryPath,
   rawHtml,
@@ -414,7 +537,8 @@ export function bundleHtmlWithFolderAssets(
   ensureJsFile = null,
   transformJs = (code) => code,
   ensureCssFile = null,
-  allowParentTraversal = false
+  allowParentTraversal = false,
+  options = {}
 ) {
   const baseTransformJs = typeof transformJs === "function" ? transformJs : (code) => code;
   const safeTransformJs = (code, isModule) => baseTransformJs(rewriteProgrammaticNavigation(code), isModule);
@@ -813,9 +937,8 @@ export function bundleHtmlWithFolderAssets(
     }
   }
 
-  // Neutralizar <meta http-equiv="refresh"> y <base ...> para evitar escapes fuera del srcdoc
-  html = html.replace(/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, "");
-  html = html.replace(/<base\b[^>]*>/gi, "");
+  // Neutralizar <meta http-equiv="refresh"> (quote-aware + entidades) y <base ...> para evitar escapes fuera del srcdoc
+  html = stripDangerousMetaAndBaseTags(html);
 
   // Reescribir location.href / location.assign / location.replace en atributos on* inline (ej. onclick="location.href='index.html'")
   const hasInlineHandlers = /(^|[\s<])on[a-z]+\s*=/i.test(html);
@@ -832,17 +955,21 @@ export function bundleHtmlWithFolderAssets(
     return `${lead}${prefix}${quote}${safeAttrBody}${quote}`;
   });
 
-  const bridge = buildConsoleBridgeScript(false);
+  const bridgeNonce = typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "";
+  const bridge = buildConsoleBridgeScript(false, { bridgeNonce });
   const runtimeAssetsBridge = (processedScripts.length > 0 || ensureJsFile || hasInlineHandlers)
     ? buildRuntimeAssetsBridgeScript(
         scopeDir,
         fileMap,
         allowParentTraversal,
         buildEntryDataUrl,
-        getMediaMimeType
+        getMediaMimeType,
+        options?.maxRuntimeAssetChars ? { maxChars: options.maxRuntimeAssetChars } : undefined
       )
     : "";
-  const combinedHeadBridge = runtimeAssetsBridge ? `${bridge}\n${runtimeAssetsBridge}` : bridge;
+  const combinedHeadBridge = runtimeAssetsBridge
+    ? `${HTML_PREVIEW_CSP_META}\n${bridge}\n${runtimeAssetsBridge}`
+    : `${HTML_PREVIEW_CSP_META}\n${bridge}`;
   if (/<head\b[^>]*>/i.test(html)) {
     html = html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${combinedHeadBridge}`);
   } else {

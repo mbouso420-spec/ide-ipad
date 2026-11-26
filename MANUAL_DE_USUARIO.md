@@ -2,19 +2,19 @@
 
 > **Versión:** `1.4.0`
 
-Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad o PC, dominar todos los atajos de teclado y gestos táctiles, gestionar ramas en GitHub, previsualizar sitios web multi-página de forma responsiva y programar asistido por inteligencia artificial gratuita.
+Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad o PC, dominar todos los atajos de teclado y gestos táctiles, diagnosticar errores al escribir, crear proyectos desde plantillas, gestionar ramas y commits selectivos en GitHub, previsualizar sitios web multi-página y compilar C/C++ incluso sin conexión, además de programar asistido por inteligencia artificial gratuita.
 
 ---
 
 ## Índice
 
 1. [Instalación en iPad (PWA a pantalla completa) y PC](#1-instalación-en-ipad-pwa-a-pantalla-completa-y-pc)
-2. [Recorrido por la interfaz, atajos y gestos táctiles](#2-recorrido-por-la-interfaz-atajos-y-gestos-táctiles)
-3. [Gestión de proyectos, exportación `.zip` y almacenamiento](#3-gestión-de-proyectos-exportación-zip-y-almacenamiento)
-4. [Vista previa web, Multi-Página, SQLite, C/C++ y Python 3](#4-vista-previa-web-multi-página-sqlite-cc-y-python-3)
-5. [Configurar el Asistente de IA gratuito y pasar claves](#5-configurar-el-asistente-de-ia-gratuito-y-pasar-claves)
-6. [Trabajar con el Asistente IA sobre tu código](#6-trabajar-con-el-asistente-ia-sobre-tu-código)
-7. [GitHub avanzado: Ramas, Diff visual y Commit + Push](#7-github-avanzado-ramas-diff-visual-y-commit--push)
+2. [Recorrido por la interfaz, diagnósticos en vivo, atajos y gestos táctiles](#2-recorrido-por-la-interfaz-diagnósticos-en-vivo-atajos-y-gestos-táctiles)
+3. [Gestión de proyectos, plantillas, exportación `.zip` y almacenamiento](#3-gestión-de-proyectos-plantillas-exportación-zip-y-almacenamiento)
+4. [Vista previa web, Multi-Página, SQLite, C/C++ (Wandbox + Clang WASM offline) y Python 3](#4-vista-previa-web-multi-página-sqlite-cc-wandbox--clang-wasm-offline-y-python-3)
+5. [Configurar el Asistente de IA gratuito y pasar claves (Bóveda AES-GCM 256)](#5-configurar-el-asistente-de-ia-gratuito-y-pasar-claves-bóveda-aes-gcm-256)
+6. [Trabajar con el Asistente IA: menciones `@archivo` y Diff multi-archivo](#6-trabajar-con-el-asistente-ia-menciones-archivo-y-diff-multi-archivo)
+7. [GitHub avanzado: Ramas, Pre-commit selectivo, Diff visual y Commit + Push](#7-github-avanzado-ramas-pre-commit-selectivo-diff-visual-y-commit--push)
 
 ---
 
@@ -36,16 +36,22 @@ Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad
 
 ---
 
-## 2. Recorrido por la interfaz, atajos y gestos táctiles
+## 2. Recorrido por la interfaz, diagnósticos en vivo, atajos y gestos táctiles
 
 <p align="center">
   <img src="./docs/screenshots/01-studio-ide-overview.png" alt="Recorrido de la Interfaz — 3 Islas Ergonómicas de Studio IDE" width="100%">
 </p>
 
 La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
-* **Izquierda (`Explorador`):** selector de proyectos, árbol de archivos, monitor de cuota y herramientas de importación/exportación.
-* **Centro (`Editor`):** barra de pestañas, controles de edición (`Deshacer`, `Rehacer`, `Buscar`, `Ajuste de línea`, tamaño tipográfico), editor de código y la **barra táctil de símbolos rápidos**.
-* **Derecha (`Asistente`):** chat contextual con IA, contador de tokens en vivo y configuración de proveedores gratuitos.
+* **Izquierda (`Explorador`):** selector de proyectos y plantillas, árbol de archivos, monitor de cuota y herramientas de importación/exportación.
+* **Centro (`Editor`):** barra de pestañas, controles de edición (`Deshacer`, `Rehacer`, `Buscar`, `Formatear`, `Minimapa`, `Vista dividida`, `Ajuste de línea`, tamaño tipográfico), editor de código, **barra táctil de símbolos rápidos**, **panel táctil de diagnósticos** y barra de estado.
+* **Derecha (`Asistente`):** chat contextual con IA, menciones `@archivo`, contador de tokens en vivo y configuración de proveedores gratuitos.
+
+### Linting en vivo y Panel táctil de Diagnósticos
+Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX (`.ts`/`.tsx` 100% offline)**, **JSON (`.json`)**, **HTML (`.html`)** o **CSS (`.css`)**, Studio IDE analiza la sintaxis automáticamente (con debounce de 500 ms para cuidar batería y fluidez en el iPad):
+- **Indicador en la barra de estado:** cuando hay errores o advertencias aparece el botón de diagnósticos (`✖ E  ⚠ W`) junto al lenguaje del archivo activo.
+- **Panel táctil de diagnósticos:** tocá el contador en la barra de estado, cualquier marcador en el gutter del editor o una píldora de la regla lateral para desplegar el **Panel de Diagnósticos** encima de la barra de estado.
+- **Salto directo al problema:** tocá cualquier diagnóstico de la lista para ir directo a la línea y columna exactas (con objetivos táctiles cómodos de `44px` en iPadOS). Presioná `Escape` o tocá el botón de cierre para ocultarlo.
 
 ### Atajos de teclado (PC o Magic Keyboard en iPad)
 
@@ -59,7 +65,7 @@ La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
 | `Cmd + Shift + F` / `Ctrl + Shift + F` | Búsqueda global de texto y expresiones regulares en todo el proyecto |
 | `Shift + Alt + F` | Formatea e indenta automáticamente el archivo activo (100% offline) |
 | `Cmd/Ctrl + \` | Alterna la vista dividida del editor en dos paneles simultáneos (*Split View*) |
-| `Cmd + ,` / `Ctrl + ,` | Abre el diálogo de Configuración y Atajos de Teclado |
+| `Cmd + ,` / `Ctrl + ,` | Abre el diálogo de Configuración, Bóveda cifrada y Atajos de Teclado |
 | `Ctrl + S` / `Cmd + S` | Fuerza el guardado inmediato en `IndexedDB` |
 | `Ctrl + B` / `Cmd + B` | Muestra u oculta el panel lateral del Explorador |
 | `Ctrl + J` / `Cmd + J` | Muestra u oculta el panel lateral del Asistente IA |
@@ -70,7 +76,7 @@ La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
 | `Enter` (en el chat IA) | Envía el prompt (`Shift + Enter` inserta salto de línea) |
 | `Enter` (en modales Git) | Confirma y envía el formulario activo (conectar token, clonar, rama) |
 | `Ctrl + Enter` / `Cmd + Enter` | En modal Git: realiza el commit y push inmediato. En SQL/C++: compila/ejecuta |
-| `Escape` | Cierra cualquier diálogo modal, menú contextual o paleta |
+| `Escape` | Cierra cualquier diálogo modal, panel de diagnósticos, menú contextual o paleta |
 
 <p align="center">
   <img src="./docs/screenshots/06-quick-open.png" alt="Paleta de Apertura Rápida (Cmd + P) y Salto Directo a Línea" width="100%">
@@ -89,8 +95,8 @@ La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
    - En lugar de sobrescribir el texto, el editor **lo envolverá automáticamente conservando la selección interna**.
 3. **Regla de errores en el scrollbar (Error Overview Ruler):**
    - Al lado derecho del editor (sobre la barra de desplazamiento) contás con una regla visual interactiva.
-   - Si GCC o el analizador detectan un error o advertencia, se ubica una píldora roja o amarilla a la altura porcentual exacta del código.
-   - Tocando o haciendo clic sobre la píldora, el editor salta de inmediato a esa línea sin tener que scrollear a ciegas en archivos largos.
+   - Si GCC o el analizador en vivo detectan un error o advertencia, se ubica una píldora roja o amarilla a la altura porcentual exacta del código.
+   - Tocando o haciendo clic sobre la píldora, el editor salta de inmediato a esa línea y despliega el panel de diagnósticos.
 4. **Protección al cerrar pestañas:**
    - Si intentás cerrar una pestaña que tiene cambios locales aún no sincronizados con GitHub, el IDE abre un diálogo de confirmación accesible antes de purgar el estado de memoria del archivo.
 5. **Adaptación fluida a la rotación de pantalla:**
@@ -104,7 +110,16 @@ La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
 
 ---
 
-## 3. Gestión de proyectos, exportación `.zip` y almacenamiento
+## 3. Gestión de proyectos, plantillas, exportación `.zip` y almacenamiento
+
+### Crear nuevos proyectos locales con Plantillas (5 presets)
+- Tocá el botón **Nuevo proyecto local** (icono de capas junto al selector de proyectos en el Explorador) para abrir el selector de plantillas.
+- Elegí un nombre y cualquiera de las **5 plantillas integradas** listas para programar y ejecutar al instante:
+  1. **Web Vanilla (HTML + CSS + JS):** página moderna con hoja de estilos y script enlazados.
+  2. **TypeScript / TSX (Offline):** proyecto modular con tipado estático y JSX transpilado 100% offline.
+  3. **Python 3:** script listo para ejecutar en el Web Worker de Pyodide.
+  4. **C / C++:** proyecto estructurado listo para compilar con Wandbox o Clang WASM offline.
+  5. **SQLite (`.sql`):** esquema con tablas, inserciones y consultas interactivas listas para explorar.
 
 ### Exportación completa a `.zip` (100% Offline)
 - En la barra superior del Explorador, tocá el botón **Descargar proyecto (.zip)** (icono de capas).
@@ -120,7 +135,7 @@ La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
 
 ---
 
-## 4. Vista previa web, Multi-Página, SQLite, C/C++ y Python 3
+## 4. Vista previa web, Multi-Página, SQLite, C/C++ (Wandbox + Clang WASM offline) y Python 3
 
 Al presionar el botón **Vista previa** en la barra superior:
 
@@ -165,36 +180,36 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
 - Si tu script contiene consultas `SELECT`, las presenta en **tablas HTML formateadas y responsivas** con scroll horizontal cómodo al tacto.
 - **Paginación cliente fluida (50 filas por página):** para bases de datos con cientos o miles de registros, la tabla se divide en páginas de 50 filas con botones de navegación accesibles (**Anterior** / **Siguiente**) e indicador de registros totales, evitando congelamientos del navegador en tablets.
 - **Consola interactiva de consultas:** podés escribir sentencias SQL adicionales en la caja inferior y ejecutarlas con el botón **Ejecutar Consulta** o el atajo `Ctrl + Enter`.
-- **Exportación completa y por página de datos:** descargá el resultado de tus consultas en un toque como archivo `.csv` (compatible con Excel / Numbers) o `.json`. La exportación principal procesa **el 100% de los registros completos** independientemente de la página en la que estés posicionado, y disponés además del botón **CSV (Esta página)** en la barra de paginación para descargar únicamente el bloque actual de 50 filas.
+- **Exportación completa y por página de datos:** descargá el resultado de tus consultas en un toque como archivo `.csv` (compatible con Excel / Numbers) o `.json` mediante el canal autenticado del visor.
 
-### Compilador y Ejecutor Nativo de C y C++ (`.c`, `.cpp`, `.h`)
+### Compilador y Ejecutor Nativo de C y C++ (`.c`, `.cpp`, `.h`) con Fallback Clang WASM Offline
 
 <p align="center">
   <img src="./docs/screenshots/03-c-runner-interactive.png" alt="Terminal Interactiva de C/C++ y Detección de Errores con Salto al Editor" width="100%">
 </p>
 
 - **Aislamiento nativo sin iframes:** al abrir un archivo `.c`, `.cpp` o `.h` y tocar **Vista previa**, la interfaz monta un runner nativo de ejecución dentro del diálogo, evitando bloqueos o interferencias con iframes HTML.
-- **Soporte para C (GCC 14 / C17) y C++ (GCC 14 / C++20)** con compilación en la nube mediante la API de Wandbox.
-- **Detección y señalización de errores GCC (Línea roja y Tooltip):**
+- **Compilación online (Wandbox GCC 14 C17/C++20) + Fallback Offline Clang WASM:**
+  - Con conexión a internet, compila y ejecuta en segundos vía Wandbox (GCC 14).
+  - **Modo sin conexión / Fallback automático (`@yowasp/clang` WASM + WASI preview1):** si el iPad está sin internet, Wandbox falla o elegís explícitamente el compilador offline, Studio IDE descarga bajo demanda (una sola vez y cacheado en el dispositivo) el compilador Clang WebAssembly en un Web Worker dedicado y ejecuta el binario WASI resultante directamente en tu navegador (`-O1` optimizado para memoria en iPadOS).
+- **Detección y señalización de errores GCC/Clang (Línea roja y Tooltip):**
   - Si el compilador detecta un fallo de sintaxis o error de compilación (ej. falta de punto y coma, tipado o headers no encontrados), el sistema parsea el número de línea.
   - El editor CodeMirror 6 pinta el fondo de la línea en **rojo** y muestra un **tooltip explicativo flotante** con el detalle exacto del error.
   - Además, podés hacer clic sobre el error en la terminal del modal para saltar inmediatamente a esa línea en el editor.
 - **Soporte multi-archivo automático:** si tu proyecto incluye archivos de cabecera (`.h`, `.hpp`) o archivos fuente complementarios (`.c`, `.cpp`) en la misma carpeta o proyecto, se empaquetan y compilan juntos automáticamente sin configuraciones engorrosas.
-- **Consola Interactiva Paso a Paso (Línea de comando `>`):** al abrir un programa que solicita datos (`scanf`, `cin`), la terminal te presenta una línea de entrada interactiva en la parte inferior. Podés tipear tu respuesta (por ejemplo la opción `1`) y presionar `Enter` (o tocar **Enviar**). La terminal avanza mostrando tu respuesta y el siguiente mensaje del programa (ej. *'Ingrese dos números:'*). Luego ingresás los números y volvés a presionar `Enter`, interactuando paso a paso de forma natural sin tener que amontonar todas las entradas de antemano.
-- **Botón Reiniciar:** para reiniciar la sesión interactiva desde el principio en cualquier momento con un solo toque.
-- **Entrada estándar por lotes (Batch opcional):** sección colapsable avanzada para cuando quieras alimentar el programa con un conjunto masivo de datos predefinidos de una sola pasada.
+- **Consola Interactiva Paso a Paso (Línea de comando `>`):** al abrir un programa que solicita datos (`scanf`, `cin`), la terminal te presenta una línea de entrada interactiva en la parte inferior. Podés tipear tu respuesta (por ejemplo la opción `1`) y presionar `Enter` (o tocar **Enviar**). La terminal avanza mostrando tu respuesta y el siguiente mensaje del programa, interactuando paso a paso de forma natural sin tener que amontonar todas las entradas de antemano.
+- **Botón Reiniciar y entrada por lotes (`batch stdin`):** reiniciá la sesión con un toque o desplegá la sección de entrada por lotes para pruebas automatizadas.
 - **Compilación en un toque (`Ctrl + Enter`):** botón **Compilar y Ejecutar** con atajo de teclado rápido.
-- **Terminal de ejecución:** muestra el estado de compilación, advertencias (`-Wall`), errores en rojo, salida estándar (`stdout`), salida de error (`stderr`) y código de salida con tiempo de ejecución en milisegundos.
 - **Optimización en repositorios gigantes:** filtrado automático de directorios pesados y descarte de archivos masivos (>512 KB) para garantizar una experiencia fluida sin cuelgues.
 
 ### Protección contra bucles infinitos (Loop Guard)
-- **JavaScript / HTML:** si un script contiene un `while(true)` o bucle bloqueante, el sistema de protección analiza el código y corta la ejecución a los 2,5 segundos avisando en la consola el número exacto de línea donde se originó el bucle, evitando que Safari se cuelgue.
-- **Python 3 (Pyodide WebAssembly):** la ejecución de Python corre en un **Web Worker aislado en segundo plano**. Si un script entra en un bucle prolongado, a los 5 segundos aparece un aviso preventivo y contás con un botón **Detener** que cancela el hilo al instante.
+- **JavaScript / HTML / Mini-REPL:** si un script o expresión del REPL contiene un `while(true)` o bucle bloqueante, el sistema de protección analiza el código vía AST y corta la ejecución a los 2,5 segundos avisando en la consola el número exacto de línea donde se originó el bucle, evitando que Safari se cuelgue.
+- **Python 3 (Pyodide WebAssembly):** la ejecución de Python corre en un **Web Worker aislado en segundo plano** (liberando memoria automáticamente tras 75 segundos de inactividad o al minimizar la pestaña). Si un script entra en un bucle prolongado, a los 5 segundos aparece un aviso preventivo y contás con un botón **Detener** que cancela el hilo al instante.
 - La consola de Python admite entrada interactiva sin bloqueos mediante la función `input()`.
 
 ---
 
-## 5. Configurar el Asistente de IA gratuito y pasar claves
+## 5. Configurar el Asistente de IA gratuito y pasar claves (Bóveda AES-GCM 256)
 
 En el panel **Asistente**, tocá el icono del **engranaje** para configurar tu proveedor favorito:
 
@@ -203,44 +218,50 @@ En el panel **Asistente**, tocá el icono del **engranaje** para configurar tu p
 3. **OpenRouter (Modelos gratuitos `:free`):** clave en `https://openrouter.ai/keys`.
 4. **Mistral (Gratis — La Plateforme):** clave en `https://console.mistral.ai/api-keys`.
 
-### Bóveda cifrada AES-GCM 256 y migración de claves (PC a iPad)
-Podés trasladar tus API keys de IA y tu token de GitHub entre dispositivos de forma segura mediante dos opciones:
+### Bóveda cifrada AES-GCM 256 endurecida y migración de claves (PC ↔ iPad)
+Para resguardar y trasladar tus API keys de IA y tu token de GitHub entre dispositivos de forma segura:
 
-1. **Bóveda cifrada AES-GCM 256 (Recomendada para archivos y respaldos):**
-   - Abrí **Configuración** (`Cmd/Ctrl + ,`) -> pestaña **Almacenamiento** -> sección **Portabilidad cifrada de credenciales (AES-GCM 256)**.
-   - Ingresá una **contraseña maestra** (mínimo 6 caracteres) y tocá **Exportar bóveda cifrada** para descargar el archivo cifrado `studio-ide-claves.vault.json` (derivación de clave `PBKDF2-SHA256` + cifrado autenticado `AES-GCM 256`).
-   - En tu otro dispositivo (PC o iPad), abrí **Configuración** -> **Almacenamiento**, ingresá la misma contraseña maestra y tocá **Importar bóveda** seleccionando el archivo `.vault.json`. El IDE limpia automáticamente el campo de contraseña tras completar la operación.
-2. **Pack rápido por portapapeles:**
-   - En tu PC, abrí el engranaje del chat y tocá **Copiar pack de claves**; luego envialo a tu iPad (por AirDrop o Notas) y pegalo con **Importar pack**.
+1. **Exportar bóveda cifrada (Recomendado):**
+   - Abrí **Configuración** (`Cmd/Ctrl + ,`) -> pestaña **Almacenamiento** (o tocá directamente el botón **Bóveda cifrada AES-GCM** dentro del engranaje del panel del Asistente IA).
+   - Ingresá una **contraseña maestra segura de al menos 10 caracteres** (con al menos 5 caracteres distintos) y tocá **Exportar bóveda cifrada** para descargar `studio-ide-claves.vault.json` (derivación de clave `PBKDF2-HMAC-SHA256` con **310.000 iteraciones** + cifrado autenticado `AES-GCM 256` con AAD).
+2. **Importar bóveda cifrada:**
+   - En tu otro dispositivo (PC o iPad), abrí **Configuración** -> **Almacenamiento**, ingresá la misma contraseña maestra y tocá **Importar bóveda** seleccionando el archivo `.vault.json`.
+   - El IDE limpia automáticamente el campo de contraseña tras completar la operación y cuenta con **bloqueo progresivo anti-fuerza bruta** (`30s -> 2m -> 5m`) ante intentos fallidos repetidos. Las bóvedas exportadas con versiones anteriores siguen pudiendo importarse con un aviso informativo para que puedas re-exportarlas con el formato endurecido.
+3. **Importar pack JSON validado:**
+   - Desde el engranaje del chat también podés usar **Importar pack**: el sistema valida el formato y entropía de cada credencial antes de guardarla, rechazando automáticamente valores malformados o inválidos sin interrumpir las claves válidas.
 
 ---
 
-## 6. Trabajar con el Asistente IA sobre tu código
+## 6. Trabajar con el Asistente IA: menciones `@archivo` y Diff multi-archivo
 
 <p align="center">
   <img src="./docs/screenshots/04-ai-assistant.png" alt="Asistente de IA Integrado con Presupuesto de Contexto y Contador de Tokens" width="100%">
 </p>
 
 * **Lectura contextual inteligente:** el asistente lee el archivo activo y las líneas seleccionadas en el editor.
-* **Presupuesto de contexto:** si el archivo es muy extenso, el IDE conserva inteligentemente las funciones iniciales y finales avisando cuántas líneas intermedias fueron omitidas, respetando los límites de tokens de los planes gratuitos.
-* **Contador de tokens en vivo:** debajo del campo de texto podés ver cuántos tokens aproximados insume tu mensaje antes de enviarlo.
-* **Regenerar respuesta:** si la respuesta no te conforma o querés otra alternativa, tocá el botón **Regenerar respuesta** para reintentar la consulta en un solo toque.
+* **Menciones `@archivo` (hasta 8 archivos adjuntos):**
+  - Escribí `@` en el campo de consulta para abrir el menú de autocompletado de archivos del proyecto (o tocá chips de pestañas abiertas encima del chat).
+  - Al elegir un archivo (ej. `@css/layout.css` o `@js/app.js`), su contenido se adjunta de forma controlada al contexto para que la IA entienda múltiples módulos a la vez.
+* **Comandos rápidos y profundidad de razonamiento:** tocá el botón `✦` del compositor para usar `/fix`, `/explain` o `/test` y alternar entre razonamiento *Directo*, *Equilibrado* o *Exhaustivo*.
+* **Presupuesto de contexto y contador de tokens en vivo:** si un archivo es extenso, el IDE conserva inteligentemente cabecera y pie avisando líneas omitidas y muestra la estimación de tokens debajo del compositor antes de enviar.
+* **Regenerar respuesta:** si la respuesta no te conforma o querés otra alternativa, tocá el botón **Regenerar** para reintentar la consulta en un solo toque.
 * **Enlaces seguros:** todos los enlaces a documentación que recomiende la IA se abren en pestañas nuevas seguras (`target="_blank" rel="noopener noreferrer"`).
-* **Inyección de código con un toque:**
+* **Inyección de código y Planes Multi-Archivo con Diff:**
   - **En cursor:** inserta el código exactamente en la posición del cursor.
-  - **Reemplazar código:** sustituye el fragmento seleccionado si hay uno activo. Si no hay selección previa, **reemplaza el documento completo de forma segura**, evitando escribir encima de código existente o pegarlo en la posición del cursor.
-  - **Aplicar archivo:** abre el **Visor de Diferencias (Diff)** para que veas en verde y rojo los cambios antes de aceptarlos.
+  - **Reemplazar código:** sustituye el fragmento seleccionado si hay uno activo; si no hay selección previa, reemplaza el documento completo de forma segura.
+  - **Aplicar archivo:** abre el **Visor de Diferencias (Diff)** para que revises en verde y rojo los cambios antes de aceptarlos.
+  - **Aplicar plan multi-archivo:** cuando la IA propone cambios coordinados en varios archivos, aparece una barra de revisión multi-archivo donde podés recorrer cada archivo, tildar cuáles querés aplicar y confirmarlos en bloque con rollback automático si ocurre un error de escritura.
 
 ---
 
-## 7. GitHub avanzado: Ramas, Diff visual y Commit + Push
+## 7. GitHub avanzado: Ramas, Pre-commit selectivo, Diff visual y Commit + Push
 
 <p align="center">
   <img src="./docs/screenshots/05-github-branches-sync.png" alt="Gestión de Ramas y Sincronización Atómica en GitHub" width="100%">
 </p>
 
 ### Conectar tu cuenta con Personal Access Token (PAT)
-Podés usar cualquiera de los dos tipos de token de GitHub:
+Studio IDE se comunica directamente con la API REST v3 de GitHub usando `fetch` nativo (sin librerías CDN de terceros). Podés usar cualquiera de los dos tipos de token:
 1. **Opción A (Recomendada — Token Classic sin restricciones):**
    - En GitHub: **Settings** -> **Developer settings** -> **Personal access tokens** -> **Tokens (classic)** -> **Generate new token (classic)**.
    - Marcá las casillas **`repo`** (para repositorios) y **`gist`** (para respaldos en la nube).
@@ -259,15 +280,18 @@ Podés usar cualquiera de los dos tipos de token de GitHub:
   - **Selector de rama:** podés alternar en qué rama de trabajo querés sincronizar tus cambios.
   - **Nueva rama:** tocá **Nueva rama**, escribí el nombre (ej. `feature/formulario-contacto`) y tocá **Crear**. La rama se bifurcará en GitHub a partir del commit actual y quedará lista como tu rama activa.
 
-### Inspección de cambios y Commit + Push atómico
+### Pre-commit selectivo, Diff visual, Descarte individual y Commit + Push atómico
 1. Cada modificación, archivo nuevo o eliminado se calcula en tiempo real frente al árbol remoto.
 2. Tocá el botón **Commit (X)** arriba a la derecha.
-3. Podés tocar **Diff** al lado de cualquier archivo para revisar línea por línea las modificaciones en verde y rojo.
-4. Escribí un mensaje descriptivo y presioná **Commit y Push a GitHub**.
-5. Se generará un commit atómico en el servidor de GitHub preservando permisos de ejecución de scripts y garantizando la integridad de tu código.
+3. **Selección granular (Pre-commit selectivo):** tildá o destildá los checkboxes de cada archivo para elegir exactamente qué cambios entran en este commit (los archivos sin tildar se mantienen pendientes localmente para un próximo commit).
+4. **Inspección y descarte individual:**
+   - Tocá **Diff** al lado de cualquier archivo para revisar línea por línea las modificaciones en verde y rojo.
+   - Tocá **Descartar** junto a un archivo si querés revertirlo limpiamente a su estado remoto (con confirmación previa para evitar pérdidas accidentales).
+5. **Resolución de conflictos (Merge 3-way):** si la rama remota avanzó desde tu último pull, el IDE te avisa antes de sobrescribir nada y ofrece **Traer e integrar** para combinar cambios sin conflictos, elegir por archivo entre versión local o remota y detectar colisiones archivo-vs-carpeta de forma segura.
+6. Escribí un mensaje descriptivo y presioná **Commit y Push a GitHub** (`Ctrl/Cmd + Enter`) para generar un commit atómico preservando permisos de ejecución de scripts.
 
 ### Respaldo en la Nube para Proyectos Locales (Gists Privados y Publicación)
 Si estás trabajando en un proyecto local (guardado en el almacenamiento del iPad) y no querés correr ningún riesgo de perderlo ante limpiezas de caché de Safari:
-* **Respaldo en un toque desde el Explorador:** Tocá el botón con la flecha hacia arriba y la nube (`Respaldar en Gist Privado`) en la barra superior del Explorador. El sistema creará o actualizará automáticamente un **Gist Secreto** en tu cuenta de GitHub con todos los archivos de tu proyecto.
-* **Publicar como nuevo Repositorio Privado:** Al abrir la ventana **Repositorio** estando parado en un proyecto local, contás con el botón **Publicar como Repositorio**. Le asignás un nombre y el IDE creará el repositorio privado en tu cuenta de GitHub, subirá todos los archivos en un commit inicial y lo dejará listo para sincronizar con Git.
+* **Respaldo en un toque desde el Explorador:** Tocá el botón con la flecha hacia arriba y la nube (`Respaldar en Gist Privado`) en la barra superior del Explorador. El sistema creará o actualizará automáticamente un **Gist Secreto** en tu cuenta de GitHub con todos los archivos de tu proyecto (limpiando también archivos de vista previa eliminados o renombrados).
+* **Publicar como nuevo Repositorio Privado o Público:** Al abrir la ventana **Repositorio** estando parado en un proyecto local, contás con el botón **Publicar como Repositorio**. Le asignás un nombre, elegís visibilidad y el IDE creará el repositorio en tu cuenta de GitHub, subirá todos los archivos en un commit inicial y lo dejará listo para sincronizar con Git (si falla la subida inicial tras crear el repositorio, el proyecto queda vinculado automáticamente para reintentar el push sin duplicar el repo).
 * **Restaurar proyectos en cualquier dispositivo:** Si abrís el IDE desde tu PC o desde otro iPad, en la ventana **Repositorio** podés desplegar la lista de tus **Gists respaldados** y tocar **Restaurar** para tener tu proyecto abierto y listo para seguir programando al instante.

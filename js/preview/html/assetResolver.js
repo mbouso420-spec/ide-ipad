@@ -555,13 +555,47 @@ const RUNTIME_DATA_EXT_MIMES = {
   csv: "text/csv; charset=utf-8",
   xml: "application/xml; charset=utf-8"
 };
-const MAX_RUNTIME_ASSET_MAP_CHARS = 32 * 1024 * 1024;
+const MAX_RUNTIME_ASSET_MAP_CHARS_DESKTOP = 32 * 1024 * 1024;
+const MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE = 8 * 1024 * 1024;
 
-export function buildRuntimeAssetsBridgeScript(dir, fileMap, allowParentTraversal, buildEntryDataUrl, mimeResolver = getMediaMimeType) {
+export function isSensitivePreviewAssetPath(normPath) {
+  const clean = String(normPath || "").trim().toLowerCase();
+  if (!clean) return false;
+  const segments = clean.split("/");
+  const base = segments[segments.length - 1] || "";
+  if (!base) return false;
+  if (base === ".env" || base.startsWith(".env.")) return true;
+  if (base.endsWith(".vault.json") || base.endsWith(".pem") || base.endsWith(".key")) return true;
+  if (base.includes("secret") || base.includes("credential")) return true;
+  return false;
+}
+
+export function getRuntimeAssetMapBudgetChars() {
+  const isTouchOrMobile = Boolean(
+    (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
+      (typeof navigator !== "undefined" &&
+        (/iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent || "") ||
+          (Number(navigator.maxTouchPoints) > 1 && /Macintosh/i.test(navigator.userAgent || ""))))
+  );
+  return isTouchOrMobile ? MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE : MAX_RUNTIME_ASSET_MAP_CHARS_DESKTOP;
+}
+
+export function buildRuntimeAssetsBridgeScript(
+  dir,
+  fileMap,
+  allowParentTraversal,
+  buildEntryDataUrl,
+  mimeResolver = getMediaMimeType,
+  options = {}
+) {
   if (!fileMap || fileMap.size === 0) return "";
   const scopeDir = dir ? normalizePath(dir) : "";
   const urlEntries = Object.create(null);
   const textEntries = Object.create(null);
+  const maxCharsBudget =
+    Number.isFinite(Number(options?.maxChars)) && Number(options.maxChars) > 0
+      ? Number(options.maxChars)
+      : getRuntimeAssetMapBudgetChars();
   let totalChars = 0;
   let hasEntries = false;
 
@@ -569,6 +603,7 @@ export function buildRuntimeAssetsBridgeScript(dir, fileMap, allowParentTraversa
     if (!entry || !entry.path || entry.contentLoaded === false) continue;
     const normPath = normalizePath(entry.path || rawKey);
     if (!normPath) continue;
+    if (isSensitivePreviewAssetPath(normPath)) continue;
     if (!allowParentTraversal && scopeDir && normPath !== scopeDir && !normPath.startsWith(`${scopeDir}/`)) {
       continue;
     }
@@ -577,7 +612,7 @@ export function buildRuntimeAssetsBridgeScript(dir, fileMap, allowParentTraversa
       if (
         !Object.prototype.hasOwnProperty.call(textEntries, normPath) &&
         entry.content.length <= MAX_PREVIEW_ASSET_BYTES &&
-        totalChars + entry.content.length <= MAX_RUNTIME_ASSET_MAP_CHARS
+        totalChars + entry.content.length <= maxCharsBudget
       ) {
         textEntries[normPath] = { content: entry.content, mime: RUNTIME_DATA_EXT_MIMES[ext] };
         totalChars += entry.content.length;
@@ -590,7 +625,7 @@ export function buildRuntimeAssetsBridgeScript(dir, fileMap, allowParentTraversa
         continue;
       }
       const dataUrl = buildEntryDataUrl(entry, normPath, mimeResolver);
-      if (dataUrl && totalChars + dataUrl.length <= MAX_RUNTIME_ASSET_MAP_CHARS) {
+      if (dataUrl && totalChars + dataUrl.length <= maxCharsBudget) {
         urlEntries[normPath] = dataUrl;
         totalChars += dataUrl.length;
         hasEntries = true;
@@ -615,21 +650,21 @@ export function buildRuntimeAssetsBridgeScript(dir, fileMap, allowParentTraversa
     return typeof str.normalize === "function" ? str.normalize("NFC") : str;
   };
   function buildIndexInfo(map) {
-    var lower = Object.create(null);
+    var lowerToKey = Object.create(null);
     var keysLower = [];
     var baseCounts = Object.create(null);
     var byBase = Object.create(null);
     Object.keys(map).forEach(function (k) {
       var lk = normNfc(k).toLowerCase();
-      lower[lk] = map[k];
+      lowerToKey[lk] = k;
       keysLower.push(lk);
       var base = lk.split("/").pop();
       if (base) {
         baseCounts[base] = (baseCounts[base] || 0) + 1;
-        byBase[base] = { val: map[k], path: lk };
+        byBase[base] = { key: k, path: lk };
       }
     });
-    return { lower: lower, keysLower: keysLower, baseCounts: baseCounts, byBase: byBase };
+    return { lowerToKey: lowerToKey, keysLower: keysLower, baseCounts: baseCounts, byBase: byBase };
   }
   var urlIdx = buildIndexInfo(cfg.urls);
   var textIdx = buildIndexInfo(cfg.texts);
@@ -693,7 +728,9 @@ export function buildRuntimeAssetsBridgeScript(dir, fileMap, allowParentTraversa
       }
       if (Object.prototype.hasOwnProperty.call(exactMap, cand)) return exactMap[cand];
       var nfcLower = normNfc(cand).toLowerCase();
-      if (Object.prototype.hasOwnProperty.call(idxInfo.lower, nfcLower)) return idxInfo.lower[nfcLower];
+      if (Object.prototype.hasOwnProperty.call(idxInfo.lowerToKey, nfcLower)) {
+        return exactMap[idxInfo.lowerToKey[nfcLower]];
+      }
     }
 
     if (allowFallbacks) {
@@ -704,14 +741,14 @@ export function buildRuntimeAssetsBridgeScript(dir, fileMap, allowParentTraversa
         for (var j = 0; j < idxInfo.keysLower.length; j++) {
           var k = idxInfo.keysLower[j];
           if ((k === relLower || (k.length > suffix.length && k.slice(-suffix.length) === suffix)) && inAllowedScope(k)) {
-            return idxInfo.lower[k];
+            return exactMap[idxInfo.lowerToKey[k]];
           }
         }
         var baseName = relLower.split("/").pop();
         if (baseName && idxInfo.baseCounts[baseName] === 1) {
           var baseHit = idxInfo.byBase[baseName];
           if (baseHit && inAllowedScope(baseHit.path)) {
-            return baseHit.val;
+            return exactMap[baseHit.key];
           }
         }
       }
@@ -852,7 +889,7 @@ export function buildRuntimeAssetsBridgeScript(dir, fileMap, allowParentTraversa
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ["src", "srcset", "poster", "style"]
+          attributeFilter: ["src", "srcset", "poster"]
         };
         var obsDisposed = false;
         var obs = new MutationObserver(function (mutations) {

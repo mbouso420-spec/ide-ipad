@@ -321,7 +321,7 @@ class MockElement {
   hasAttribute(k) {
     return this.attributes.has(k);
   }
-  getAttribute(k) { return this.attributes.get(k) || null; }
+  getAttribute(k) { return this.attributes.get(k) ?? null; }
   setRangeText(text, start, end) {
     const s = start !== undefined ? start : (this.selectionStart || 0);
     const e = end !== undefined ? end : (this.selectionEnd || 0);

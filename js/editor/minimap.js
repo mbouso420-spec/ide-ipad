@@ -50,12 +50,17 @@ export function createMinimapController({
   let pendingDragClientY = null;
   let dragRaf = null;
   let animFrameId = null;
+  let renderDebounceTimer = null;
   let sliderRaf = null;
   let resizeObserver = null;
   let pendingRenderWhileHidden = false;
   let pendingSliderWhileHidden = false;
   let lastSliderTop = null;
   let lastSliderHeight = null;
+  let cachedWidth = 0;
+  let cachedHeight = 0;
+  let hasMeasuredStyle = false;
+  const RENDER_DEBOUNCE_MS = 180;
 
   const isDocumentHidden = () => typeof document !== "undefined" && Boolean(document.hidden);
 
@@ -169,7 +174,17 @@ export function createMinimapController({
     mountEl.appendChild(containerEl);
 
     if (typeof ResizeObserver === "function") {
-      resizeObserver = new ResizeObserver(() => {
+      resizeObserver = new ResizeObserver((entries) => {
+        if (Array.isArray(entries)) {
+          for (const entry of entries) {
+            if (entry?.target === containerEl && entry.contentRect) {
+              cachedWidth = Math.round(entry.contentRect.width || 0);
+              cachedHeight = Math.round(entry.contentRect.height || 0);
+              cachedCssHidden = cachedWidth <= 0 || cachedHeight <= 1;
+              hasMeasuredStyle = true;
+            }
+          }
+        }
         if (isVisible && !isDocumentHidden()) {
           requestRender();
         }
@@ -206,28 +221,39 @@ export function createMinimapController({
     return false;
   }
 
-  function getRenderDimensions({ skipStyleCheck = false } = {}) {
-    if (!isVisible || !canvas || !ctx || !containerEl) return null;
-    if (!skipStyleCheck) {
-      cachedCssHidden = isElementHidden(containerEl) || isElementHidden(mountEl);
-      if (cachedCssHidden) return null;
-    } else if (isElementHidden(containerEl, { skipStyleCheck: true }) || isElementHidden(mountEl, { skipStyleCheck: true })) {
-      return null;
+  function refreshDimensionsCache() {
+    if (!containerEl) {
+      cachedWidth = 0;
+      cachedHeight = 0;
+      cachedCssHidden = true;
+      return;
     }
-    if (!skipStyleCheck && typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    cachedCssHidden = isElementHidden(containerEl) || isElementHidden(mountEl);
+    if (!cachedCssHidden && typeof window !== "undefined" && typeof window.matchMedia === "function") {
       try {
         if (window.matchMedia("(max-width: 48rem)").matches) {
           cachedCssHidden = true;
-          return null;
         }
       } catch (_) {
         /* matchMedia no disponible */
       }
     }
-    const width = Number(containerEl.clientWidth) || 0;
-    const height = Number(containerEl.clientHeight) || 0;
-    if (width <= 0 || height <= 1) return null;
-    return { width, height };
+    cachedWidth = cachedCssHidden ? 0 : (Number(containerEl.clientWidth) || 0);
+    cachedHeight = cachedCssHidden ? 0 : (Number(containerEl.clientHeight) || 0);
+    hasMeasuredStyle = true;
+  }
+
+  function getRenderDimensions({ skipStyleCheck = false } = {}) {
+    if (!isVisible || !canvas || !ctx || !containerEl) return null;
+    if (containerEl.hidden || containerEl.isConnected === false || mountEl?.hidden || mountEl?.isConnected === false) {
+      return null;
+    }
+    if (!hasMeasuredStyle || (cachedWidth <= 0 && !skipStyleCheck)) {
+      refreshDimensionsCache();
+    }
+    if (cachedCssHidden) return null;
+    if (cachedWidth <= 0 || cachedHeight <= 1) return null;
+    return { width: cachedWidth, height: cachedHeight };
   }
 
   function setupEvents() {
@@ -282,7 +308,7 @@ export function createMinimapController({
 
     const { width, height } = dims;
     const rawDpr = typeof window !== "undefined" ? window.devicePixelRatio : 1;
-    const dpr = Math.max(1, Math.min(3, Number(rawDpr) || 1));
+    const dpr = Math.max(1, Math.min(2, Number(rawDpr) || 1));
     const pixelWidth = Math.round(width * dpr);
     const pixelHeight = Math.round(height * dpr);
 
@@ -372,13 +398,13 @@ export function createMinimapController({
     if (sliderRaf) return;
     sliderRaf = safeRequestAnim(() => {
       sliderRaf = null;
-      if (!sliderEl || isDocumentHidden() || !getRenderDimensions({ skipStyleCheck: true })) return;
-      const containerH = containerEl.clientHeight || 0;
-      applySliderPosition(containerH);
+      const dims = !sliderEl || isDocumentHidden() ? null : getRenderDimensions({ skipStyleCheck: true });
+      if (!dims) return;
+      applySliderPosition(dims.height);
     });
   }
 
-  function requestRender() {
+  function scheduleRenderRaf() {
     if (!isVisible) return;
     if (isDocumentHidden()) {
       pendingRenderWhileHidden = true;
@@ -391,6 +417,30 @@ export function createMinimapController({
     });
   }
 
+  function requestRender(options = null) {
+    if (!isVisible) return;
+    if (isDocumentHidden()) {
+      pendingRenderWhileHidden = true;
+      return;
+    }
+    if (options && options.debounced) {
+      if (renderDebounceTimer !== null) {
+        clearTimeout(renderDebounceTimer);
+      }
+      renderDebounceTimer = setTimeout(() => {
+        renderDebounceTimer = null;
+        scheduleRenderRaf();
+      }, RENDER_DEBOUNCE_MS);
+      if (typeof renderDebounceTimer?.unref === "function") renderDebounceTimer.unref();
+      return;
+    }
+    if (renderDebounceTimer !== null) {
+      clearTimeout(renderDebounceTimer);
+      renderDebounceTimer = null;
+    }
+    scheduleRenderRaf();
+  }
+
   function toggle(forcedValue) {
     isVisible = forcedValue !== undefined ? Boolean(forcedValue) : !isVisible;
     saveStoredValue(PREF_MINIMAP_KEY, String(isVisible));
@@ -401,6 +451,10 @@ export function createMinimapController({
     if (!isVisible) {
       pendingRenderWhileHidden = false;
       pendingSliderWhileHidden = false;
+      if (renderDebounceTimer !== null) {
+        clearTimeout(renderDebounceTimer);
+        renderDebounceTimer = null;
+      }
       if (animFrameId) {
         safeCancelAnim(animFrameId);
         animFrameId = null;
@@ -415,6 +469,7 @@ export function createMinimapController({
       }
       resizeObserver?.disconnect();
     } else {
+      hasMeasuredStyle = false;
       observeResizeTargets();
       requestRender();
     }
@@ -422,6 +477,10 @@ export function createMinimapController({
   }
 
   function destroy() {
+    if (renderDebounceTimer !== null) {
+      clearTimeout(renderDebounceTimer);
+      renderDebounceTimer = null;
+    }
     if (animFrameId) {
       safeCancelAnim(animFrameId);
       animFrameId = null;

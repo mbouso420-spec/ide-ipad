@@ -50,6 +50,15 @@ export function initQuickOpenModal({
   let currentTargetLine = null;
   let focusRaf = 0;
   let focusTimer = null;
+  let inputDebounceTimer = null;
+  const INPUT_DEBOUNCE_MS = 80;
+
+  function cancelPendingInputDebounce() {
+    if (inputDebounceTimer !== null) {
+      clearTimeout(inputDebounceTimer);
+      inputDebounceTimer = null;
+    }
+  }
 
   function cancelPendingFocus() {
     if (focusRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
@@ -75,6 +84,7 @@ export function initQuickOpenModal({
 
   function open(initialPrefix = "") {
     if (!dialog) return;
+    cancelPendingInputDebounce();
     if (input) {
       input.value = initialPrefix;
     }
@@ -116,6 +126,7 @@ export function initQuickOpenModal({
 
   function close() {
     cancelPendingFocus();
+    cancelPendingInputDebounce();
     clearQuickOpenCache();
     keyboardRouter.popModal("quick-open-dialog");
     dialog?.close();
@@ -132,12 +143,23 @@ export function initQuickOpenModal({
 
   input?.addEventListener("input", () => {
     activeIndex = 0;
-    renderResults(input.value);
+    cancelPendingInputDebounce();
+    inputDebounceTimer = setTimeout(() => {
+      inputDebounceTimer = null;
+      if (dialog?.open !== false) {
+        renderResults(input.value);
+      }
+    }, INPUT_DEBOUNCE_MS);
+    if (typeof inputDebounceTimer?.unref === "function") inputDebounceTimer.unref();
   }, listenOpts);
 
   input?.addEventListener("keydown", (event) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
+      if (inputDebounceTimer !== null) {
+        cancelPendingInputDebounce();
+        renderResults(input.value);
+      }
       if (filtered.length > 0) {
         activeIndex = (activeIndex + 1) % filtered.length;
         syncHighlight();
@@ -146,6 +168,10 @@ export function initQuickOpenModal({
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
+      if (inputDebounceTimer !== null) {
+        cancelPendingInputDebounce();
+        renderResults(input.value);
+      }
       if (filtered.length > 0) {
         activeIndex = (activeIndex - 1 + filtered.length) % filtered.length;
         syncHighlight();
@@ -154,6 +180,10 @@ export function initQuickOpenModal({
     }
     if (event.key === "Enter") {
       event.preventDefault();
+      if (inputDebounceTimer !== null) {
+        cancelPendingInputDebounce();
+        renderResults(input.value);
+      }
       const chosen = filtered[activeIndex];
       if (chosen) {
         if (chosen.kind === "command") {
@@ -363,6 +393,7 @@ export function initQuickOpenModal({
     open,
     destroy() {
       cancelPendingFocus();
+      cancelPendingInputDebounce();
       clearQuickOpenCache();
       controller?.abort();
       keyboardRouter.unregisterGlobalShortcut("ctrl+p");

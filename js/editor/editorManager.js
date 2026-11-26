@@ -235,6 +235,8 @@ export async function createEditorManager({
   mountEl,
   onDocChange,
   onSelectionChange,
+  onDiagnosticsChange = null,
+  onOpenDiagnosticsPanel = null,
   enableMinimap = true,
   isSplitInstance = false,
   enableGlobalRuler = !isSplitInstance,
@@ -269,6 +271,8 @@ export async function createEditorManager({
       wrapTextWithDelimiters,
       onDocChange,
       onSelectionChange,
+      onDiagnosticsChange,
+      onOpenDiagnosticsPanel,
       enableMinimap,
       isSplitInstance,
       enableGlobalRuler,
@@ -465,8 +469,28 @@ export async function createEditorManager({
 
   const errorMarkers = createErrorMarkersController({
     enableGlobalRuler,
-    onJump: goToLine
+    onJump: goToLine,
+    onOpenDiagnosticsPanel
   });
+
+  const editorListenerController = typeof AbortController === "function" ? new AbortController() : null;
+  const editorListenOpts = editorListenerController ? { signal: editorListenerController.signal } : undefined;
+  let selectionRafId = 0;
+  let pendingSelectionState = null;
+
+  function cancelPendingSelectionEmit() {
+    if (selectionRafId && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(selectionRafId);
+    }
+    selectionRafId = 0;
+    pendingSelectionState = null;
+  }
+
+  function notifyDiagnosticsChange(fileId = activeFileId) {
+    if (typeof onDiagnosticsChange !== "function") return;
+    const diags = fileId ? errorMarkers.getDiagnostics(fileId) : [];
+    onDiagnosticsChange(diags, fileId || "");
+  }
 
   let liveLintTimer = null;
   let liveLintSeq = 0;
@@ -477,6 +501,19 @@ export async function createEditorManager({
       clearTimeout(liveLintTimer);
       liveLintTimer = null;
     }
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (isDestroyed || !document.hidden) return;
+      cancelLiveLint();
+      // Liberar estados de CodeMirror de archivos inactivos en segundo plano para reducir RAM en iPadOS
+      for (const cachedKey of [...statesByFile.keys()]) {
+        if (cachedKey !== activeFileId) {
+          statesByFile.delete(cachedKey);
+        }
+      }
+    }, editorListenOpts);
   }
 
   function scheduleLiveLint(targetFileId = activeFileId, delayMs = LIVE_LINT_DEBOUNCE_MS) {
@@ -508,6 +545,8 @@ export async function createEditorManager({
         if (!issue || !(issue.line > 0)) continue;
         normalized.push({
           lineNum: Math.max(1, parseInt(issue.line, 10) || 1),
+          column: Math.max(1, parseInt(issue.column, 10) || 1),
+          severity: issue.severity === "warning" ? "warning" : "error",
           errorMessage: String(issue.message || "Error de sintaxis")
         });
       }
@@ -527,7 +566,10 @@ export async function createEditorManager({
       effects.push(clearErrorEffect.of(null));
     }
     for (const item of normalized) {
-      const { marker } = errorMarkers.addMarker(fileId, item.lineNum, item.errorMessage);
+      const { marker } = errorMarkers.addMarker(fileId, item.lineNum, item.errorMessage, {
+        column: item.column,
+        severity: item.severity
+      });
       if (addErrorEffect) {
         effects.push(addErrorEffect.of({ lineNum: marker.lineNum, errorMessage: marker.errorMessage }));
       }
@@ -536,6 +578,7 @@ export async function createEditorManager({
       view.dispatch({ effects });
     }
     syncErrorRuler(view?.state?.doc?.lines || 1);
+    notifyDiagnosticsChange(fileId);
   }
 
   function syncErrorRuler(totalLines = view?.state?.doc?.lines || 1) {
@@ -797,19 +840,19 @@ export async function createEditorManager({
         EditorView.updateListener.of((update) => {
           if (update.docChanged && activeFileId && !isSyncingExternal) {
             onDocChange(activeFileId, update.state.doc.toString());
-            minimap?.render();
+            minimap?.render({ debounced: true });
             if (enableAutocomplete) refreshAutocompleteBar(update.state);
             if (isLiveLintablePath(activeFileId)) {
               scheduleLiveLint(activeFileId);
             }
           } else if (update.docChanged && isSyncingExternal) {
-            minimap?.render();
+            minimap?.render({ debounced: true });
             if (enableAutocomplete) autocompleteBar.hide();
           } else if (update.selectionSet && !update.docChanged) {
             if (enableAutocomplete) autocompleteBar.hide();
           }
           if (update.selectionSet || update.docChanged) {
-            emitSelection(update.state);
+            scheduleEmitSelection(update.state);
           }
         })
       ]
@@ -817,6 +860,7 @@ export async function createEditorManager({
   }
 
   function emitSelection(state) {
+    if (!state) return;
     const main = state.selection.main;
     const headLine = state.doc.lineAt(main.head);
     const cursorLine = headLine.number;
@@ -835,6 +879,25 @@ export async function createEditorManager({
       cursorLine,
       cursorCol
     });
+  }
+
+  function scheduleEmitSelection(state) {
+    pendingSelectionState = state;
+    if (selectionRafId) return;
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      selectionRafId = window.requestAnimationFrame(() => {
+        selectionRafId = 0;
+        const target = pendingSelectionState;
+        pendingSelectionState = null;
+        if (!isDestroyed && target) {
+          emitSelection(target);
+        }
+      });
+    } else {
+      const target = pendingSelectionState;
+      pendingSelectionState = null;
+      emitSelection(target);
+    }
   }
 
   function openFile(file) {
@@ -880,6 +943,19 @@ export async function createEditorManager({
         };
         view.scrollDOM.addEventListener("scroll", scrollHandler, { passive: true });
       }
+      if (view.dom && typeof view.dom.addEventListener === "function") {
+        view.dom.addEventListener("click", (event) => {
+          if (typeof onOpenDiagnosticsPanel !== "function" || !activeFileId) return;
+          const gutterEl = event.target?.closest?.(".cm-lineNumbers .cm-gutterElement");
+          if (!gutterEl) return;
+          const lineNum = parseInt(gutterEl.textContent, 10);
+          if (!Number.isFinite(lineNum) || lineNum <= 0) return;
+          const markers = errorMarkers.getMarkers(activeFileId);
+          if (markers.some((m) => m.lineNum === lineNum)) {
+            onOpenDiagnosticsPanel();
+          }
+        }, editorListenOpts);
+      }
     } else {
       view.setState(nextState);
     }
@@ -889,8 +965,10 @@ export async function createEditorManager({
     }
 
     syncErrorRuler(view?.state?.doc?.lines || 1);
+    notifyDiagnosticsChange(file.id);
     minimap?.render();
     minimap?.updateSlider();
+    cancelPendingSelectionEmit();
     emitSelection(view.state);
     if (isLiveLintablePath(file.id)) {
       scheduleLiveLint(file.id, 180);
@@ -917,9 +995,11 @@ export async function createEditorManager({
 
   function clearActiveFile() {
     cancelLiveLint();
+    cancelPendingSelectionEmit();
     autocompleteBar.hide();
     clearErrorMarkers();
     activeFileId = null;
+    notifyDiagnosticsChange(null);
     if (docVocabTimer) {
       clearTimeout(docVocabTimer);
       docVocabTimer = null;
@@ -959,9 +1039,11 @@ export async function createEditorManager({
     const affectsActive = activeFileId === fileId || Boolean(folderPrefix && activeFileId?.startsWith(folderPrefix));
     if (affectsActive) {
       cancelLiveLint();
+      cancelPendingSelectionEmit();
       autocompleteBar.hide();
       clearErrorMarkers();
       activeFileId = null;
+      notifyDiagnosticsChange(null);
       purgeViewDocument();
       minimap?.render();
       minimap?.updateSlider();
@@ -1032,6 +1114,7 @@ export async function createEditorManager({
         cancelLiveLint();
       }
       syncErrorRuler(view?.state?.doc?.lines || 1);
+      notifyDiagnosticsChange(activeFileId);
     }
   }
 
@@ -1150,6 +1233,7 @@ export async function createEditorManager({
       }
     }
     syncErrorRuler(view?.state?.doc?.lines || 1);
+    notifyDiagnosticsChange(activeFileId);
   }
 
   function clearErrorMarkers() {
@@ -1160,6 +1244,7 @@ export async function createEditorManager({
       });
     }
     syncErrorRuler(1);
+    notifyDiagnosticsChange(activeFileId);
   }
 
   function getErrorMarkers() {
@@ -1321,6 +1406,8 @@ export async function createEditorManager({
     destroy() {
       isDestroyed = true;
       cancelLiveLint();
+      cancelPendingSelectionEmit();
+      editorListenerController?.abort();
       if (docVocabTimer) {
         clearTimeout(docVocabTimer);
         docVocabTimer = null;

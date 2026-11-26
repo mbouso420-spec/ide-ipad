@@ -27,11 +27,13 @@ describe("Bóveda de claves", () => {
   });
 
   test("importKeysBundle acepta claves de proveedores y aliases del PAT; ignora valores no string", () => {
-    const n = p.importKeysBundle(JSON.stringify({ gemini: " g1 ", groq: 42, mistral: "", github: "ghp_x", desconocido: "z" }));
+    const geminiKey = "AIzaSyDummyTestKey1234567890abcdef";
+    const ghPat = "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+    const n = p.importKeysBundle(JSON.stringify({ gemini: ` ${geminiKey} `, groq: 42, mistral: "", github: ghPat, desconocido: "z" }));
     assert.equal(n, 2);
-    assert.equal(p.getApiKey("gemini"), "g1");
+    assert.equal(p.getApiKey("gemini"), geminiKey);
     assert.equal(p.getApiKey("groq"), "");
-    assert.equal(localStorage.getItem("ide.github.pat"), "ghp_x");
+    assert.equal(localStorage.getItem("ide.github.pat"), ghPat);
   });
 
   test("importKeysBundle con JSON inválido / null / array lanza error controlado", () => {
@@ -41,14 +43,17 @@ describe("Bóveda de claves", () => {
   });
 
   test("export -> import ida y vuelta conserva todas las claves", () => {
-    p.saveApiKey("gemini", "G");
-    p.saveApiKey("openrouter", "O");
-    localStorage.setItem("ide.github.pat", "P");
+    const geminiKey = "AIzaSyRoundTripGeminiKey1234567890ab";
+    const openRouterKey = "sk-or-v1-roundtripopenrouterkey12345678";
+    const ghPat = "ghp_RoundTripGithubPatToken1234567890ab";
+    p.saveApiKey("gemini", geminiKey);
+    p.saveApiKey("openrouter", openRouterKey);
+    localStorage.setItem("ide.github.pat", ghPat);
     const bundle = p.exportKeysBundle();
     localStorage.clear();
     assert.equal(p.importKeysBundle(bundle), 3);
-    assert.equal(p.getApiKey("openrouter"), "O");
-    assert.equal(localStorage.getItem("ide.github.pat"), "P");
+    assert.equal(p.getApiKey("openrouter"), openRouterKey);
+    assert.equal(localStorage.getItem("ide.github.pat"), ghPat);
   });
 
   test("cambiar a modo sesión migra claves, PAT y caché, y no deja copias en localStorage", () => {

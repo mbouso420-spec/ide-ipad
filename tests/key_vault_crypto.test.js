@@ -98,12 +98,12 @@ describe("Bóveda Cifrada de Credenciales (AES-GCM 256 + PBKDF2-SHA256)", () => 
   });
 
   test("Valida contraseña mínima, iteraciones seguras y formatos inválidos", async () => {
-    assert.equal(DEFAULT_PBKDF2_ITERATIONS, 210_000);
-    assert.equal(MIN_PASSPHRASE_LENGTH, 6);
+    assert.equal(DEFAULT_PBKDF2_ITERATIONS, 310_000);
+    assert.equal(MIN_PASSPHRASE_LENGTH, 10);
 
     await assert.rejects(
       () => encryptKeysPayload("{}", "12345"),
-      /al menos 6 caracteres/i
+      /al menos 10 caracteres/i
     );
     await assert.rejects(
       () => encryptKeysPayload("", "clavevalida"),

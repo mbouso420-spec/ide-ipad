@@ -191,26 +191,6 @@ export function createTerminalHistory() {
   };
 }
 
-/**
- * Genera el payload de compilación para la API de Wandbox con soporte multi-archivo.
- * Reglas de aislamiento estricto:
- * 1. Si el archivo activo es C (.c): JAMÁS incluye archivos C++ (.cpp, .hpp) para no romper el compilador gcc de C.
- * 2. Si un archivo compañero define su propia función main(), se EXCLUYE del enlace para evitar "multiple definition of `main`".
- * 3. Las cabeceras (.h/.hpp) se cargan en `codes` para #include pero NUNCA se pasan como unidades de compilación al linker.
- * @param {{
- *   activeFile: { path: string, shortName?: string, content: string },
- *   companionFiles?: Array<{ path: string, shortName?: string, content: string }>,
- *   stdin?: string
- * }} options
- * @returns {{
- *   compiler: string,
- *   code: string,
- *   codes: Array<{ file: string, code: string }>,
- *   options: string,
- *   stdin: string,
- *   "compiler-option-raw": string
- * }}
- */
 export const WAIT_INPUT_MARKER = "\x1e__STUDIO_WAIT_INPUT__";
 
 /**
@@ -543,6 +523,26 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
   };
 }
 
+/**
+ * Genera el payload de compilación para la API de Wandbox con soporte multi-archivo.
+ * Reglas de aislamiento estricto:
+ * 1. Si el archivo activo es C (.c): JAMÁS incluye archivos C++ (.cpp, .hpp) para no romper el compilador gcc de C.
+ * 2. Si un archivo compañero define su propia función main(), se EXCLUYE del enlace para evitar "multiple definition of `main`".
+ * 3. Las cabeceras (.h/.hpp) se cargan en `codes` para #include pero NUNCA se pasan como unidades de compilación al linker.
+ * @param {{
+ *   activeFile: { path: string, shortName?: string, content: string },
+ *   companionFiles?: Array<{ path: string, shortName?: string, content: string }>,
+ *   stdin?: string
+ * }} options
+ * @returns {{
+ *   compiler: string,
+ *   code: string,
+ *   codes: Array<{ file: string, code: string }>,
+ *   options: string,
+ *   stdin: string,
+ *   "compiler-option-raw": string
+ * }}
+ */
 export function buildWandboxPayload({ activeFile, companionFiles = [], stdin = "" }) {
   const {
     effectiveMainFile,
@@ -727,7 +727,11 @@ function compileAndRunClangWorker(
       if (settled) return;
       settled = true;
       cleanup();
-      scheduleWasmWorkerIdleShutdown(workerRef);
+      if (typeof document !== "undefined" && document.hidden) {
+        terminateWorker();
+      } else {
+        scheduleWasmWorkerIdleShutdown(workerRef);
+      }
       if (msg.ok) {
         resolve(msg.result);
       } else {
@@ -1274,6 +1278,8 @@ export function mountCRunnerView(containerEl, {
   containerEl.appendChild(shell);
   hydrateIcons(shell);
 
+  const MAX_SESSION_INPUTS = 200;
+  const MAX_TERM_BODY_NODES = 300;
   const terminalHistory = createTerminalHistory();
   let sessionInputs = [];
   let lastRawStdout = "";
@@ -1282,11 +1288,26 @@ export function mountCRunnerView(containerEl, {
   let isDestroyed = false;
   let activeRequestController = null;
 
+  function appendTermNode(node) {
+    termBody.appendChild(node);
+    while (termBody.children.length > MAX_TERM_BODY_NODES && termBody.firstChild) {
+      termBody.removeChild(termBody.firstChild);
+    }
+  }
+
   async function executeStep(userInput = null) {
     if (isDestroyed || isCompiling) return;
 
     let pushedInput = false;
     if (userInput !== null) {
+      if (sessionInputs.length >= MAX_SESSION_INPUTS) {
+        const limitDiv = document.createElement("div");
+        limitDiv.className = "c-term-stderr";
+        limitDiv.textContent = `Se alcanzó el límite de ${MAX_SESSION_INPUTS} entradas interactivas consecutivas. Tocá 'Reiniciar' para comenzar una sesión nueva.`;
+        appendTermNode(limitDiv);
+        termBody.scrollTop = termBody.scrollHeight;
+        return;
+      }
       sessionInputs.push(String(userInput));
       pushedInput = true;
     }
@@ -1322,32 +1343,41 @@ export function mountCRunnerView(containerEl, {
       );
     }
 
-    const wasmPayload = isCppFamily
-      ? buildClangWasmPayload({
+    let cachedWasmPayload = null;
+    const getLazyWasmPayload = () => {
+      if (!isCppFamily) return null;
+      if (!cachedWasmPayload) {
+        cachedWasmPayload = buildClangWasmPayload({
           activeFile,
           companionFiles,
           stdin: effectiveStdin
-        })
-      : null;
-    if (wasmPayload) {
-      wasmPayload.files[wasmPayload.mainFileName] = String(payload.code || "");
-    }
-
-    const runWasm = wasmFn || ((wp) => compileAndRunClangWorker(wp, {
-      timeoutMs: 90000,
-      signal: activeRequestController?.signal || null,
-      workerRef: wasmWorkerRef,
-      onPhase: (phase) => {
-        if (isDestroyed) return;
-        if (phase === "loading-toolchain") {
-          termStatus.textContent = "Descargando Clang WASM (~23 MB, 1ra vez)...";
-        } else if (phase === "compiling") {
-          termStatus.textContent = "Compilando offline en Clang WASM...";
-        } else if (phase === "running") {
-          termStatus.textContent = "Ejecutando binario WebAssembly...";
-        }
+        });
+        cachedWasmPayload.files[cachedWasmPayload.mainFileName] = String(payload.code || "");
       }
-    }));
+      return cachedWasmPayload;
+    };
+
+    const runWasm = (wp) => {
+      const resolvedPayload = wp || getLazyWasmPayload();
+      if (wasmFn) {
+        return wasmFn(resolvedPayload);
+      }
+      return compileAndRunClangWorker(resolvedPayload, {
+        timeoutMs: 90000,
+        signal: activeRequestController?.signal || null,
+        workerRef: wasmWorkerRef,
+        onPhase: (phase) => {
+          if (isDestroyed) return;
+          if (phase === "loading-toolchain") {
+            termStatus.textContent = "Descargando Clang WASM (~23 MB, 1ra vez)...";
+          } else if (phase === "compiling") {
+            termStatus.textContent = "Compilando offline en Clang WASM...";
+          } else if (phase === "running") {
+            termStatus.textContent = "Ejecutando binario WebAssembly...";
+          }
+        }
+      });
+    };
 
     const t0 = performance.now();
     try {
@@ -1355,7 +1385,7 @@ export function mountCRunnerView(containerEl, {
         mode: selectedMode,
         isCppFamily,
         wandboxPayload: payload,
-        wasmPayload,
+        wasmPayload: null,
         wandboxFn: (wp) => compileAndRunWandbox(wp, fetchFn, 25000, activeRequestController?.signal || null),
         wasmFn: runWasm,
         signal: activeRequestController?.signal || null,
@@ -1486,7 +1516,7 @@ export function mountCRunnerView(containerEl, {
         const userLine = document.createElement("div");
         userLine.className = "c-term-user-line";
         userLine.innerHTML = `<span class="c-term-user-prompt">&gt;</span> <span class="c-term-user-text">${escapeHtml(userInput)}</span>`;
-        termBody.appendChild(userLine);
+        appendTermNode(userLine);
 
         const fullStdout = cleanResStdout;
         let newChunk = "";
@@ -1505,14 +1535,14 @@ export function mountCRunnerView(containerEl, {
           const outDiv = document.createElement("div");
           outDiv.className = "c-term-stdout";
           outDiv.textContent = cleanNewChunk;
-          termBody.appendChild(outDiv);
+          appendTermNode(outDiv);
         }
 
         if (res.stderr) {
           const errDiv = document.createElement("div");
           errDiv.className = "c-term-stderr";
           errDiv.textContent = res.stderr;
-          termBody.appendChild(errDiv);
+          appendTermNode(errDiv);
         }
       }
 

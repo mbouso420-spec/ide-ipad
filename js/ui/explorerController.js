@@ -200,7 +200,7 @@ export function initExplorerController({
       if (contextMenuEl && !contextMenuEl.hidden && !contextMenuEl.contains(event.target)) {
         closeContextMenu();
       }
-    }, menuOpts);
+    }, menuPassiveOpts);
 
     window.addEventListener(
       "keydown",
@@ -764,7 +764,7 @@ export function initExplorerController({
         activeLongPressTriggered = true;
         openContextMenu(entry.node, touchStartX, touchStartY);
       }, 500);
-    }, listenOpts);
+    }, passiveOpts);
 
     treeContainer.addEventListener("pointermove", (event) => {
       if (activeLongPressTimer && event.pointerType === "touch") {
@@ -791,7 +791,7 @@ export function initExplorerController({
     treeContainer.addEventListener("pointercancel", () => {
       clearLongPress();
       activeLongPressTriggered = false;
-    }, listenOpts);
+    }, passiveOpts);
 
     treeContainer.addEventListener("click", async (event) => {
       const actionEl = event.target?.closest?.("[data-tree-action]");

@@ -1,10 +1,7 @@
-const SHELL_CACHE = "studio-ide-shell-v33";
+const SHELL_CACHE = "studio-ide-shell-v34";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
-// #preview-iframe corre bajo sandbox sin allow-same-origin (origin 'null'): sus peticiones a Pyodide/WASM
-// no pasan por este Service Worker y dependen de la caché HTTP del navegador; se precalienta en best-effort.
-const PYODIDE_ENTRY_URL = "https://cdn.jsdelivr.net/pyodide/v0.27.3/full/pyodide.js";
 
 const IMPORTMAP_CDN_URLS = [
   "https://esm.sh/@codemirror/state@6.4.1",
@@ -21,8 +18,7 @@ const IMPORTMAP_CDN_URLS = [
   "https://esm.sh/@codemirror/lang-markdown@6.2.5?deps=@codemirror/state@6.4.1,@codemirror/view@6.26.3,@codemirror/language@6.10.1,@codemirror/autocomplete@6.15.0,@lezer/common@1.2.1,@lezer/highlight@1.2.0",
   "https://esm.sh/@codemirror/lang-json@6.0.1?deps=@codemirror/state@6.4.1,@codemirror/view@6.26.3,@codemirror/language@6.10.1,@lezer/common@1.2.1,@lezer/highlight@1.2.0",
   "https://esm.sh/@codemirror/lang-sql@6.6.2?deps=@codemirror/state@6.4.1,@codemirror/view@6.26.3,@codemirror/language@6.10.1,@codemirror/autocomplete@6.15.0,@lezer/common@1.2.1,@lezer/highlight@1.2.0",
-  "https://esm.sh/@lezer/highlight@1.2.0?deps=@lezer/common@1.2.1",
-  "https://esm.sh/@octokit/core@6.1.2"
+  "https://esm.sh/@lezer/highlight@1.2.0?deps=@lezer/common@1.2.1"
 ];
 
 const APP_SHELL_URLS = [
@@ -40,6 +36,9 @@ const APP_SHELL_URLS = [
   "./css/tokens.css",
   "./css/workspace.css",
   "./js/ai/chatController.js",
+  "./js/ai/chatMessageView.js",
+  "./js/ai/chatPromptContext.js",
+  "./js/ai/chatSettingsPanel.js",
   "./js/ai/markdownRenderer.js",
   "./js/ai/mentionPopover.js",
   "./js/ai/providers.js",
@@ -97,6 +96,7 @@ const APP_SHELL_URLS = [
   "./js/storage/zipExporter.js",
   "./js/ui/binaryPreview.js",
   "./js/ui/confirmDialog.js",
+  "./js/ui/diagnosticsPanel.js",
   "./js/ui/diffModal.js",
   "./js/ui/explorerController.js",
   "./js/ui/globalSearchModal.js",
@@ -112,10 +112,15 @@ const APP_SHELL_URLS = [
   "./js/utils/dom.js",
   "./js/utils/encoding.js",
   "./js/utils/storage.js",
+  "./js/workspace/aiApplyBridge.js",
   "./js/workspace/autosaveManager.js",
   "./js/workspace/broadcastSync.js",
+  "./js/workspace/commandPaletteRegistry.js",
+  "./js/workspace/explorerActions.js",
   "./js/workspace/githubBlobCache.js",
   "./js/workspace/githubLazySync.js",
+  "./js/workspace/projectLifecycle.js",
+  "./js/workspace/pwaBootstrap.js",
   "./js/workspace/tabManager.js"
 ];
 
@@ -128,6 +133,15 @@ const CACHEABLE_CDN_HOSTS = new Set([
 
 const CDN_WARM_CONCURRENCY = 5;
 const APP_SHELL_FETCH_TIMEOUT_MS = 3500;
+const RUNTIME_CACHE_MAX_ENTRIES = 180;
+const RUNTIME_CACHE_MAX_BYTES = 45 * 1024 * 1024;
+const DEFAULT_HEAVY_ASSET_ESTIMATE_BYTES = 4 * 1024 * 1024;
+const DEFAULT_SMALL_ASSET_ESTIMATE_BYTES = 64 * 1024;
+
+let runtimeLruTick = 0;
+const runtimeLruOrder = new Map();
+const runtimeEntryBytes = new Map();
+let runtimePruneInFlight = null;
 
 function isCacheableCdnUrl(parsedUrl) {
   return Boolean(
@@ -186,6 +200,120 @@ function isEssentialShellUrl(url) {
 
 function isCacheableResponse(response) {
   return Boolean(response && response.ok && response.type !== "opaque");
+}
+
+function normalizeCacheKeyUrl(key) {
+  if (typeof key === "string") {
+    return key;
+  }
+  if (key && typeof key.url === "string") {
+    return key.url;
+  }
+  return "";
+}
+
+function estimateResponseBytes(url, response) {
+  const rawLength =
+    response && response.headers && typeof response.headers.get === "function"
+      ? response.headers.get("content-length")
+      : null;
+  if (rawLength !== null && rawLength !== undefined && rawLength !== "") {
+    const parsedLength = Number(rawLength);
+    if (Number.isFinite(parsedLength) && parsedLength >= 0) {
+      return parsedLength;
+    }
+  }
+  if (/\.(?:wasm|tar|data)(?:$|\?)/i.test(url)) {
+    return DEFAULT_HEAVY_ASSET_ESTIMATE_BYTES;
+  }
+  return DEFAULT_SMALL_ASSET_ESTIMATE_BYTES;
+}
+
+function touchRuntimeLru(key, response = null) {
+  const url = normalizeCacheKeyUrl(key);
+  if (!url) {
+    return;
+  }
+  runtimeLruTick += 1;
+  runtimeLruOrder.delete(url);
+  runtimeLruOrder.set(url, runtimeLruTick);
+  if (response) {
+    runtimeEntryBytes.set(url, estimateResponseBytes(url, response));
+  }
+  if (runtimeLruOrder.size > RUNTIME_CACHE_MAX_ENTRIES * 2) {
+    const oldestKey = runtimeLruOrder.keys().next().value;
+    if (oldestKey) {
+      runtimeLruOrder.delete(oldestKey);
+      runtimeEntryBytes.delete(oldestKey);
+    }
+  }
+}
+
+async function pruneRuntimeCache(
+  cache,
+  { maxEntries = RUNTIME_CACHE_MAX_ENTRIES, maxBytes = RUNTIME_CACHE_MAX_BYTES } = {}
+) {
+  if (!cache || typeof cache.keys !== "function" || typeof cache.delete !== "function") {
+    return;
+  }
+  if (runtimePruneInFlight) {
+    return runtimePruneInFlight;
+  }
+  runtimePruneInFlight = (async () => {
+    const requests = await cache.keys().catch(() => []);
+    if (!Array.isArray(requests) || requests.length === 0) {
+      return;
+    }
+
+    const entries = [];
+    let totalBytes = 0;
+
+    for (let i = 0; i < requests.length; i += 1) {
+      const req = requests[i];
+      const url = normalizeCacheKeyUrl(req);
+      let bytes = runtimeEntryBytes.get(url);
+      if (bytes === undefined) {
+        const matched =
+          typeof cache.match === "function"
+            ? await cache.match(req).catch(() => undefined)
+            : undefined;
+        bytes = estimateResponseBytes(url, matched);
+        if (url) {
+          runtimeEntryBytes.set(url, bytes);
+        }
+      }
+      totalBytes += bytes;
+      const lruScore = runtimeLruOrder.has(url)
+        ? requests.length + runtimeLruOrder.get(url)
+        : i;
+      entries.push({ req, url, bytes, lruScore });
+    }
+
+    if (entries.length <= maxEntries && totalBytes <= maxBytes) {
+      return;
+    }
+
+    entries.sort((a, b) => a.lruScore - b.lruScore);
+
+    let remainingEntries = entries.length;
+    for (const entry of entries) {
+      if (remainingEntries <= maxEntries && totalBytes <= maxBytes) {
+        break;
+      }
+      const deleted = await cache.delete(entry.req).catch(() => false);
+      if (deleted !== false) {
+        remainingEntries -= 1;
+        totalBytes = Math.max(0, totalBytes - entry.bytes);
+        if (entry.url) {
+          runtimeLruOrder.delete(entry.url);
+          runtimeEntryBytes.delete(entry.url);
+        }
+      }
+    }
+  })().finally(() => {
+    runtimePruneInFlight = null;
+  });
+  return runtimePruneInFlight;
 }
 
 function safeCachePut(cache, key, response) {
@@ -291,46 +419,39 @@ async function warmExternalScriptUrl(cache, targetUrl, state, depth = 0, limitFe
   state.visited.add(targetUrl);
 
   const cached = await cache.match(targetUrl).catch(() => undefined);
-  let res = cached;
+  if (cached) {
+    touchRuntimeLru(targetUrl, cached);
+    return;
+  }
+
+  let res = null;
   let cloneForText = null;
   let baseForRel = targetUrl;
 
-  if (cached) {
-    if (parsed.hostname !== "esm.sh" || depth >= 2) {
-      return;
-    }
-    if (cached.url && hasSafeRedirectOrigin(cached, targetUrl)) {
-      baseForRel = cached.url;
-    }
-    try {
-      cloneForText = typeof cached.clone === "function" ? cached.clone() : cached;
-    } catch {
-      return;
-    }
-  } else {
-    try {
-      res = await limitFetch(() => fetchWithTimeout(new Request(targetUrl, { mode: "cors" }), 12000));
-    } catch {
-      return;
-    }
-    if (!isCacheableResponse(res) || !hasSafeRedirectOrigin(res, targetUrl)) {
-      return;
-    }
+  try {
+    res = await limitFetch(() => fetchWithTimeout(new Request(targetUrl, { mode: "cors" }), 12000));
+  } catch {
+    return;
+  }
+  if (!isCacheableResponse(res) || !hasSafeRedirectOrigin(res, targetUrl)) {
+    return;
+  }
 
-    let cloneForFinal = null;
-    try {
-      cloneForFinal = res.url && res.url !== targetUrl ? res.clone() : null;
-      cloneForText = res.clone();
-    } catch {
-      return;
-    }
+  let cloneForFinal = null;
+  try {
+    cloneForFinal = res.url && res.url !== targetUrl ? res.clone() : null;
+    cloneForText = res.clone();
+  } catch {
+    return;
+  }
 
-    await safeCachePut(cache, targetUrl, res);
-    if (cloneForFinal) {
-      state.visited.add(res.url);
-      baseForRel = res.url;
-      await safeCachePut(cache, res.url, cloneForFinal);
-    }
+  await safeCachePut(cache, targetUrl, res);
+  touchRuntimeLru(targetUrl, res);
+  if (cloneForFinal) {
+    state.visited.add(res.url);
+    baseForRel = res.url;
+    await safeCachePut(cache, res.url, cloneForFinal);
+    touchRuntimeLru(res.url, cloneForFinal);
   }
 
   if (parsed.hostname !== "esm.sh" || depth >= 2) {
@@ -382,25 +503,12 @@ self.addEventListener("install", (event) => {
         .then(async (cache) => {
           const state = { visited: new Set() };
           const limitFetch = createConcurrencyLimiter(CDN_WARM_CONCURRENCY);
-          const warmPyodide = async () => {
-            const existing = await cache.match(PYODIDE_ENTRY_URL).catch(() => undefined);
-            if (existing) {
-              return;
-            }
-            const res = await limitFetch(() =>
-              fetchWithTimeout(new Request(PYODIDE_ENTRY_URL, { mode: "cors" }), 12000)
-            );
-            if (isCacheableResponse(res) && hasSafeRedirectOrigin(res, PYODIDE_ENTRY_URL)) {
-              await safeCachePut(cache, PYODIDE_ENTRY_URL, res);
-            }
-          };
           const warmTasks = [
             warmExternalScriptUrl(cache, ACORN_CDN_URL, state, 0, limitFetch),
-            ...IMPORTMAP_CDN_URLS.map((cdnUrl) => warmExternalScriptUrl(cache, cdnUrl, state, 0, limitFetch)),
-            // Precalentamiento best-effort para el entrypoint de Pyodide (limitado por sandbox 'null' en #preview-iframe)
-            warmPyodide().catch(() => undefined)
+            ...IMPORTMAP_CDN_URLS.map((cdnUrl) => warmExternalScriptUrl(cache, cdnUrl, state, 0, limitFetch))
           ];
           await Promise.all(warmTasks.map((p) => p.catch(() => undefined)));
+          await pruneRuntimeCache(cache).catch(() => undefined);
         })
         .catch(() => undefined)
     ]).then(() => self.skipWaiting())
@@ -413,6 +521,10 @@ self.addEventListener("activate", (event) => {
       const keys = await caches.keys();
       const staleKeys = keys.filter((k) => k !== SHELL_CACHE && k !== RUNTIME_CACHE);
       await Promise.all(staleKeys.map((k) => caches.delete(k)));
+      const runtimeCache = await caches.open(RUNTIME_CACHE).catch(() => null);
+      if (runtimeCache) {
+        await pruneRuntimeCache(runtimeCache).catch(() => undefined);
+      }
       await self.clients.claim();
     })()
   );
@@ -431,7 +543,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cachear módulos ESM (CodeMirror 6, Octokit, Acorn) y binarios WASM (Clang) en caché runtime
+  // Cachear módulos ESM (CodeMirror 6, Acorn) y binarios WASM bajo demanda en caché runtime con poda LRU
   if (isCacheableCdnUrl(url)) {
     const isImmutable = isImmutableVersionedCdnUrl(url);
     const isHeavyWasmAsset =
@@ -442,6 +554,7 @@ self.addEventListener("fetch", (event) => {
       caches.open(RUNTIME_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
         if (isImmutable && cached) {
+          touchRuntimeLru(request, cached);
           return cached;
         }
 
@@ -466,6 +579,13 @@ self.addEventListener("fetch", (event) => {
           .then(async (response) => {
             if (isCacheableResponse(response) && hasSafeRedirectOrigin(response, request.url)) {
               await safeCachePut(cache, request, response);
+              touchRuntimeLru(request, response);
+              const pruneTask = pruneRuntimeCache(cache).catch(() => undefined);
+              if (typeof event.waitUntil === "function") {
+                event.waitUntil(pruneTask);
+              } else {
+                await pruneTask;
+              }
               return response;
             }
             if (cached && response && response.status >= 500) {
@@ -484,6 +604,7 @@ self.addEventListener("fetch", (event) => {
           );
 
         if (cached) {
+          touchRuntimeLru(request, cached);
           if (typeof event.waitUntil === "function") {
             event.waitUntil(networkPromise.catch(() => undefined));
           }

@@ -758,6 +758,8 @@ function getSqlPreviewParts() {
     (function () {
       var initialScript = `,
     `;
+      var bridgeNonce = `,
+    `;
       var db = null;
       var sqlEngine = null;
       var isDisposed = false;
@@ -786,14 +788,21 @@ function getSqlPreviewParts() {
         isPaginatedQuery = false;
       }
 
-      function sendLog(level, text) {
+      function postToParent(payload) {
+        if (bridgeNonce) {
+          payload.nonce = bridgeNonce;
+        }
         try {
-          parent.postMessage({
-            source: "studio-ide-preview",
-            level: level,
-            text: text
-          }, "*");
+          parent.postMessage(payload, "*");
         } catch (_) {}
+      }
+
+      function sendLog(level, text) {
+        postToParent({
+          source: "studio-ide-preview",
+          level: level,
+          text: text
+        });
       }
 
       function initDatabase() {
@@ -1141,6 +1150,16 @@ function getSqlPreviewParts() {
       }
 
       function downloadBlob(filename, text, mime) {
+        if (typeof parent !== "undefined" && parent && parent !== window && typeof parent.postMessage === "function") {
+          postToParent({
+            source: "studio-ide-preview",
+            action: "download",
+            filename: filename,
+            content: text,
+            mime: mime
+          });
+          return;
+        }
         var blob = new Blob([text], { type: mime });
         var url = URL.createObjectURL(blob);
         var a = document.createElement("a");
@@ -1174,6 +1193,21 @@ function getSqlPreviewParts() {
       });
 
       var EXPORT_MAX_ROWS = 10000;
+      function applyExportRowCap(rawResults) {
+        var truncated = false;
+        var capped = (rawResults || []).map(function (r) {
+          if (r && Array.isArray(r.values) && r.values.length > EXPORT_MAX_ROWS) {
+            truncated = true;
+            return { columns: r.columns, values: r.values.slice(0, EXPORT_MAX_ROWS) };
+          }
+          return r;
+        });
+        if (truncated) {
+          sendLog("warn", "Exportación limitada a " + EXPORT_MAX_ROWS + " filas para proteger la memoria del navegador.");
+        }
+        return { results: capped, truncated: truncated };
+      }
+
       function getExportDataset() {
         if (isPaginatedQuery && lastFullQuery && db) {
           try {
@@ -1181,29 +1215,24 @@ function getSqlPreviewParts() {
             var boundedSql = baseQuery + " LIMIT " + (EXPORT_MAX_ROWS + 1) + ";";
             var fullRes = db.exec(boundedSql);
             if (fullRes && fullRes.length > 0) {
-              var truncated = false;
-              var limitedRes = fullRes.map(function (r) {
-                if (r && Array.isArray(r.values) && r.values.length > EXPORT_MAX_ROWS) {
-                  truncated = true;
-                  return { columns: r.columns, values: r.values.slice(0, EXPORT_MAX_ROWS) };
-                }
-                return r;
-              });
-              if (truncated) {
-                sendLog("warn", "Exportación limitada a " + EXPORT_MAX_ROWS + " filas para proteger la memoria del navegador.");
-              }
-              return { results: limitedRes, isFull: !truncated, truncated: truncated };
+              var bounded = applyExportRowCap(fullRes);
+              return { results: bounded.results, isFull: !bounded.truncated, truncated: bounded.truncated };
             }
           } catch (_) {}
         }
-        return { results: lastResults, isFull: !isPaginatedQuery, truncated: false };
+        var cappedLast = applyExportRowCap(lastResults);
+        return {
+          results: cappedLast.results,
+          isFull: !isPaginatedQuery && !cappedLast.truncated,
+          truncated: cappedLast.truncated
+        };
       }
 
       btnCsv.addEventListener("click", function () {
         var dataset = getExportDataset();
         var exportRes = dataset.results;
         if (!exportRes || exportRes.length === 0) {
-          alert("No hay resultados de consultas SELECT para exportar.");
+          sendLog("warn", "No hay resultados de consultas SELECT para exportar.");
           return;
         }
         var lines = [];
@@ -1224,7 +1253,7 @@ function getSqlPreviewParts() {
         var dataset = getExportDataset();
         var exportRes = dataset.results;
         if (!exportRes || exportRes.length === 0) {
-          alert("No hay resultados de consultas SELECT para exportar.");
+          sendLog("warn", "No hay resultados de consultas SELECT para exportar.");
           return;
         }
         var out = [];
@@ -1247,6 +1276,16 @@ function getSqlPreviewParts() {
         sendLog("log", "Exportado JSON " + (dataset.isFull ? "completo (" : "(") + out.length + " filas): " + filename);
       });
 
+      window.addEventListener("message", function (ev) {
+        var d = ev.data;
+        if (!d || d.source !== "studio-ide-repl") return;
+        if (ev.source !== window.parent) return;
+        if (bridgeNonce && d.nonce !== bridgeNonce) return;
+        if (d.action === "dispose") {
+          disposeDb();
+        }
+      });
+
       window.addEventListener("pagehide", disposeDb);
       window.addEventListener("unload", disposeDb);
 
@@ -1261,14 +1300,22 @@ function getSqlPreviewParts() {
 
 /**
  * Construye el documento HTML completo del visor SQL interactivo para el iframe.
- * @param {{ path: string, shortName: string, content: string }} sqlFile
+ * @param {{ path: string, shortName: string, content: string } | string} sqlFile
+ * @param {{ bridgeNonce?: string } | string} [options]
  * @returns {string}
  */
-export function buildSqlRunnerPreview(sqlFile) {
-  const rawTitle = String(sqlFile?.shortName || "consulta.sql");
+export function buildSqlRunnerPreview(sqlFile, options = {}) {
+  const isLegacyStringCall = typeof sqlFile === "string";
+  const rawTitle = isLegacyStringCall
+    ? String(typeof options === "string" ? options : "consulta.sql")
+    : String(sqlFile?.shortName || "consulta.sql");
+  const rawSql = isLegacyStringCall ? sqlFile : (sqlFile?.content || "");
+  const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
+  const bridgeNonce = typeof opts.bridgeNonce === "string" ? opts.bridgeNonce : "";
   const safeTitle = escapeHtml(rawTitle);
   const safeTitleJson = escapeJsonForInlineScript(rawTitle);
-  const safeContent = escapeJsonForInlineScript(sqlFile?.content || "");
+  const safeContent = escapeJsonForInlineScript(rawSql);
+  const safeNonce = escapeJsonForInlineScript(bridgeNonce);
   const parts = getSqlPreviewParts();
 
   return (
@@ -1279,7 +1326,9 @@ export function buildSqlRunnerPreview(sqlFile) {
     parts[2] +
     safeContent +
     parts[3] +
+    safeNonce +
+    parts[4] +
     safeTitleJson +
-    parts[4]
+    parts[5]
   );
 }

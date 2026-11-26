@@ -494,8 +494,9 @@ export function redactSensitiveTokens(input, extraKnownSecrets = []) {
     .replace(/((?:["']?(?:x-goog-api-key|x-api-key|x-auth-token|proxy-authorization)["']?\s*[:=]\s*["']?))([^\s"',<>}]+)/gi, "$1[REDACTED]")
     .replace(/((?:["']?(?:set-cookie|cookie)["']?\s*[:=]\s*["']?))([^\r\n"'<>}]+)/gi, "$1[REDACTED]")
     .replace(/((?:["']?authorization["']?\s*[:=]\s*["']?))(?:(?:Bearer|token|Basic)\s+)?[A-Za-z0-9._~+/=-]{6,}/gi, "$1[REDACTED]")
+    .replace(/((?:["']?(?:github_?pat|github_?token|pat|auth_?token|access_?token|api_?key|token)["']?\s*[:=]\s*["']?))(?:[a-f0-9]{40})(?![A-Za-z0-9_])/gi, "$1[REDACTED_GH_TOKEN]")
     .replace(/(https?:\/\/[^:/\s@]+:)([^@\s/]+)(@)/gi, "$1[REDACTED]$3")
-    .replace(/([?&#](?:key|token|api_key|apikey|access_token|secret|client_secret|private_token)=)[^&#\s"'<>]+/gi, "$1[REDACTED]");
+    .replace(/([?&#](?:key|token|api_key|apikey|access_token|auth_token|github_token|pat|password|passphrase|x-goog-api-key|secret|client_secret|private_token)=)[^&#\s"'<>]+/gi, "$1[REDACTED]");
 
   if (Array.isArray(extraKnownSecrets) && extraKnownSecrets.length > 0) {
     const candidates = [];
@@ -556,20 +557,20 @@ const SENSITIVE_OBJECT_KEYS = new Set([
   "credentials"
 ]);
 
-function scrubHeaderValue(value, extraKnownSecrets) {
+function scrubHeaderValue(value, extraKnownSecrets, depth = 0, seen = new WeakSet()) {
   if (typeof value === "string") {
     return redactSensitiveTokens(value, extraKnownSecrets);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubHeaderValue(item, extraKnownSecrets));
+    return value.map((item) => scrubHeaderValue(item, extraKnownSecrets, depth + 1, seen));
   }
   if (value && typeof value === "object") {
-    return sanitizeErrorCause(value, extraKnownSecrets, 1);
+    return sanitizeErrorCause(value, extraKnownSecrets, depth + 1, seen);
   }
   return value;
 }
 
-function scrubSensitiveHeaders(headers, extraKnownSecrets = []) {
+function scrubSensitiveHeaders(headers, extraKnownSecrets = [], depth = 0, seen = new WeakSet()) {
   if (!headers || typeof headers !== "object") return headers;
   if (Array.isArray(headers)) {
     const cleanArr = [];
@@ -577,7 +578,7 @@ function scrubSensitiveHeaders(headers, extraKnownSecrets = []) {
       if (Array.isArray(entry) && entry.length >= 2) {
         const k = String(entry[0]);
         if (SENSITIVE_HEADER_KEYS.has(k.toLowerCase())) continue;
-        cleanArr.push([k, scrubHeaderValue(entry[1], extraKnownSecrets)]);
+        cleanArr.push([k, scrubHeaderValue(entry[1], extraKnownSecrets, depth, seen)]);
       }
     }
     return cleanArr;
@@ -597,7 +598,7 @@ function scrubSensitiveHeaders(headers, extraKnownSecrets = []) {
     if (key === "__proto__" || SENSITIVE_HEADER_KEYS.has(String(key).toLowerCase())) {
       continue;
     }
-    clean[key] = scrubHeaderValue(value, extraKnownSecrets);
+    clean[key] = scrubHeaderValue(value, extraKnownSecrets, depth, seen);
   }
   return clean;
 }
@@ -608,7 +609,7 @@ function scrubRequestOrConfig(obj, extraKnownSecrets, depth, seen) {
     if (k === "__proto__") continue;
     const lowerKey = k.toLowerCase();
     if (lowerKey === "headers") {
-      copy[k] = scrubSensitiveHeaders(v, extraKnownSecrets);
+      copy[k] = scrubSensitiveHeaders(v, extraKnownSecrets, depth + 1, seen);
     } else if (SENSITIVE_OBJECT_KEYS.has(lowerKey)) {
       copy[k] = "[REDACTED]";
     } else if (lowerKey === "url" && typeof v === "string") {
@@ -655,11 +656,12 @@ export function sanitizeErrorCause(error, extraKnownSecrets = [], depth = 0, see
     if (error.code !== undefined) safeErr.code = error.code;
     if (error.isNetworkFailure !== undefined) safeErr.isNetworkFailure = error.isNetworkFailure;
     if (error.credentialRejected !== undefined) safeErr.credentialRejected = error.credentialRejected;
+    if (error.retryAfterSeconds !== undefined) safeErr.retryAfterSeconds = error.retryAfterSeconds;
     if (typeof error.stack === "string") {
       safeErr.stack = redactSensitiveTokens(error.stack, extraKnownSecrets);
     }
     if (error.headers && typeof error.headers === "object") {
-      safeErr.headers = scrubSensitiveHeaders(error.headers, extraKnownSecrets);
+      safeErr.headers = scrubSensitiveHeaders(error.headers, extraKnownSecrets, depth + 1, seen);
     }
     if (error.request && typeof error.request === "object") {
       safeErr.request = scrubRequestOrConfig(error.request, extraKnownSecrets, depth, seen);
@@ -681,7 +683,7 @@ export function sanitizeErrorCause(error, extraKnownSecrets = [], depth = 0, see
     if (k === "__proto__") continue;
     const lowerKey = k.toLowerCase();
     if (lowerKey === "headers") {
-      out[k] = scrubSensitiveHeaders(v, extraKnownSecrets);
+      out[k] = scrubSensitiveHeaders(v, extraKnownSecrets, depth + 1, seen);
     } else if (SENSITIVE_OBJECT_KEYS.has(lowerKey)) {
       out[k] = "[REDACTED]";
     } else if (typeof v === "string") {

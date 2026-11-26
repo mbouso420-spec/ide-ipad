@@ -49,7 +49,7 @@ export function buildStandaloneTsPreview(tsFile, transformJs = (code) => code, o
 
 export function buildStandaloneJsPreview(jsFile, transformJs = (code) => code, options = {}) {
   const safeTransformJs = typeof transformJs === "function" ? transformJs : (code) => code;
-  const bridge = buildConsoleBridgeScript(true);
+  const bridge = buildConsoleBridgeScript(true, { bridgeNonce: options?.bridgeNonce || "" });
   const exactMap = options?.prebuiltExactMap || buildExactModuleMap(options?.assetMap || options?.companionFiles || null);
   const allowParentTraversal = options?.allowParentTraversal !== false;
   const entryCode = typeof options?.precompiledEntryCode === "string"
@@ -175,6 +175,7 @@ ${safeJs}
 <html lang="es">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https: blob:; style-src 'unsafe-inline' https: data:; img-src data: blob: https:; connect-src https: data: blob:; font-src data: https:; base-uri 'none'; object-src 'none'; form-action 'none';">
   <title>Vista previa de JS: ${safeName}</title>
   <style>
     :root {
@@ -277,6 +278,7 @@ export function buildStandaloneImagePreview(imageFile) {
 <html lang="es">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; object-src 'none'; form-action 'none';">
   <title>${safeName}</title>
   <style>
     :root {

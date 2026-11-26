@@ -7,10 +7,13 @@ import { base64ToBytes, bytesToBase64 } from "../utils/encoding.js";
 
 export const VAULT_FORMAT = "studio-ide-key-vault";
 export const VAULT_VERSION = 1;
-export const DEFAULT_PBKDF2_ITERATIONS = 210_000;
-const MIN_PBKDF2_ITERATIONS = 10_000;
+export const DEFAULT_PBKDF2_ITERATIONS = 310_000;
+export const MIN_ENCRYPT_PBKDF2_ITERATIONS = 150_000;
+const MIN_DECRYPT_PBKDF2_ITERATIONS = 10_000;
 const MAX_PBKDF2_ITERATIONS = 2_000_000;
-export const MIN_PASSPHRASE_LENGTH = 6;
+export const MIN_PASSPHRASE_LENGTH = 10;
+export const LEGACY_MIN_PASSPHRASE_LENGTH = 6;
+export const MIN_PASSPHRASE_UNIQUE_CHARS = 5;
 export const MAX_PASSPHRASE_LENGTH = 512;
 export const MAX_VAULT_JSON_BYTES = 1024 * 1024; // 1 MB límite seguro antes de JSON.parse
 const SALT_BYTES = 16;
@@ -36,10 +39,11 @@ function decodeVaultFieldBase64(b64) {
   return base64ToBytes(b64, { strict: true });
 }
 
-function validatePassphrase(passphrase) {
-  if (typeof passphrase !== "string" || passphrase.length < MIN_PASSPHRASE_LENGTH) {
+function validatePassphrase(passphrase, { isDecrypt = false } = {}) {
+  const minLen = isDecrypt ? LEGACY_MIN_PASSPHRASE_LENGTH : MIN_PASSPHRASE_LENGTH;
+  if (typeof passphrase !== "string" || passphrase.length < minLen) {
     throw new Error(
-      `La contraseña maestra debe tener al menos ${MIN_PASSPHRASE_LENGTH} caracteres.`
+      `La contraseña maestra debe tener al menos ${minLen} caracteres.`
     );
   }
   if (!passphrase.trim()) {
@@ -52,6 +56,11 @@ function validatePassphrase(passphrase) {
   }
   if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(passphrase)) {
     throw new Error("La contraseña contiene caracteres de control no válidos.");
+  }
+  if (!isDecrypt && new Set(passphrase).size < MIN_PASSPHRASE_UNIQUE_CHARS) {
+    throw new Error(
+      `La contraseña maestra es demasiado repetitiva (usá al menos ${MIN_PASSPHRASE_UNIQUE_CHARS} caracteres distintos).`
+    );
   }
 }
 
@@ -131,7 +140,7 @@ export async function encryptKeysPayload(plainJson, passphrase, options = {}) {
   if (plainJson.length > MAX_VAULT_JSON_BYTES) {
     throw new Error("Las credenciales exceden el tamaño máximo permitido para cifrar.");
   }
-  validatePassphrase(passphrase);
+  validatePassphrase(passphrase, { isDecrypt: false });
 
   const requestedIterations = Number(options.iterations ?? DEFAULT_PBKDF2_ITERATIONS);
   if (!Number.isFinite(requestedIterations)) {
@@ -139,7 +148,7 @@ export async function encryptKeysPayload(plainJson, passphrase, options = {}) {
   }
   const iterations = Math.min(
     MAX_PBKDF2_ITERATIONS,
-    Math.max(MIN_PBKDF2_ITERATIONS, Math.floor(requestedIterations))
+    Math.max(MIN_ENCRYPT_PBKDF2_ITERATIONS, Math.floor(requestedIterations))
   );
 
   const cryptoApi = getWebCrypto();
@@ -187,18 +196,20 @@ export async function encryptKeysPayload(plainJson, passphrase, options = {}) {
 
 /**
  * Descifra y verifica autenticidad de una bóveda cifrada de Studio IDE.
+ * Con `{ withMetadata: true }` devuelve `{ plainJson, legacyNoAad, iterations }`.
  * @param {string} encryptedJson
  * @param {string} passphrase
- * @returns {Promise<string>}
+ * @param {{ withMetadata?: boolean }} [options]
+ * @returns {Promise<string | { plainJson: string, legacyNoAad: boolean, iterations: number }>}
  */
-export async function decryptKeysPayload(encryptedJson, passphrase) {
+export async function decryptKeysPayload(encryptedJson, passphrase, options = {}) {
   if (typeof encryptedJson !== "string" || !encryptedJson.trim()) {
     throw new Error("El archivo de respaldo está vacío.");
   }
   if (encryptedJson.length > MAX_VAULT_JSON_BYTES) {
     throw new Error("El archivo de respaldo excede el tamaño máximo permitido.");
   }
-  validatePassphrase(passphrase);
+  validatePassphrase(passphrase, { isDecrypt: true });
 
   let parsed;
   try {
@@ -220,7 +231,7 @@ export async function decryptKeysPayload(encryptedJson, passphrase) {
   const iterations = typeof parsed.iterations === "number" ? parsed.iterations : NaN;
   if (
     !Number.isInteger(iterations) ||
-    iterations < MIN_PBKDF2_ITERATIONS ||
+    iterations < MIN_DECRYPT_PBKDF2_ITERATIONS ||
     iterations > MAX_PBKDF2_ITERATIONS
   ) {
     throw new Error("Parámetros criptográficos fuera de rango seguro.");
@@ -252,8 +263,9 @@ export async function decryptKeysPayload(encryptedJson, passphrase) {
   const cryptoApi = getWebCrypto();
   const safeIterations = Math.floor(iterations);
   const aesKey = await deriveAesGcmKey(cryptoApi, passphrase, salt, safeIterations, ["decrypt"]);
+  const legacyNoAad = parsed.aad !== "metadata-v1";
   const decryptParams = { name: "AES-GCM", iv, tagLength: 128 };
-  if (parsed.aad === "metadata-v1") {
+  if (!legacyNoAad) {
     decryptParams.additionalData = buildVaultAad(safeIterations, "PBKDF2-SHA256", "AES-GCM-256");
   }
 
@@ -264,7 +276,11 @@ export async function decryptKeysPayload(encryptedJson, passphrase) {
       aesKey,
       ciphertext
     );
-    return new TextDecoder("utf-8", { fatal: true }).decode(plainBuffer);
+    const plainJson = new TextDecoder("utf-8", { fatal: true }).decode(plainBuffer);
+    if (options?.withMetadata) {
+      return { plainJson, legacyNoAad, iterations: safeIterations };
+    }
+    return plainJson;
   } catch {
     throw new Error("Contraseña incorrecta o archivo de respaldo dañado.");
   } finally {

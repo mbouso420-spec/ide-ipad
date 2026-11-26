@@ -9,6 +9,9 @@ import {
 } from "./autocompleteCatalog.js";
 import { getIndentSize } from "./languageConfig.js";
 import { createErrorMarkersController } from "./errorMarkersController.js";
+import { isLiveLintablePath, lintDocument, LIVE_LINT_DEBOUNCE_MS } from "./liveLinter.js";
+
+const MAX_LIVE_LINT_CHARS = 350000;
 
 /**
  * Respaldo local ligero por si el usuario abre el IDE sin conexión antes del cacheo PWA
@@ -26,6 +29,8 @@ export function createFallbackEditor({
   wrapTextWithDelimiters,
   onDocChange,
   onSelectionChange,
+  onDiagnosticsChange = null,
+  onOpenDiagnosticsPanel = null,
   enableMinimap = true,
   isSplitInstance = false,
   enableGlobalRuler = !isSplitInstance,
@@ -161,8 +166,11 @@ export function createFallbackEditor({
   textarea.addEventListener("input", () => {
     if (activeFileId) {
       onDocChange(activeFileId, textarea.value);
+      if (isLiveLintablePath(activeFileId)) {
+        scheduleLiveLint(activeFileId);
+      }
     }
-    fallbackMinimap?.render();
+    fallbackMinimap?.render({ debounced: true });
     refreshFallbackAutocomplete();
     emitSel();
   }, listenerOpts);
@@ -230,8 +238,11 @@ export function createFallbackEditor({
     }
     if (activeFileId) {
       onDocChange(activeFileId, textarea.value);
+      if (isLiveLintablePath(activeFileId)) {
+        scheduleLiveLint(activeFileId);
+      }
     }
-    fallbackMinimap?.render();
+    fallbackMinimap?.render({ debounced: true });
     refreshFallbackAutocomplete();
     emitSel();
   }
@@ -258,8 +269,81 @@ export function createFallbackEditor({
 
   const errorMarkers = createErrorMarkersController({
     enableGlobalRuler,
-    onJump: goToFallbackLine
+    onJump: goToFallbackLine,
+    onOpenDiagnosticsPanel
   });
+
+  let liveLintTimer = null;
+  let liveLintSeq = 0;
+  let isDestroyed = false;
+
+  function notifyDiagnosticsChange(fileId = activeFileId) {
+    if (typeof onDiagnosticsChange !== "function") return;
+    const diags = fileId ? errorMarkers.getDiagnostics(fileId) : [];
+    onDiagnosticsChange(diags, fileId || "");
+  }
+
+  function cancelLiveLint() {
+    liveLintSeq += 1;
+    if (liveLintTimer) {
+      clearTimeout(liveLintTimer);
+      liveLintTimer = null;
+    }
+  }
+
+  function setLiveMarkers(fileId, issues = []) {
+    if (!fileId || fileId !== activeFileId) return;
+    const normalized = [];
+    if (Array.isArray(issues)) {
+      for (const issue of issues) {
+        if (!issue || !(issue.line > 0)) continue;
+        normalized.push({
+          lineNum: Math.max(1, parseInt(issue.line, 10) || 1),
+          column: Math.max(1, parseInt(issue.column, 10) || 1),
+          severity: issue.severity === "warning" ? "warning" : "error",
+          errorMessage: String(issue.message || "Error de sintaxis")
+        });
+      }
+    }
+    const prevMarkers = errorMarkers.getMarkers(fileId);
+    if (
+      prevMarkers.length === normalized.length &&
+      prevMarkers.every((m, idx) => m.lineNum === normalized[idx].lineNum && m.errorMessage === normalized[idx].errorMessage)
+    ) {
+      return;
+    }
+    errorMarkers.clearFile(fileId);
+    for (const item of normalized) {
+      errorMarkers.addMarker(fileId, item.lineNum, item.errorMessage, {
+        column: item.column,
+        severity: item.severity
+      });
+    }
+    syncFallbackErrorRuler();
+    notifyDiagnosticsChange(fileId);
+  }
+
+  function scheduleLiveLint(targetFileId = activeFileId, delayMs = LIVE_LINT_DEBOUNCE_MS) {
+    cancelLiveLint();
+    if (isDestroyed || !targetFileId || !isLiveLintablePath(targetFileId)) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    const seq = liveLintSeq;
+    liveLintTimer = setTimeout(async () => {
+      liveLintTimer = null;
+      if (isDestroyed || seq !== liveLintSeq || targetFileId !== activeFileId) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      const docText = textarea.value || "";
+      if (docText.length > MAX_LIVE_LINT_CHARS) return;
+      try {
+        const issues = await lintDocument(targetFileId, docText);
+        if (isDestroyed || seq !== liveLintSeq || targetFileId !== activeFileId) return;
+        setLiveMarkers(targetFileId, issues);
+      } catch (_) {
+        /* diagnóstico en vivo nunca debe interrumpir al usuario */
+      }
+    }, delayMs);
+    if (typeof liveLintTimer?.unref === "function") liveLintTimer.unref();
+  }
 
   function syncFallbackErrorRuler() {
     const markers = errorMarkers.getMarkers(activeFileId);
@@ -277,6 +361,7 @@ export function createFallbackEditor({
   function clearErrorMarkers() {
     errorMarkers.clearFile(activeFileId);
     syncFallbackErrorRuler();
+    notifyDiagnosticsChange(activeFileId);
   }
 
   function setHardwareKeyboardMode(nextState) {
@@ -309,8 +394,13 @@ export function createFallbackEditor({
       textarea.value = smart.text;
       textarea.setSelectionRange(smart.from, smart.from + smart.insertedText.length);
     }
-    if (activeFileId) onDocChange(activeFileId, textarea.value);
-    fallbackMinimap?.render();
+    if (activeFileId) {
+      onDocChange(activeFileId, textarea.value);
+      if (isLiveLintablePath(activeFileId)) {
+        scheduleLiveLint(activeFileId);
+      }
+    }
+    fallbackMinimap?.render({ debounced: true });
     emitSel();
   }
 
@@ -332,8 +422,11 @@ export function createFallbackEditor({
     textarea.setSelectionRange(nextOffset, nextOffset);
     if (activeFileId) {
       onDocChange?.(activeFileId, text);
+      if (isLiveLintablePath(activeFileId)) {
+        scheduleLiveLint(activeFileId);
+      }
     }
-    fallbackMinimap?.render();
+    fallbackMinimap?.render({ debounced: true });
     emitSel();
   }
 
@@ -350,15 +443,23 @@ export function createFallbackEditor({
       textarea.value = file.content;
       fallbackAutocompleteBar.hide();
       syncFallbackErrorRuler();
+      notifyDiagnosticsChange(file.id);
       fallbackMinimap?.render();
       fallbackMinimap?.updateSlider();
       onSelectionChange?.({ text: "", lineCount: 0, cursorLine: 1, cursorCol: 1 });
+      if (isLiveLintablePath(file.id)) {
+        scheduleLiveLint(file.id, 180);
+      } else {
+        cancelLiveLint();
+      }
     },
     clearActiveFile() {
+      cancelLiveLint();
       activeFileId = null;
       textarea.value = "";
       fallbackAutocompleteBar.hide();
       clearErrorMarkers();
+      notifyDiagnosticsChange(null);
       fallbackMinimap?.render();
       fallbackMinimap?.updateSlider();
       onSelectionChange?.({ text: "", lineCount: 0, cursorLine: 1, cursorCol: 1 });
@@ -369,10 +470,12 @@ export function createFallbackEditor({
         activeFileId === fileId ||
         Boolean(isFolder && typeof fileId === "string" && fileId && activeFileId?.startsWith(`${fileId}/`));
       if (affectsActive) {
+        cancelLiveLint();
         activeFileId = null;
         textarea.value = "";
         fallbackAutocompleteBar.hide();
         clearErrorMarkers();
+        notifyDiagnosticsChange(null);
         fallbackMinimap?.render();
         fallbackMinimap?.updateSlider();
         onSelectionChange?.({ text: "", lineCount: 0, cursorLine: 1, cursorCol: 1 });
@@ -397,6 +500,13 @@ export function createFallbackEditor({
         return;
       }
       activeLang = inferFileMeta(activeFileId).lang;
+      if (isLiveLintablePath(activeFileId)) {
+        scheduleLiveLint(activeFileId, 180);
+      } else {
+        cancelLiveLint();
+      }
+      syncFallbackErrorRuler();
+      notifyDiagnosticsChange(activeFileId);
     },
     insertAtCursor: insertInTextarea,
     replaceSelection,
@@ -411,6 +521,7 @@ export function createFallbackEditor({
       }
       textarea.setSelectionRange(offset, offset);
       syncFallbackErrorRuler();
+      notifyDiagnosticsChange(activeFileId);
     },
     clearErrorMarkers,
     getErrorMarkers() {
@@ -476,12 +587,17 @@ export function createFallbackEditor({
             /* entorno sin soporte */
           }
           textarea.scrollTop = prevScrollTop;
-          fallbackMinimap?.render();
+          fallbackMinimap?.render({ debounced: true });
+          if (isLiveLintablePath(fileId)) {
+            scheduleLiveLint(fileId);
+          }
         }
       }
     },
     focus: () => textarea?.focus(),
     destroy() {
+      isDestroyed = true;
+      cancelLiveLint();
       listenerController?.abort();
       errorMarkers.destroy();
       fallbackAutocompleteBar.destroy();

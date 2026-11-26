@@ -26,6 +26,33 @@ export function createStatusBarController({
   const statusFileLangEl = document.getElementById("status-file-lang");
   const statusCursorPosEl = document.getElementById("status-cursor-pos");
   const statusNetworkEl = document.getElementById("status-network-state");
+  const statusDiagnosticsBtn = document.getElementById("status-diagnostics-btn");
+  const statusDiagnosticsLabel = document.getElementById("status-diagnostics-label");
+
+  function setDiagnosticsCount(errors = 0, warnings = 0) {
+    if (!statusDiagnosticsBtn) return;
+    const errCount = Math.max(0, Number(errors) || 0);
+    const warnCount = Math.max(0, Number(warnings) || 0);
+    if (errCount === 0 && warnCount === 0) {
+      statusDiagnosticsBtn.hidden = true;
+      statusDiagnosticsBtn.classList?.remove("has-errors", "has-warnings");
+      if (statusDiagnosticsLabel) {
+        statusDiagnosticsLabel.textContent = "0";
+      }
+      statusDiagnosticsBtn.setAttribute("aria-label", "Sin diagnósticos en el archivo activo");
+      return;
+    }
+    statusDiagnosticsBtn.hidden = false;
+    statusDiagnosticsBtn.classList?.toggle("has-errors", errCount > 0);
+    statusDiagnosticsBtn.classList?.toggle("has-warnings", errCount === 0 && warnCount > 0);
+    if (statusDiagnosticsLabel) {
+      statusDiagnosticsLabel.textContent = `✖ ${errCount}  ⚠ ${warnCount}`;
+    }
+    statusDiagnosticsBtn.setAttribute(
+      "aria-label",
+      `${errCount} error(es) y ${warnCount} advertencia(s) en el archivo activo`
+    );
+  }
 
   function syncWordWrapPressed(enabled = editor?.isWordWrapEnabled?.()) {
     if (btnWrap && enabled !== undefined) {
@@ -132,6 +159,7 @@ export function createStatusBarController({
   return {
     updateStatusBar,
     updateAssistantContextLabel,
+    setDiagnosticsCount,
     syncToolbarState,
     setEditorToolbarDisabled,
     syncWordWrapPressed,

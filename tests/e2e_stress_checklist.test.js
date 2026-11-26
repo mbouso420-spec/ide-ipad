@@ -334,14 +334,14 @@ app.c:12:3: error: unknown type name 'intt'; did you mean 'int'?
 });
 
 describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
-  test("6.1 Caché Offline: versión vigente studio-ide-shell-v33 y 100% de módulos js/css/assets + importmap precacheados en sw.js", async () => {
+  test("6.1 Caché Offline: versión vigente studio-ide-shell-v34 y 100% de módulos js/css/assets + importmap precacheados en sw.js", async () => {
     const fs = await import("node:fs/promises");
     const path = await import("node:path");
     const { fileURLToPath } = await import("node:url");
     const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
     const swContent = await fs.readFile(path.join(rootDir, "sw.js"), "utf-8");
     const htmlContent = await fs.readFile(path.join(rootDir, "index.html"), "utf-8");
-    assert.ok(swContent.includes('SHELL_CACHE = "studio-ide-shell-v33"'));
+    assert.ok(swContent.includes('SHELL_CACHE = "studio-ide-shell-v34"'));
     assert.ok(swContent.includes("credentialGuard.js"));
     assert.ok(swContent.includes("keyVaultCrypto.js"));
     assert.ok(swContent.includes("githubMerge.js"));
@@ -349,13 +349,17 @@ describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
     assert.ok(swContent.includes("tsTranspiler.js"));
     assert.ok(swContent.includes("moduleBundler.js"));
     assert.ok(swContent.includes("acorn"));
-    assert.ok(swContent.includes("PYODIDE_ENTRY_URL"));
+    assert.equal(swContent.includes("warmPyodide"), false, "sw.js no debe precalentar Pyodide/WASM durante install");
+    assert.ok(swContent.includes("pruneRuntimeCache"), "sw.js debe podar RUNTIME_CACHE con límites LRU");
+    assert.ok(swContent.includes('cache: "no-cache"'), "sw.js debe conservar Network-First para el App Shell");
 
     const importMapMatch = htmlContent.match(/<script type="importmap">([\s\S]*?)<\/script>/);
     assert.ok(importMapMatch, "index.html debe contener <script type=\"importmap\">");
     const parsedImportMap = JSON.parse(importMapMatch[1]);
+    assert.equal(parsedImportMap.imports?.["@octokit/core"], undefined, "@octokit/core debe estar eliminado del importmap");
+    assert.equal(swContent.includes("@octokit/core"), false, "@octokit/core debe estar eliminado de sw.js");
     const cdnUrls = Object.values(parsedImportMap.imports || {});
-    assert.ok(cdnUrls.length >= 16, "importmap debe declarar las dependencias CDN principales");
+    assert.ok(cdnUrls.length >= 15, "importmap debe declarar las dependencias CDN principales");
     for (const cdnUrl of cdnUrls) {
       assert.ok(swContent.includes(`"${cdnUrl}"`), `Falta precalentar URL del importmap en sw.js: ${cdnUrl}`);
     }
@@ -409,6 +413,121 @@ describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
     const expectedRootAndAssets = new Set(["./", "./index.html", "./manifest.json", ...expectedAssets]);
     const staleShellEntries = appShellList.filter((entry) => !expectedRootAndAssets.has(entry));
     assert.deepEqual(staleShellEntries, [], "APP_SHELL_URLS no debe referenciar archivos inexistentes u obsoletos");
+  });
+
+  test("6.1b Service Worker v34: poda LRU acotada en RUNTIME_CACHE y omite re-escaneo .text() en caché caliente", async () => {
+    const fs = await import("node:fs/promises");
+    const path = await import("node:path");
+    const vm = await import("node:vm");
+    const { fileURLToPath } = await import("node:url");
+    const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const swCode = await fs.readFile(path.join(rootDir, "sw.js"), "utf-8");
+
+    const store = new Map();
+    let textCalls = 0;
+    const makeMockRes = (url, contentLength, body = "") => ({
+      ok: true,
+      status: 200,
+      type: "cors",
+      url,
+      headers: {
+        get(name) {
+          const lower = String(name).toLowerCase();
+          if (lower === "content-length") return contentLength !== null ? String(contentLength) : null;
+          if (lower === "content-type") return "application/javascript";
+          return null;
+        }
+      },
+      clone() {
+        return makeMockRes(url, contentLength, body);
+      },
+      async text() {
+        textCalls += 1;
+        return body;
+      }
+    });
+
+    const mockCache = {
+      async keys() {
+        return Array.from(store.keys()).map((u) => ({ url: u }));
+      },
+      async match(req) {
+        const key = typeof req === "string" ? req : req.url;
+        return store.get(key);
+      },
+      async put(req, res) {
+        const key = typeof req === "string" ? req : req.url;
+        store.set(key, res);
+      },
+      async delete(req) {
+        const key = typeof req === "string" ? req : req.url;
+        return store.delete(key);
+      }
+    };
+
+    const sandbox = {
+      URL,
+      Request: class MockReq {
+        constructor(u, init = {}) {
+          this.url = typeof u === "string" ? u : u.url;
+          this.method = init.method || "GET";
+        }
+      },
+      Response,
+      Set,
+      Map,
+      Promise,
+      Number,
+      Math,
+      Array,
+      AbortController,
+      setTimeout,
+      clearTimeout,
+      console,
+      fetch: async () => {
+        throw new Error("no debe ir a red para entradas ya cacheadas");
+      },
+      caches: {
+        open: async () => mockCache,
+        keys: async () => [],
+        delete: async () => true
+      },
+      self: {
+        location: { origin: "https://studio-ide.local" },
+        AbortController,
+        addEventListener() {},
+        skipWaiting: async () => {},
+        clients: { claim: async () => {} }
+      }
+    };
+
+    vm.runInNewContext(
+      `${swCode}
+      globalThis.__warmExternalScriptUrl = warmExternalScriptUrl;
+      globalThis.__touchRuntimeLru = touchRuntimeLru;
+      globalThis.__pruneRuntimeCache = pruneRuntimeCache;`,
+      sandbox
+    );
+
+    // 1. Entrada ya en caché no dispara .text() ni re-escaneo regex
+    const cachedUrl = "https://esm.sh/@codemirror/state@6.4.1";
+    await mockCache.put(cachedUrl, makeMockRes(cachedUrl, 1024, 'import "./chunk.js";'));
+    await sandbox.__warmExternalScriptUrl(mockCache, cachedUrl, { visited: new Set() }, 0);
+    assert.equal(textCalls, 0, "Entrada esm.sh ya cacheada no debe invocar .text()");
+
+    // 2. Poda LRU por maxEntries y maxBytes conserva las entradas tocadas recientemente
+    store.clear();
+    const u1 = "https://esm.sh/old@1.0.0";
+    const u2 = "https://esm.sh/touched@1.0.0";
+    const u3 = "https://esm.sh/heavy@1.0.0/mod.wasm";
+    await mockCache.put(u1, makeMockRes(u1, 1000));
+    await mockCache.put(u2, makeMockRes(u2, 1000));
+    await mockCache.put(u3, makeMockRes(u3, 5000));
+    sandbox.__touchRuntimeLru(u2, store.get(u2));
+    await sandbox.__pruneRuntimeCache(mockCache, { maxEntries: 2, maxBytes: 5500 });
+    assert.equal(store.has(u1), false, "La entrada más antigua (u1) debe ser podada primero");
+    assert.equal(store.has(u2), true, "La entrada tocada recientemente (u2) debe conservarse");
+    assert.equal(store.size <= 2, true, "Debe respetar el límite maxEntries");
   });
 
   test("6.2 Rotación iPadOS y Stage Manager: event listeners de orientación presentes en layout.js", async () => {

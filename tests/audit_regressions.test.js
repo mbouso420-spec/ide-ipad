@@ -304,7 +304,7 @@ describe("Regresiones de Auditoría Integral", () => {
 
       assert.match(html, /worker-src 'self' blob:/);
       assert.match(html, /form-action 'self'/);
-      assert.match(html, /id="preview-iframe"[^>]*sandbox="allow-scripts allow-modals allow-downloads allow-popups"/);
+      assert.match(html, /id="preview-iframe"[^>]*sandbox="allow-scripts"/);
       assert.equal(html.includes('inputmode="none"'), false);
 
       const dialogMatches = html.match(/<dialog\b[^>]*>/g) || [];
@@ -999,7 +999,7 @@ describe("Regresiones de Auditoría Integral", () => {
       await assert.rejects(installPromise, /crítico/);
 
       // 2. Fallback navigate offline y 503 offline limpio
-      const shellCache = await ctx.caches.open("studio-ide-shell-v33");
+      const shellCache = await ctx.caches.open("studio-ide-shell-v34");
       await shellCache.put("./index.html", new ctx.Response("<html>cached</html>", { status: 200 }));
 
       let navPromise = null;

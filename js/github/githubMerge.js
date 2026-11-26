@@ -159,6 +159,59 @@ export function classifyRemotePullChanges({
     }
   }
 
+  // Detectar colisiones archivo-vs-carpeta entre rutas actualizadas remotamente y rutas locales activas/pendientes
+  const activeLocalPaths = new Set();
+  for (const p of localEntryByPath.keys()) {
+    const pend = localPendingByPath.get(p);
+    if (pend && pend.status === "deleted") continue;
+    if (safeDeletionsMap.has(p)) continue;
+    activeLocalPaths.add(p);
+  }
+  for (const [p, pend] of localPendingByPath.entries()) {
+    if (pend && pend.status !== "deleted") {
+      activeLocalPaths.add(p);
+    }
+  }
+
+  for (const upd of Array.from(safeUpdatesMap.values())) {
+    const updPath = upd.path;
+    const updPrefix = `${updPath}/`;
+    const collidingChildren = [];
+    for (const localPath of activeLocalPaths) {
+      if (localPath.startsWith(updPrefix)) {
+        collidingChildren.push(localPath);
+      }
+    }
+    if (collidingChildren.length > 0) {
+      recordConflict(updPath, upd.status || "added", "folder-conflict", upd.blobSha || null);
+      const conflictObj = conflictsByPath.get(updPath);
+      if (conflictObj) {
+        conflictObj.collisionType = "file-over-folder";
+        conflictObj.collidingPaths = collidingChildren.sort();
+      }
+      continue;
+    }
+
+    // Verificar si algún ancestro de `updPath` existe localmente como archivo activo (no borrado por el pull)
+    const parts = updPath.split("/");
+    let ancestor = "";
+    const collidingAncestors = [];
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      ancestor = ancestor ? `${ancestor}/${parts[i]}` : parts[i];
+      if (activeLocalPaths.has(ancestor)) {
+        collidingAncestors.push(ancestor);
+      }
+    }
+    if (collidingAncestors.length > 0) {
+      recordConflict(updPath, upd.status || "added", "file-conflict", upd.blobSha || null);
+      const conflictObj = conflictsByPath.get(updPath);
+      if (conflictObj) {
+        conflictObj.collisionType = "folder-over-file";
+        conflictObj.collidingPaths = collidingAncestors;
+      }
+    }
+  }
+
   const safeUpdates = Array.from(safeUpdatesMap.values());
   const safeDeletions = Array.from(safeDeletionsMap.values());
   const conflicts = Array.from(conflictsByPath.values());
@@ -202,15 +255,19 @@ export async function buildRemotePullPlan({
   const updates = [];
   const deletions = (classification?.safeDeletions || []).map((d) => d.path);
   const keepLocalRebases = [];
+  const missingBlobPaths = [];
   const offlineFull = Boolean(project?.offlineCached);
   const blobTasks = [];
   const PULL_BLOB_CONCURRENCY = 6;
 
   for (const item of classification?.safeUpdates || []) {
+    if (!item.blobSha) {
+      missingBlobPaths.push(item.path);
+      continue;
+    }
     const existing = localByPath.get(item.path);
     const shouldFetchContent = Boolean(
-      item.blobSha &&
-        typeof fetchBlob === "function" &&
+      typeof fetchBlob === "function" &&
         (offlineFull || (existing && existing.contentLoaded !== false))
     );
 
@@ -233,7 +290,7 @@ export async function buildRemotePullPlan({
           target.base64 = parsed.base64;
         }
       });
-    } else if (item.blobSha) {
+    } else {
       updates.push({
         path: item.path,
         blobSha: item.blobSha,
@@ -250,7 +307,14 @@ export async function buildRemotePullPlan({
     if (choice === "take-remote") {
       if (conflict.remoteStatus === "removed") {
         deletions.push(conflict.path);
-      } else if (conflict.blobSha && typeof fetchBlob === "function") {
+      } else if (!conflict.blobSha) {
+        missingBlobPaths.push(conflict.path);
+      } else if (typeof fetchBlob === "function") {
+        if (Array.isArray(conflict.collidingPaths) && conflict.collidingPaths.length > 0) {
+          for (const cp of conflict.collidingPaths) {
+            deletions.push(cp);
+          }
+        }
         const target = {
           path: conflict.path,
           blobSha: conflict.blobSha,
@@ -274,6 +338,10 @@ export async function buildRemotePullPlan({
     }
 
     // Conservar edición local: reanclar baseContent/baseBase64 y estado de tracking al nuevo commit remoto
+    if (conflict.collisionType) {
+      // En colisión archivo-vs-carpeta conservando local no sobrescribir ni avanzar silenciosamente la ruta remota colisionante
+      continue;
+    }
     if (conflict.remoteStatus === "removed") {
       keepLocalRebases.push({
         path: conflict.path,
@@ -308,6 +376,16 @@ export async function buildRemotePullPlan({
         });
       }
     }
+  }
+
+  if (missingBlobPaths.length > 0) {
+    const uniqMissing = Array.from(new Set(missingBlobPaths));
+    const missingErr = new Error(
+      `No se puede integrar automáticamente: faltan referencias blobSha para ${uniqMissing.join(", ")}. Usá Actualizar remoto para una sincronización completa.`
+    );
+    missingErr.code = "ERR_MISSING_BLOB_SHA";
+    missingErr.missingBlobPaths = uniqMissing;
+    throw missingErr;
   }
 
   if (blobTasks.length > 0) {

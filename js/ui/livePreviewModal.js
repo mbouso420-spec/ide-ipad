@@ -3,6 +3,28 @@ import { normalizePath } from "../storage/workspaceDb.js";
 import { redactSensitiveTokens } from "../security/credentialGuard.js";
 import { instrumentLoops } from "../preview/loopGuard.js";
 import { isBlockedPreviewUrlScheme, isIgnoredPreviewPath } from "../preview/previewUtils.js";
+import { downloadBlob } from "../utils/dom.js";
+
+function defaultGenerateBridgeNonce() {
+  try {
+    if (typeof globalThis.crypto !== "undefined" && typeof globalThis.crypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      globalThis.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+  } catch {
+    /* fallback para entornos de prueba sin WebCrypto */
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+const PREVIEW_SANDBOX_BY_MODE = Object.freeze({
+  markdown: "",
+  image: "allow-scripts",
+  python: "allow-scripts",
+  sql: "allow-scripts",
+  web: "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+});
 
 let sqlRunnerModPromise = null;
 function loadSqlRunner() {
@@ -101,7 +123,8 @@ export function initLivePreviewModal({
   onGoToLine,
   ensureFileLoaded,
   ensureFilesLoaded,
-  bindOpenButton = true
+  bindOpenButton = true,
+  generateBridgeNonce = defaultGenerateBridgeNonce
 }) {
   const openBtn = document.getElementById("btn-live-preview");
   const dialog = document.getElementById("preview-dialog");
@@ -139,6 +162,8 @@ export function initLivePreviewModal({
   let previewRunSeq = 0;
   let renderSeq = 0;
   let destroyed = false;
+  let previewSessionActive = false;
+  let currentBridgeNonce = "";
   let currentPreviewPath = null;
   let activePreviewExt = "";
   /** @type {"auto" | "standalone" | "folder"} */
@@ -232,7 +257,18 @@ export function initLivePreviewModal({
   }, listenOpts);
 
   const MAX_TRANSITIVE_DEPS = 250;
-  const MAX_PROJECT_IMAGE_PRELOADS = 120;
+  const MAX_PROJECT_IMAGE_PRELOADS_DESKTOP = 24;
+  const MAX_PROJECT_IMAGE_PRELOADS_MOBILE = 12;
+
+  function getProjectImagePreloadLimit() {
+    const isTouchOrMobile = Boolean(
+      (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
+        (typeof navigator !== "undefined" &&
+          (/iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent || "") ||
+            (Number(navigator.maxTouchPoints) > 1 && /Macintosh/i.test(navigator.userAgent || ""))))
+    );
+    return isTouchOrMobile ? MAX_PROJECT_IMAGE_PRELOADS_MOBILE : MAX_PROJECT_IMAGE_PRELOADS_DESKTOP;
+  }
 
   function isFileContentUnloaded(file) {
     if (!file) return false;
@@ -360,15 +396,26 @@ export function initLivePreviewModal({
     await loadTransitiveDependencies([targetFile], allFiles);
     if (destroyed) return { html: "", assetMap: new Map() };
 
-    // 3. Precargar imágenes restantes del proyecto para catálogos con rutas dinámicas en JS/JSON
-    const unloadedProjectImages = (allFiles || [])
-      .filter((f) => {
-        if (!f || !f.path || !isFileContentUnloaded(f)) return false;
-        const clean = normalizePath(f.path);
-        if (isIgnoredPreviewPath(clean)) return false;
-        return IMAGE_EXTENSIONS.has(getFileExtension(clean));
-      })
-      .slice(0, MAX_PROJECT_IMAGE_PRELOADS);
+    // 3. Precargar un lote acotado de imágenes restantes (priorizando la misma carpeta) para catálogos dinámicos
+    const targetFolder = getParentFolder(targetFile.path);
+    const targetFolderPrefix = targetFolder ? `${targetFolder}/` : "";
+    const unloadedCandidates = (allFiles || []).filter((f) => {
+      if (!f || !f.path || !isFileContentUnloaded(f)) return false;
+      const clean = normalizePath(f.path);
+      if (isIgnoredPreviewPath(clean)) return false;
+      return IMAGE_EXTENSIONS.has(getFileExtension(clean));
+    });
+    const sameFolderImgs = [];
+    const otherImgs = [];
+    for (const imgFile of unloadedCandidates) {
+      const clean = normalizePath(imgFile.path);
+      if (!targetFolderPrefix || clean.startsWith(targetFolderPrefix)) {
+        sameFolderImgs.push(imgFile);
+      } else {
+        otherImgs.push(imgFile);
+      }
+    }
+    const unloadedProjectImages = [...sameFolderImgs, ...otherImgs].slice(0, getProjectImagePreloadLimit());
     if (unloadedProjectImages.length > 0) {
       try {
         if (typeof ensureFilesLoaded === "function") {
@@ -423,13 +470,18 @@ export function initLivePreviewModal({
     updateNavButtons();
     syncPageSelect(files, targetFile.path);
 
-    const compiledHtml = bundleHtmlWithFolderAssets(targetFile.path, html, assetMap, null, guardJs, null, true);
+    const renderNonce = String(generateBridgeNonce() || "");
+    const compiledHtml = bundleHtmlWithFolderAssets(targetFile.path, html, assetMap, null, guardJs, null, true, {
+      bridgeNonce: renderNonce
+    });
 
     showRunnableIframe({
       headerTitle: "Vista previa de HTML",
       badgeText: targetFile.path,
       compiledHtml,
-      siblingHtml: null
+      siblingHtml: null,
+      sandboxMode: "web",
+      bridgeNonce: renderNonce
     });
   }
 
@@ -457,6 +509,8 @@ export function initLivePreviewModal({
   }
 
   function handlePreviewCloseCleanup() {
+    if (!previewSessionActive) return;
+    previewSessionActive = false;
     renderSeq += 1;
     stopIframe();
     clearConsoleOutput();
@@ -508,10 +562,11 @@ export function initLivePreviewModal({
       if (replHistory.length > 50) replHistory.shift();
     }
     replHistoryIdx = replHistory.length;
-    iframe.contentWindow.postMessage(
-      { source: "studio-ide-repl", action: "eval", code },
-      "*"
-    );
+    const replMsg = { source: "studio-ide-repl", action: "eval", code };
+    if (currentBridgeNonce) {
+      replMsg.nonce = currentBridgeNonce;
+    }
+    iframe.contentWindow.postMessage(replMsg, "*");
     if (replInput) replInput.value = "";
   }, listenOpts);
 
@@ -568,11 +623,19 @@ export function initLivePreviewModal({
     if (expectingBlankUnload) {
       expectingBlankUnload = false;
       hasControlledSrcdoc = false;
+      currentBridgeNonce = "";
       return;
     }
     // Navegación inesperada dentro del sandbox: invalidar confianza en el documento activo
     hasControlledSrcdoc = false;
+    currentBridgeNonce = "";
   }, listenOpts);
+
+  const ALLOWED_PREVIEW_DOWNLOAD_MIMES = new Set([
+    "text/csv;charset=utf-8",
+    "application/json;charset=utf-8",
+    "text/plain;charset=utf-8"
+  ]);
 
   window.addEventListener("message", (event) => {
     if (event.origin !== "null") {
@@ -585,8 +648,19 @@ export function initLivePreviewModal({
     if (!iframe || !hasControlledSrcdoc || event.source !== iframe.contentWindow) {
       return;
     }
+    if (!currentBridgeNonce || typeof data.nonce !== "string" || data.nonce !== currentBridgeNonce) {
+      return;
+    }
     if (data.action === "clear") {
       clearConsoleOutput();
+      return;
+    }
+    if (data.action === "download") {
+      if (typeof data.content === "string" && typeof data.filename === "string") {
+        const normMime = String(data.mime || "text/plain;charset=utf-8").trim().toLowerCase();
+        const safeMime = ALLOWED_PREVIEW_DOWNLOAD_MIMES.has(normMime) ? normMime : "text/plain;charset=utf-8";
+        downloadBlob(new Blob([data.content], { type: safeMime }), data.filename);
+      }
       return;
     }
     if (data.action === "reload") {
@@ -633,7 +707,18 @@ export function initLivePreviewModal({
   }
 
   function stopIframe({ resetSrcdoc = true } = {}) {
+    if (hasControlledSrcdoc && iframe?.contentWindow && currentBridgeNonce) {
+      try {
+        iframe.contentWindow.postMessage(
+          { source: "studio-ide-repl", action: "dispose", nonce: currentBridgeNonce },
+          "*"
+        );
+      } catch (_) {
+        /* iframe ya desmontado */
+      }
+    }
     hasControlledSrcdoc = false;
+    currentBridgeNonce = "";
     if (resetSrcdoc && iframe) {
       expectingControlledLoad = false;
       if (iframe.getAttribute("srcdoc")) {
@@ -752,6 +837,7 @@ export function initLivePreviewModal({
   async function openPreview() {
     if (!dialog || destroyed) return;
     const openSeq = ++renderSeq;
+    previewSessionActive = true;
     cachedKnownSecrets = collectActiveKnownSecrets();
     jsRunOverride = "auto";
     tsRunOverride = "auto";
@@ -806,8 +892,11 @@ export function initLivePreviewModal({
     consoleTitle = "Consola JS",
     hasConsole = true,
     hasRepl = true,
-    modeLabel = null
+    modeLabel = null,
+    sandboxMode = "web",
+    bridgeNonce = ""
   }) {
+    previewSessionActive = true;
     stopIframe({ resetSrcdoc: false });
     clearConsoleOutput();
     if (cRunnerContainer) cRunnerContainer.hidden = true;
@@ -828,10 +917,17 @@ export function initLivePreviewModal({
       toggleConsoleBtn.setAttribute("aria-pressed", String(consoleVisible));
     }
     if (iframe) {
+      const sandboxValue = Object.prototype.hasOwnProperty.call(PREVIEW_SANDBOX_BY_MODE, sandboxMode)
+        ? PREVIEW_SANDBOX_BY_MODE[sandboxMode]
+        : PREVIEW_SANDBOX_BY_MODE.web;
+      if (typeof iframe.setAttribute === "function") {
+        iframe.setAttribute("sandbox", sandboxValue);
+      }
       previewRunSeq += 1;
       iframe.hidden = false;
       expectingControlledLoad = true;
       hasControlledSrcdoc = true;
+      currentBridgeNonce = typeof bridgeNonce === "string" ? bridgeNonce : "";
       iframe.srcdoc = `${compiledHtml}\n<!-- studio-run:${previewRunSeq} -->`;
     }
     if (consolePanel) {
@@ -858,6 +954,7 @@ export function initLivePreviewModal({
   }
 
   async function showCRunnerView(activeFile, companionFiles = [], expectedSeq = renderSeq) {
+    previewSessionActive = true;
     stopIframe();
     clearConsoleOutput();
     hideWebNavigationControls();
@@ -927,7 +1024,7 @@ export function initLivePreviewModal({
           }
         },
         onGoToLine(lineNum) {
-          stopIframe();
+          handlePreviewCloseCleanup();
           dialog?.close();
           if (typeof onGoToLine === "function") {
             onGoToLine(lineNum);
@@ -975,12 +1072,17 @@ export function initLivePreviewModal({
 
       const { html, assetMap } = await prepareHtmlForPreview(activeFile, files);
       if (isStale()) return;
-      const compiledHtml = bundleHtmlWithFolderAssets(activeFile.path, html, assetMap, null, guardJs, null, true);
+      const renderNonce = String(generateBridgeNonce() || "");
+      const compiledHtml = bundleHtmlWithFolderAssets(activeFile.path, html, assetMap, null, guardJs, null, true, {
+        bridgeNonce: renderNonce
+      });
       showRunnableIframe({
         headerTitle: "Vista previa de HTML",
         badgeText: activeFile.path,
         compiledHtml,
-        siblingHtml: null
+        siblingHtml: null,
+        sandboxMode: "web",
+        bridgeNonce: renderNonce
       });
       return;
     }
@@ -1005,6 +1107,7 @@ export function initLivePreviewModal({
         if (isStale()) return;
         assetMap.set(normalizePath(activeFile.path), activeFile);
 
+        const renderNonce = String(generateBridgeNonce() || "");
         const compiledHtml = bundleHtmlWithFolderAssets(
           bestHtml.path,
           html,
@@ -1012,13 +1115,16 @@ export function initLivePreviewModal({
           activeFile,
           guardJs,
           null,
-          true
+          true,
+          { bridgeNonce: renderNonce }
         );
         showRunnableIframe({
           headerTitle: "Vista previa de JS",
           badgeText: `${activeFile.path} (${bestHtml.shortName || bestHtml.path})`,
           compiledHtml,
-          siblingHtml: bestHtml
+          siblingHtml: bestHtml,
+          sandboxMode: "web",
+          bridgeNonce: renderNonce
         });
         return;
       }
@@ -1026,14 +1132,18 @@ export function initLivePreviewModal({
       hideWebNavigationControls();
       await ensureStandaloneDepsLoaded(activeFile, files);
       if (isStale()) return;
+      const renderNonce = String(generateBridgeNonce() || "");
       const compiledJsHtml = buildStandaloneJsPreview(activeFile, guardJs, {
-        assetMap: buildWorkspaceAssetMap(files)
+        assetMap: buildWorkspaceAssetMap(files),
+        bridgeNonce: renderNonce
       });
       showRunnableIframe({
         headerTitle: "Vista previa de JS",
         badgeText: activeFile.path,
         compiledHtml: compiledJsHtml,
-        siblingHtml: bestHtml
+        siblingHtml: bestHtml,
+        sandboxMode: "web",
+        bridgeNonce: renderNonce
       });
       return;
     }
@@ -1053,6 +1163,7 @@ export function initLivePreviewModal({
         if (isStale()) return;
         assetMap.set(normalizePath(activeFile.path), activeFile);
 
+        const renderNonce = String(generateBridgeNonce() || "");
         const compiledHtml = bundleHtmlWithFolderAssets(
           bestHtml.path,
           html,
@@ -1060,13 +1171,16 @@ export function initLivePreviewModal({
           null,
           guardJs,
           activeFile,
-          true
+          true,
+          { bridgeNonce: renderNonce }
         );
         showRunnableIframe({
           headerTitle: "Vista previa de CSS",
           badgeText: `${activeFile.path} (${bestHtml.shortName || bestHtml.path})`,
           compiledHtml,
-          siblingHtml: null
+          siblingHtml: null,
+          sandboxMode: "web",
+          bridgeNonce: renderNonce
         });
       } else {
         hideWebNavigationControls();
@@ -1098,19 +1212,24 @@ export function initLivePreviewModal({
     // 4. Pestaña Python: ejecuta Python 3 real en el navegador (Pyodide WebAssembly) con entrada inline sin popups
     if (PYTHON_EXTENSIONS.has(ext)) {
       hideWebNavigationControls();
-      const compiledPyHtml = buildStandalonePythonPreview(activeFile, sameFolderFiles, folder);
+      const renderNonce = String(generateBridgeNonce() || "");
+      const compiledPyHtml = buildStandalonePythonPreview(activeFile, sameFolderFiles, folder, {
+        bridgeNonce: renderNonce
+      });
       showRunnableIframe({
         headerTitle: "Vista previa de Python",
         badgeText: activeFile.path,
         compiledHtml: compiledPyHtml,
         siblingHtml: null,
         consoleTitle: "Consola Python",
-        hasConsole: true
+        hasConsole: true,
+        sandboxMode: "python",
+        bridgeNonce: renderNonce
       });
       return;
     }
 
-    // 5. Pestaña Markdown (.md / README.md): documento formateado limpio
+    // 5. Pestaña Markdown (.md / README.md): documento formateado limpio (sandbox estricto sin scripts)
     if (MARKDOWN_EXTENSIONS.has(ext)) {
       hideWebNavigationControls();
       const compiledMdHtml = buildMarkdownPreview(activeFile, buildWorkspaceAssetMap(files));
@@ -1119,7 +1238,9 @@ export function initLivePreviewModal({
         badgeText: activeFile.path,
         compiledHtml: compiledMdHtml,
         siblingHtml: null,
-        hasConsole: false
+        hasConsole: false,
+        sandboxMode: "markdown",
+        bridgeNonce: ""
       });
       return;
     }
@@ -1129,7 +1250,8 @@ export function initLivePreviewModal({
       hideWebNavigationControls();
       const { buildSqlRunnerPreview } = await loadSqlRunner();
       if (isStale()) return;
-      const compiledSqlHtml = buildSqlRunnerPreview(activeFile);
+      const renderNonce = String(generateBridgeNonce() || "");
+      const compiledSqlHtml = buildSqlRunnerPreview(activeFile, { bridgeNonce: renderNonce });
       showRunnableIframe({
         headerTitle: "Vista previa de SQL (SQLite)",
         badgeText: activeFile.path,
@@ -1137,7 +1259,9 @@ export function initLivePreviewModal({
         siblingHtml: null,
         consoleTitle: "Consola SQL",
         hasConsole: true,
-        hasRepl: false
+        hasRepl: false,
+        sandboxMode: "sql",
+        bridgeNonce: renderNonce
       });
       return;
     }
@@ -1160,6 +1284,7 @@ export function initLivePreviewModal({
         const { html, assetMap } = await prepareHtmlForPreview(bestHtml, files);
         if (isStale()) return;
         assetMap.set(normalizePath(activeFile.path), activeFile);
+        const renderNonce = String(generateBridgeNonce() || "");
         const compiledHtml = bundleHtmlWithFolderAssets(
           bestHtml.path,
           html,
@@ -1167,29 +1292,36 @@ export function initLivePreviewModal({
           activeFile,
           guardJs,
           null,
-          true
+          true,
+          { bridgeNonce: renderNonce }
         );
         showRunnableIframe({
           headerTitle: ext === "tsx" ? "Vista previa de TSX (Offline)" : "Vista previa de TypeScript (Offline)",
           badgeText: `${activeFile.path} (${bestHtml.shortName || bestHtml.path})`,
           compiledHtml,
           siblingHtml: bestHtml,
-          modeLabel: "Usar compilador remoto (tsc)"
+          modeLabel: "Usar compilador remoto (tsc)",
+          sandboxMode: "web",
+          bridgeNonce: renderNonce
         });
         return;
       }
       hideWebNavigationControls();
       await ensureStandaloneDepsLoaded(activeFile, files);
       if (isStale()) return;
+      const renderNonce = String(generateBridgeNonce() || "");
       const compiledTsHtml = buildStandaloneTsPreview(activeFile, guardJs, {
-        assetMap: buildWorkspaceAssetMap(files)
+        assetMap: buildWorkspaceAssetMap(files),
+        bridgeNonce: renderNonce
       });
       showRunnableIframe({
         headerTitle: ext === "tsx" ? "Vista previa de TSX (Offline)" : "Vista previa de TypeScript (Offline)",
         badgeText: activeFile.path,
         compiledHtml: compiledTsHtml,
         siblingHtml: null,
-        modeLabel: "Usar compilador remoto (tsc)"
+        modeLabel: "Usar compilador remoto (tsc)",
+        sandboxMode: "web",
+        bridgeNonce: renderNonce
       });
       return;
     }
@@ -1227,6 +1359,7 @@ export function initLivePreviewModal({
         if (isStale()) return;
         assetMap.set(normalizePath(activeFile.path), activeFile);
 
+        const renderNonce = String(generateBridgeNonce() || "");
         const compiledHtml = bundleHtmlWithFolderAssets(
           bestHtml.path,
           html,
@@ -1234,14 +1367,17 @@ export function initLivePreviewModal({
           null,
           guardJs,
           null,
-          true
+          true,
+          { bridgeNonce: renderNonce }
         );
         showRunnableIframe({
           headerTitle: "Vista previa de Imagen en HTML",
           badgeText: `${activeFile.path} (${bestHtml.shortName || bestHtml.path})`,
           compiledHtml,
           siblingHtml: bestHtml,
-          modeLabel: "Ver imagen individual"
+          modeLabel: "Ver imagen individual",
+          sandboxMode: "web",
+          bridgeNonce: renderNonce
         });
         return;
       }
@@ -1259,7 +1395,9 @@ export function initLivePreviewModal({
         siblingHtml: bestHtml,
         modeLabel: bestHtml ? "Ver en HTML del proyecto" : "",
         hasConsole: false,
-        hasRepl: false
+        hasRepl: false,
+        sandboxMode: "image",
+        bridgeNonce: ""
       });
       return;
     }
@@ -1278,7 +1416,13 @@ export function initLivePreviewModal({
     openPreview,
     destroy() {
       destroyed = true;
-      handlePreviewCloseCleanup();
+      if (previewSessionActive) {
+        handlePreviewCloseCleanup();
+      } else {
+        stopIframe();
+        clearConsoleOutput();
+        cachedKnownSecrets = null;
+      }
       controller?.abort();
     }
   };

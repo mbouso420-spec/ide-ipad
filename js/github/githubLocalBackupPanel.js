@@ -268,6 +268,7 @@ export function initGithubLocalBackupPanel({
 
     const project = getActiveProject();
     if (!project) return;
+    const sourceProjectId = project.id;
 
     const rawName = (publishNameInput?.value || "").trim();
     if (!rawName) {
@@ -282,16 +283,20 @@ export function initGithubLocalBackupPanel({
     setActionBusy(true);
     setGithubStatus(localBackupStatus, `Creando repositorio ${visibilityLabel} y subiendo archivos a GitHub…`, "neutral");
 
+    let entries = [];
     try {
       await onFlushPendingSaves?.();
-      const entries = await getProjectEntries(project.id);
+      entries = await getProjectEntries(sourceProjectId);
       const res = await publishProjectAsNewRepository(token, {
         repoName: rawName,
         isPrivate,
         entries
       });
 
-      const converted = await convertLocalProjectToGithub(project.id, {
+      const currentProj = getActiveProject();
+      if (destroyed || !currentProj || currentProj.id !== sourceProjectId) return;
+
+      const converted = await convertLocalProjectToGithub(sourceProjectId, {
         owner: res.owner,
         repo: res.repo,
         branch: res.branch,
@@ -302,11 +307,41 @@ export function initGithubLocalBackupPanel({
 
       hidePublishRepoBox();
       setGithubStatus(localBackupStatus, `¡Publicado con éxito como ${res.fullName} (${visibilityLabel})!`, "ok");
-      await onProjectClonedOrSynced?.(converted?.id || project.id);
+      await onProjectClonedOrSynced?.(converted?.id || sourceProjectId);
       await onRefreshSyncPanel?.();
     } catch (err) {
       if (destroyed) return;
       const msg = formatSafeErrorMessage(err, [token], "No se pudo crear el repositorio en GitHub.");
+      if (err?.createdRepo && err.createdRepo.owner && err.createdRepo.repo) {
+        const currentProj = getActiveProject();
+        if (currentProj && currentProj.id === sourceProjectId) {
+          try {
+            const publishedSubset = err.initializedFilePath
+              ? entries.filter((e) => e && e.path === err.initializedFilePath)
+              : [];
+            const converted = await convertLocalProjectToGithub(sourceProjectId, {
+              owner: err.createdRepo.owner,
+              repo: err.createdRepo.repo,
+              branch: err.createdRepo.branch || "main",
+              commitSha: err.partialCommitSha || null,
+              publishedEntries: publishedSubset
+            });
+            if (!destroyed) {
+              hidePublishRepoBox();
+              await onProjectClonedOrSynced?.(converted?.id || sourceProjectId);
+              await onRefreshSyncPanel?.();
+              setGithubStatus(
+                localBackupStatus,
+                `El repositorio ${err.createdRepo.fullName} se creó y vinculó, pero falló la subida inicial (${msg}). Podés reintentar directamente con Commit y Push.`,
+                "error"
+              );
+            }
+            return;
+          } catch {
+            // Si falla la vinculación local, continuar informando el error original
+          }
+        }
+      }
       if (msg.includes("Resource not accessible")) {
         setGithubStatus(
           localBackupStatus,

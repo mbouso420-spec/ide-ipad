@@ -588,6 +588,13 @@ export function extractDocumentIdentifiers(docText) {
 }
 
 /**
+ * Vacía el caché LRU de identificadores del documento (útil al cambiar o eliminar proyectos en iPadOS).
+ */
+export function clearDocumentIdentifierCache() {
+  docIdentifierCache.clear();
+}
+
+/**
  * Obtiene la lista ordenada de sugerencias de autocompletado para el lenguaje activo y el documento actual.
  * En C++ incluye tanto el vocabulario de C++ como las funciones estándar de C (`printf`, `scanf`, etc.).
  *
@@ -716,6 +723,27 @@ export function createAutocompleteBarController({
   let currentItems = [];
   let selectedIndex = 0;
   let currentWordRange = { word: "", from: 0, to: 0 };
+  const listenerController = typeof AbortController === "function" ? new AbortController() : null;
+  const listenOpts = listenerController ? { signal: listenerController.signal } : undefined;
+
+  if (trackEl && typeof trackEl.addEventListener === "function") {
+    trackEl.addEventListener("pointerdown", (e) => {
+      if (e.target?.closest?.(".editor-autocomplete-pill")) {
+        e.preventDefault();
+      }
+    }, listenOpts);
+
+    trackEl.addEventListener("click", (e) => {
+      const btn = e.target?.closest?.(".editor-autocomplete-pill");
+      if (!btn) return;
+      e.preventDefault();
+      const idx = parseInt(btn.dataset?.acIndex, 10);
+      const item = Number.isInteger(idx) ? currentItems[idx] : null;
+      if (item) {
+        onAccept(item, currentWordRange);
+      }
+    }, listenOpts);
+  }
 
   function update(items, wordRange) {
     currentItems = Array.isArray(items) ? items : [];
@@ -746,6 +774,7 @@ export function createAutocompleteBarController({
       btn.className = idx === selectedIndex
         ? "editor-autocomplete-pill is-selected"
         : "editor-autocomplete-pill";
+      btn.dataset.acIndex = String(idx);
       btn.setAttribute("aria-label", `Autocompletar ${item.label}`);
       btn.title = item.detail ? `${item.label} (${item.detail})` : item.label;
 
@@ -767,14 +796,6 @@ export function createAutocompleteBarController({
         kbd.textContent = "Tab";
         btn.appendChild(kbd);
       }
-
-      btn.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-      });
-      btn.addEventListener("click", (e) => {
-        e.preventDefault();
-        onAccept(item, currentWordRange);
-      });
 
       if (frag) {
         frag.appendChild(btn);
@@ -808,6 +829,7 @@ export function createAutocompleteBarController({
     acceptCurrent,
     isOpen: () => currentItems.length > 0,
     destroy() {
+      listenerController?.abort();
       hide();
       if (createdLocally && barEl?.parentElement) {
         barEl.remove();

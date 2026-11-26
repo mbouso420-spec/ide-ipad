@@ -42,8 +42,7 @@
         "@codemirror/lang-markdown": "https://esm.sh/@codemirror/lang-markdown@6.2.5?deps=@codemirror/state@6.4.1,@codemirror/view@6.26.3,@codemirror/language@6.10.1,@codemirror/autocomplete@6.15.0,@lezer/common@1.2.1,@lezer/highlight@1.2.0",
         "@codemirror/lang-json": "https://esm.sh/@codemirror/lang-json@6.0.1?deps=@codemirror/state@6.4.1,@codemirror/view@6.26.3,@codemirror/language@6.10.1,@lezer/common@1.2.1,@lezer/highlight@1.2.0",
         "@codemirror/lang-sql": "https://esm.sh/@codemirror/lang-sql@6.6.2?deps=@codemirror/state@6.4.1,@codemirror/view@6.26.3,@codemirror/language@6.10.1,@codemirror/autocomplete@6.15.0,@lezer/common@1.2.1,@lezer/highlight@1.2.0",
-        "@lezer/highlight": "https://esm.sh/@lezer/highlight@1.2.0?deps=@lezer/common@1.2.1",
-        "@octokit/core": "https://esm.sh/@octokit/core@6.1.2"
+        "@lezer/highlight": "https://esm.sh/@lezer/highlight@1.2.0?deps=@lezer/common@1.2.1"
       }
     }
   </script>
@@ -310,10 +309,13 @@
           <div id="symbol-keys-track" class="symbol-keys-track"></div>
         </div>
 
+        <section id="diagnostics-panel" class="diagnostics-panel" hidden role="region" aria-label="Diagnósticos del editor"></section>
+
         <footer id="editor-status-bar" class="editor-status-bar" aria-label="Estado del editor y conexión">
           <div class="status-bar-group">
             <span id="status-file-path" class="status-bar-path code-font">src/main.cpp</span>
             <span id="status-file-lang" class="status-bar-tag">C++</span>
+            <button id="status-diagnostics-btn" class="status-diagnostics-btn" type="button" hidden aria-expanded="false" aria-controls="diagnostics-panel" title="Diagnósticos del archivo activo"><span id="status-diagnostics-label">0</span></button>
           </div>
           <div class="status-bar-group">
             <span id="status-cursor-pos" class="status-bar-cursor num">Línea 1, Col 1</span>
@@ -457,10 +459,15 @@
           </div>
 
           <div class="field-group">
-            <span class="field-label">Pasar mis claves entre PC e iPad</span>
+            <span class="field-label">Bóveda cifrada de claves (PC ↔ iPad)</span>
             <div class="storage-mode-switch">
-              <button type="button" id="ai-export-keys-btn" class="storage-mode-btn">
-                Copiar pack de claves
+              <button
+                type="button"
+                id="ai-export-keys-btn"
+                class="storage-mode-btn"
+                title="Abrir Configuración → Bóveda cifrada AES-GCM 256 para exportar tus claves con contraseña maestra"
+              >
+                Bóveda cifrada AES-GCM
               </button>
               <button type="button" id="ai-import-keys-btn" class="storage-mode-btn">
                 Importar pack
@@ -579,7 +586,7 @@
     </div>
   </div>
 
-  <!-- Diálogo de Sincronización con GitHub (Octokit + IndexedDB + Commit Atómico) -->
+  <!-- Diálogo de Sincronización con GitHub (GitHub REST API + IndexedDB + Commit Atómico) -->
   <dialog id="github-dialog" class="ide-dialog" aria-modal="true" aria-labelledby="github-dialog-title">
     <div class="dialog-shell">
       <div class="dialog-header">
@@ -679,7 +686,7 @@
 
           <p id="gh-sync-repo-title" class="field-label code-font"></p>
 
-          <div class="field-row gh-branch-sync-row">
+          <div class="field-row">
             <div class="field-group field-grow-2">
               <label for="gh-sync-branch-select" class="field-label">Rama de trabajo</label>
               <select id="gh-sync-branch-select" class="field-control code-font"></select>
@@ -820,7 +827,7 @@
         </button>
       </div>
       <div class="dialog-body">
-        <p id="confirm-dialog-message" class="confirm-dialog-text">Este archivo tiene cambios sin sincronizar con GitHub. Si lo cerrás, tus cambios siguen guardados en el iPad pero la pestaña se ocultará.</p>
+        <p id="confirm-dialog-message">Este archivo tiene cambios sin sincronizar con GitHub. Si lo cerrás, tus cambios siguen guardados en el iPad pero la pestaña se ocultará.</p>
       </div>
       <div class="dialog-footer">
         <button type="button" id="btn-confirm-cancel" class="btn">Cancelar</button>
@@ -914,7 +921,7 @@
           <iframe
             id="preview-iframe"
             class="preview-iframe device-desktop"
-            sandbox="allow-scripts allow-modals allow-downloads allow-popups"
+            sandbox="allow-scripts"
             referrerpolicy="no-referrer"
             allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'; display-capture 'none'"
             title="Vista previa web en vivo"
@@ -1026,17 +1033,17 @@
             <div class="setting-toggles-list">
               <label class="setting-toggle">
                 <input type="checkbox" id="setting-word-wrap" checked>
-                <span class="setting-toggle-label">Ajuste automático de línea (Word Wrap) en el editor</span>
+                <span>Ajuste automático de línea (Word Wrap) en el editor</span>
               </label>
 
               <label class="setting-toggle">
                 <input type="checkbox" id="setting-minimap" checked>
-                <span class="setting-toggle-label">Minimapa visual lateral (vista de pájaro para archivos extensos)</span>
+                <span>Minimapa visual lateral (vista de pájaro para archivos extensos)</span>
               </label>
 
               <label class="setting-toggle">
                 <input type="checkbox" id="setting-hardware-keyboard" checked>
-                <span class="setting-toggle-label">Modo Teclado Físico en iPad: ocultar teclado virtual y barra flotante de iPadOS</span>
+                <span>Modo Teclado Físico en iPad: ocultar teclado virtual y barra flotante de iPadOS</span>
               </label>
             </div>
           </div>
@@ -1116,7 +1123,7 @@
               <span id="setting-quota-text" class="setting-info-desc">Calculando espacio disponible…</span>
             </div>
 
-            <div class="setting-info-block setting-vault-block">
+            <div class="setting-info-block">
               <span class="setting-info-title">Portabilidad cifrada de credenciales (AES-GCM 256)</span>
               <span class="setting-info-desc">
                 Exportá o restaurá tus API keys de IA y token de GitHub en un archivo cifrado con contraseña maestra (PBKDF2 + AES-GCM).
@@ -1126,7 +1133,8 @@
                 id="vault-passphrase-input"
                 class="field-control"
                 aria-label="Contraseña maestra de la bóveda cifrada"
-                placeholder="Contraseña maestra (mínimo 6 caracteres)…"
+                minlength="10"
+                placeholder="Contraseña maestra (mínimo 10 caracteres)…"
                 autocomplete="off"
                 autocorrect="off"
                 autocapitalize="off"

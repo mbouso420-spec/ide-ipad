@@ -5,11 +5,19 @@ import { escapeHtml, downloadBlob } from "../utils/dom.js";
 import { readStoredValue, saveStoredValue, removeStoredValue } from "../utils/storage.js";
 import { estimateTokens } from "../ai/markdownRenderer.js";
 import {
+  LEGACY_MIN_PASSPHRASE_LENGTH,
+  MIN_PASSPHRASE_LENGTH,
   encryptKeysPayload,
   decryptKeysPayload,
   isEncryptedKeyVault
 } from "../security/keyVaultCrypto.js";
-import { formatSafeErrorMessage } from "../security/credentialGuard.js";
+import {
+  AuthLockoutError,
+  assertNotLockedOut,
+  formatSafeErrorMessage,
+  recordAuthFailure,
+  recordAuthSuccess
+} from "../security/credentialGuard.js";
 import {
   AI_PROVIDERS,
   getKeyStorageMode,
@@ -578,13 +586,29 @@ export function initSettingsModal({
     }
   }, listenOpts);
 
+  const VAULT_LOCKOUT_SCOPE = "vault";
+
   async function importVaultText(rawText, passphrase) {
     if (typeof rawText === "string" && rawText.length > MAX_VAULT_FILE_BYTES) {
       throw new Error("El archivo de bóveda supera el límite seguro de 1 MB.");
     }
+    assertNotLockedOut(VAULT_LOCKOUT_SCOPE);
+
     let payloadJson = rawText;
+    let legacyNoAad = false;
     if (isEncryptedKeyVault(rawText)) {
-      payloadJson = await decryptKeysPayload(rawText, passphrase);
+      try {
+        const res = await decryptKeysPayload(rawText, passphrase, { withMetadata: true });
+        payloadJson = typeof res === "string" ? res : res.plainJson;
+        legacyNoAad = Boolean(typeof res === "object" && res?.legacyNoAad);
+        recordAuthSuccess(VAULT_LOCKOUT_SCOPE);
+      } catch (err) {
+        const failure = recordAuthFailure(VAULT_LOCKOUT_SCOPE);
+        if (failure.locked) {
+          throw new AuthLockoutError(VAULT_LOCKOUT_SCOPE, failure.remainingMs, failure.failedAttempts);
+        }
+        throw err;
+      }
     } else {
       throw new Error("Solo se admite importar archivos cifrados de bóveda Studio IDE (.vault.json).");
     }
@@ -595,18 +619,30 @@ export function initSettingsModal({
       window.dispatchEvent(new CustomEvent("studio-credentials-updated"));
     }
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
+    const legacyWarn = legacyNoAad
+      ? " Advertencia: bóveda legado sin AAD; re-exportala con una contraseña nueva para reforzarla."
+      : "";
     setVaultStatus(
       count > 0
-        ? `Se restauraron ${count} credencial(es) desde la bóveda cifrada.`
-        : "Bóveda descifrada sin credenciales activas.",
+        ? `Se restauraron ${count} credencial(es) desde la bóveda cifrada.${legacyWarn}`
+        : `Bóveda descifrada sin credenciales activas.${legacyWarn}`,
       count > 0 ? "ok" : "neutral"
     );
   }
 
   btnImportVault?.addEventListener("click", () => {
+    try {
+      assertNotLockedOut(VAULT_LOCKOUT_SCOPE);
+    } catch (lockErr) {
+      setVaultStatus(formatSafeErrorMessage(lockErr, [], "Demasiados intentos fallidos."), "error");
+      return;
+    }
     const passphrase = vaultPassphraseInput?.value || "";
-    if (!passphrase || passphrase.length < 6) {
-      setVaultStatus("Ingresá la contraseña maestra (mínimo 6 caracteres) antes de elegir el archivo cifrado.", "error");
+    if (!passphrase || passphrase.length < LEGACY_MIN_PASSPHRASE_LENGTH) {
+      setVaultStatus(
+        `Ingresá la contraseña maestra (mínimo ${LEGACY_MIN_PASSPHRASE_LENGTH} caracteres para bóvedas legado o ${MIN_PASSPHRASE_LENGTH} para nuevas) antes de elegir el archivo cifrado.`,
+        "error"
+      );
       vaultPassphraseInput?.focus();
       return;
     }

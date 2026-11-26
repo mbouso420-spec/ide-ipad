@@ -90,6 +90,7 @@ export async function compileAndRunWithClang({
   files = {},
   extraSources = [],
   stdin = "",
+  optLevel = "-O1",
   onPhase = () => {},
   runClangFn = null
 }) {
@@ -136,11 +137,12 @@ export async function compileAndRunWithClang({
   };
 
   const compilerCmd = isC ? "clang" : "clang++";
+  const safeOpt = /^-(?:O[0-3s]|Og)$/.test(String(optLevel || "")) ? String(optLevel) : "-O1";
   const args = [
     compilerCmd,
     safeMain,
     ...safeExtras,
-    "-O2",
+    safeOpt,
     "-Wall",
     "-o",
     "program.wasm"

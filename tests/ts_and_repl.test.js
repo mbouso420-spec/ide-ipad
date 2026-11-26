@@ -225,6 +225,7 @@ describe("Transpilador Offline TypeScript / JSX y Mini-REPL", () => {
     document.body.appendChild(dialog);
 
     const modal = initLivePreviewModal({
+      generateBridgeNonce: () => "test-repl-nonce",
       getWorkspaceSnapshot: () => ({
         projectId: "p1",
         activeFileId: "web/App.tsx",
@@ -247,7 +248,12 @@ describe("Transpilador Offline TypeScript / JSX y Mini-REPL", () => {
     replInput.value = "1 + 2";
     replForm.dispatchEvent(new Event("submit", { cancelable: true }));
     assert.equal(postedMessages.length, 1);
-    assert.deepEqual(postedMessages[0], { source: "studio-ide-repl", action: "eval", code: "1 + 2" });
+    assert.deepEqual(postedMessages[0], {
+      source: "studio-ide-repl",
+      action: "eval",
+      code: "1 + 2",
+      nonce: "test-repl-nonce"
+    });
     assert.equal(replInput.value, "");
 
     replInput.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));

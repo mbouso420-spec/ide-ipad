@@ -303,11 +303,13 @@ function bindSplitter(handle, side, callbacks = {}) {
   const minW = isLeft ? 220 : 260;
   const storageKey = isLeft ? STORAGE_KEYS.leftWidth : STORAGE_KEYS.rightWidth;
   const defaultW = isLeft ? 250 : 340;
-  const getMaxW = (viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1200) =>
-    Math.max(
+  const getMaxW = (viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1200) => {
+    const safeViewport = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1200;
+    return Math.max(
       minW,
-      isLeft ? Math.min(420, Math.floor(viewportWidth * 0.36)) : Math.min(540, Math.floor(viewportWidth * 0.44))
+      isLeft ? Math.min(420, Math.floor(safeViewport * 0.36)) : Math.min(540, Math.floor(safeViewport * 0.44))
     );
+  };
 
   const savedInitialW = Number(readStoredValue(storageKey));
   const initialW = clamp(Number.isFinite(savedInitialW) && savedInitialW > 0 ? savedInitialW : defaultW, minW, getMaxW());
@@ -325,8 +327,7 @@ function bindSplitter(handle, side, callbacks = {}) {
 
   const passiveOpts = signal ? { passive: true, signal } : { passive: true };
   let dragRaf = 0;
-  let pendingDragWidth = null;
-  let pendingDragMaxW = null;
+  let pendingClientX = null;
   let lastAppliedDragWidth = null;
 
   const applyWidth = (nextWidth, { persist = true, maxW = getMaxW() } = {}) => {
@@ -342,14 +343,40 @@ function bindSplitter(handle, side, callbacks = {}) {
     lastAppliedDragWidth = nextWidth;
   };
 
+  const applyPointerPosition = (clientX, persist = false) => {
+    const viewportWidth = window.innerWidth;
+    const maxW = getMaxW(viewportWidth);
+    let nextW;
+    if (isLeft) {
+      const rawWidth = Math.round(clientX - 8);
+      if (rawWidth < 140) {
+        callbacks.onCollapse?.();
+        return;
+      }
+      if (callbacks.isOpen && !callbacks.isOpen()) {
+        callbacks.onExpand?.();
+      }
+      nextW = clamp(rawWidth, minW, maxW);
+    } else {
+      const rawWidth = Math.round(viewportWidth - clientX - 8);
+      if (rawWidth < 160) {
+        callbacks.onCollapse?.();
+        return;
+      }
+      if (callbacks.isOpen && !callbacks.isOpen()) {
+        callbacks.onExpand?.();
+      }
+      nextW = clamp(rawWidth, minW, maxW);
+    }
+    applyWidth(nextW, { persist, maxW });
+  };
+
   const flushDragRaf = () => {
     dragRaf = 0;
-    if (pendingDragWidth !== null) {
-      const w = pendingDragWidth;
-      const m = pendingDragMaxW ?? getMaxW();
-      pendingDragWidth = null;
-      pendingDragMaxW = null;
-      applyWidth(w, { persist: false, maxW: m });
+    if (pendingClientX !== null) {
+      const x = pendingClientX;
+      pendingClientX = null;
+      applyPointerPosition(x, false);
     }
   };
 
@@ -392,33 +419,7 @@ function bindSplitter(handle, side, callbacks = {}) {
     if (event.pointerId !== activePointerId) {
       return;
     }
-
-    const viewportWidth = window.innerWidth;
-    const maxW = getMaxW(viewportWidth);
-    let nextW;
-    if (isLeft) {
-      const rawWidth = Math.round(event.clientX - 8);
-      if (rawWidth < 140) {
-        callbacks.onCollapse?.();
-        return;
-      }
-      if (callbacks.isOpen && !callbacks.isOpen()) {
-        callbacks.onExpand?.();
-      }
-      nextW = clamp(rawWidth, minW, maxW);
-    } else {
-      const rawWidth = Math.round(viewportWidth - event.clientX - 8);
-      if (rawWidth < 160) {
-        callbacks.onCollapse?.();
-        return;
-      }
-      if (callbacks.isOpen && !callbacks.isOpen()) {
-        callbacks.onExpand?.();
-      }
-      nextW = clamp(rawWidth, minW, maxW);
-    }
-    pendingDragWidth = nextW;
-    pendingDragMaxW = maxW;
+    pendingClientX = event.clientX;
     if (!dragRaf) {
       if (typeof window.requestAnimationFrame === "function") {
         dragRaf = window.requestAnimationFrame(flushDragRaf);
@@ -438,10 +439,10 @@ function bindSplitter(handle, side, callbacks = {}) {
       window.cancelAnimationFrame(dragRaf);
       dragRaf = 0;
     }
-    if (pendingDragWidth !== null) {
-      applyWidth(pendingDragWidth, { persist: true, maxW: pendingDragMaxW ?? getMaxW() });
-      pendingDragWidth = null;
-      pendingDragMaxW = null;
+    if (pendingClientX !== null) {
+      const x = pendingClientX;
+      pendingClientX = null;
+      applyPointerPosition(x, true);
     } else if (lastAppliedDragWidth !== null) {
       saveStoredValue(storageKey, String(lastAppliedDragWidth));
     }

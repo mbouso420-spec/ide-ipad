@@ -6,6 +6,9 @@ import { escapeHtml } from "../utils/dom.js";
 import { splitMarkdownCodeFences } from "../preview/markdownPreview.js";
 
 const FORBIDDEN_PATH_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+// Rechaza controles C0/C1, separadores Unicode de línea/párrafo y overrides/isolates BiDi (Trojan Source)
+const UNSAFE_RAW_PATH_CHARS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/;
+const UNSAFE_PATH_PUNCT_RE = /[:*?"<>|]/;
 
 /**
  * Limpia anotaciones de interrupción o errores de transporte del historial antes de enviarlo a la API de IA.
@@ -60,8 +63,9 @@ export function truncateCodeContent(content, maxChars = 16000) {
 
 function sanitizeDetectedFilePath(rawCandidate) {
   if (typeof rawCandidate !== "string") return null;
+  if (UNSAFE_RAW_PATH_CHARS_RE.test(rawCandidate)) return null;
   const trimmed = rawCandidate.trim();
-  if (!trimmed || /[\x00-\x1f\x7f:*?"<>|]/.test(trimmed)) return null;
+  if (!trimmed || UNSAFE_PATH_PUNCT_RE.test(trimmed)) return null;
   if (trimmed.startsWith("/") || trimmed.includes("\\") || trimmed.includes("://") || trimmed.includes("::")) return null;
   if (/^[a-zA-Z]:/.test(trimmed)) return null;
 
@@ -81,11 +85,11 @@ function sanitizeDetectedFilePath(rawCandidate) {
 }
 
 export function detectFilePathFromCodeSegment(rawHeader, code, precedingProse = "") {
-  if (rawHeader) {
+  if (rawHeader && !UNSAFE_RAW_PATH_CHARS_RE.test(rawHeader)) {
     if (rawHeader.includes(":")) {
       const parts = rawHeader.split(":");
       if (parts[1] && parts[1].trim()) {
-        const candidate = sanitizeDetectedFilePath(parts[1].trim().split(/\s+/)[0]);
+        const candidate = sanitizeDetectedFilePath(parts[1].trim().split(/[ \t]+/)[0]);
         if (candidate) return candidate;
       }
     }
@@ -94,7 +98,7 @@ export function detectFilePathFromCodeSegment(rawHeader, code, precedingProse = 
       const candidate = sanitizeDetectedFilePath(fileParamMatch[1]);
       if (candidate) return candidate;
     }
-    const headerParts = rawHeader.split(/\s+/);
+    const headerParts = rawHeader.split(/[ \t]+/);
     if (headerParts.length > 1) {
       const candidate = sanitizeDetectedFilePath(headerParts[1]);
       if (candidate) return candidate;
@@ -105,7 +109,9 @@ export function detectFilePathFromCodeSegment(rawHeader, code, precedingProse = 
     const trimmedCode = code.trimStart();
     const nlIdx = trimmedCode.indexOf("\n");
     const firstLine = (nlIdx === -1 ? trimmedCode : trimmedCode.slice(0, nlIdx)).replace(/\r$/, "");
-    const commentMatch = firstLine.match(/^(?:\/\/|#|\/\*|<!--)\s*(?:file(?:path)?|archivo):\s*([^\s]+)/i);
+    const commentMatch =
+      !UNSAFE_RAW_PATH_CHARS_RE.test(firstLine) &&
+      firstLine.match(/^(?:\/\/|#|\/\*|<!--)\s*(?:file(?:path)?|archivo):\s*([^\s]+)/i);
     if (commentMatch) {
       const cleaned = commentMatch[1].replace(/(?:\*\/|-->)+$/g, "");
       const candidate = sanitizeDetectedFilePath(cleaned);
@@ -119,7 +125,9 @@ export function detectFilePathFromCodeSegment(rawHeader, code, precedingProse = 
     const trimmedProse = precedingProse.trimEnd();
     const lastNl = trimmedProse.lastIndexOf("\n");
     const lastProseLine = (lastNl === -1 ? trimmedProse : trimmedProse.slice(lastNl + 1)).replace(/\r$/, "");
-    const proseMatch = lastProseLine.match(/(?:archivo|file|filepath):\s*[`*_]?([a-zA-Z0-9_\-./\\]+\.[a-zA-Z0-9]+)[`*_]?/i);
+    const proseMatch =
+      !UNSAFE_RAW_PATH_CHARS_RE.test(lastProseLine) &&
+      lastProseLine.match(/(?:archivo|file|filepath):\s*[`*_]?([a-zA-Z0-9_\-./\\]+\.[a-zA-Z0-9]+)[`*_]?/i);
     if (proseMatch) {
       const candidate = sanitizeDetectedFilePath(proseMatch[1]);
       if (candidate) {

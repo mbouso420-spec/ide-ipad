@@ -594,7 +594,7 @@ describe("Studio IDE v1.3.0 — Suite Integral de Features, Refactorización y S
   describe("7. Auditoría Cruzada AppSec, PWA SW v31 y Código Muerto", () => {
     test("ningún nuevo módulo UI o app.js debilita CSP, sandbox ni usa eval/localStorage.setItem", () => {
       const html = fs.readFileSync(path.join(ROOT_DIR, "index.html"), "utf-8");
-      assert.match(html, /id="preview-iframe"[^>]*sandbox="allow-scripts allow-modals allow-downloads allow-popups"/);
+      assert.match(html, /id="preview-iframe"[^>]*sandbox="allow-scripts"/);
       assert.equal(html.includes("allow-same-origin"), false);
 
       const appJs = fs.readFileSync(path.join(ROOT_DIR, "js/app.js"), "utf-8");
@@ -602,7 +602,7 @@ describe("Studio IDE v1.3.0 — Suite Integral de Features, Refactorización y S
       assert.equal(/\beval\s*\(|new\s+Function\s*\(/.test(appJs), false);
 
       const swJs = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf-8");
-      assert.ok(swJs.includes('SHELL_CACHE = "studio-ide-shell-v33"'));
+      assert.ok(swJs.includes('SHELL_CACHE = "studio-ide-shell-v34"'));
       assert.equal(swJs.includes("@yowasp/clang"), false, "sw.js no debe precalentar ~23MB de Clang en install");
     });
   });

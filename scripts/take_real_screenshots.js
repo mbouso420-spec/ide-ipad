@@ -253,8 +253,8 @@ try {
   // 4. CAPTURE AI ASSISTANT IN ACTION
   console.log("Preparing AI Assistant chat panel...");
   await page.evaluate(() => {
-    const extraTabBtn = document.querySelector("#chat-extra-tabs .chat-extra-tab-chip");
-    if (extraTabBtn && !extraTabBtn.classList.contains("is-attached")) {
+    const extraTabBtn = document.querySelector("#chat-extra-tabs .context-chip");
+    if (extraTabBtn && extraTabBtn.getAttribute("aria-pressed") !== "true" && !extraTabBtn.classList.contains("is-mention")) {
       extraTabBtn.click();
     }
     const chatInput = document.getElementById("chat-prompt-input");

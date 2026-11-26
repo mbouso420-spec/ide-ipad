@@ -1452,7 +1452,7 @@ describe("Ronda 2 — Parte 3: Editor, UI, CSS, A11y y PWA", () => {
     assert.ok(/role="tabpanel"[^>]*aria-labelledby="settings-tab-appearance"/i.test(html));
 
     const sw = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-    assert.ok(sw.includes('SHELL_CACHE = "studio-ide-shell-v33"'));
+    assert.ok(sw.includes('SHELL_CACHE = "studio-ide-shell-v34"'));
     assert.ok(sw.includes('RUNTIME_CACHE = "studio-ide-runtime-v2"'));
     assert.ok(sw.includes('response.type !== "opaque"'));
     assert.ok(sw.includes("ignoreSearch: true"));
@@ -1517,8 +1517,10 @@ class ConcreteAbstractField { abstract = 42; }
     makeDomEl("div", "preview-unavailable-state");
     makeDomEl("div", "preview-c-runner");
 
+    const testNonce = "b2-preview-nonce";
     const modal = initLivePreviewModal({
       bindOpenButton: false,
+      generateBridgeNonce: () => testNonce,
       getWorkspaceSnapshot: () => ({
         projectId: "p-b2",
         activeFileId: "index.html",
@@ -1532,7 +1534,7 @@ class ConcreteAbstractField { abstract = 42; }
         type: "message",
         origin: "null",
         source: iframe.contentWindow,
-        data: { source: "studio-ide-preview", level: "log", text: `Leaked: ${classicPat}` }
+        data: { source: "studio-ide-preview", nonce: testNonce, level: "log", text: `Leaked: ${classicPat}` }
       });
       assert.equal(consoleList.children.length, 1);
       assert.ok(!consoleList.children[0].textContent.includes(classicPat), consoleList.children[0].textContent);
@@ -1544,7 +1546,7 @@ class ConcreteAbstractField { abstract = 42; }
         type: "message",
         origin: "null",
         source: iframe.contentWindow,
-        data: { source: "studio-ide-preview", level: "log", text: `Rotated: ${rotatedPat}` }
+        data: { source: "studio-ide-preview", nonce: testNonce, level: "log", text: `Rotated: ${rotatedPat}` }
       });
       assert.equal(consoleList.children.length, 2);
       assert.ok(!consoleList.children[1].textContent.includes(rotatedPat), consoleList.children[1].textContent);

@@ -381,12 +381,24 @@ export function rewriteProgrammaticNavigation(code) {
   return lastCopied === 0 ? src : out + src.slice(lastCopied);
 }
 
-export function buildConsoleBridgeScript(mirrorOnScreen) {
+export function buildConsoleBridgeScript(mirrorOnScreen, options = {}) {
+  const rawNonce = typeof options === "string"
+    ? options
+    : (typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "");
+  const serializedNonce = JSON.stringify(rawNonce);
+
   return `<script>
 ${buildLoopGuardRuntime()}
 (function () {
   var mirror = ${mirrorOnScreen ? "true" : "false"};
+  var bridgeNonce = ${serializedNonce};
   var MAX_LOG_CHARS = 16384;
+  function postToParent(payload) {
+    if (bridgeNonce) {
+      payload.nonce = bridgeNonce;
+    }
+    parent.postMessage(payload, "*");
+  }
   function formatArgs(args) {
     var out = Array.prototype.slice.call(args).map(function (item) {
       if (typeof item === "string") return item;
@@ -413,7 +425,7 @@ ${buildLoopGuardRuntime()}
   function send(level, args) {
     try {
       var msg = formatArgs(args);
-      parent.postMessage({ source: "studio-ide-preview", level: level, text: msg }, "*");
+      postToParent({ source: "studio-ide-preview", level: level, text: msg });
       if (mirror) {
         var box = document.getElementById("__js_screen_log");
         if (box) {
@@ -434,6 +446,38 @@ ${buildLoopGuardRuntime()}
   console.log = function () { send("log", arguments); origLog.apply(console, arguments); };
   console.warn = function () { send("warn", arguments); origWarn.apply(console, arguments); };
   console.error = function () { send("error", arguments); origErr.apply(console, arguments); };
+  // Limitar y proteger alert/confirm/prompt contra bucles DoS de modales nativos
+  (function () {
+    var modalWindowMs = 2000;
+    var modalWindowLimit = 5;
+    var modalSessionLimit = 15;
+    var modalTimestamps = [];
+    var modalTotal = 0;
+    ["alert", "confirm", "prompt"].forEach(function (name) {
+      var origModal = typeof window[name] === "function" ? window[name] : null;
+      if (!origModal) return;
+      window[name] = function () {
+        var now = Date.now();
+        while (modalTimestamps.length > 0 && now - modalTimestamps[0] > modalWindowMs) {
+          modalTimestamps.shift();
+        }
+        if (modalTotal >= modalSessionLimit || modalTimestamps.length >= modalWindowLimit) {
+          send("warn", ["Diálogo " + name + "() bloqueado por límite de seguridad contra bucles de modales."]);
+          return name === "confirm" ? false : (name === "prompt" ? null : undefined);
+        }
+        modalTimestamps.push(now);
+        modalTotal += 1;
+        try {
+          return origModal.apply(window, arguments);
+        } catch (_) {
+          if (name === "alert" && arguments.length > 0) {
+            send("log", ["[alert]", arguments[0]]);
+          }
+          return name === "confirm" ? false : (name === "prompt" ? null : undefined);
+        }
+      };
+    });
+  })();
   window.addEventListener("error", function (e) {
     var stErr = document.getElementById("__js_status");
     if (stErr) {
@@ -515,31 +559,53 @@ ${buildLoopGuardRuntime()}
           try { return origReplace.apply(window.history, arguments); } catch (_) { return undefined; }
         };
         window.history.back = function () {
-          parent.postMessage({ source: "studio-ide-preview", action: "history", delta: -1 }, "*");
+          postToParent({ source: "studio-ide-preview", action: "history", delta: -1 });
         };
         window.history.forward = function () {
-          parent.postMessage({ source: "studio-ide-preview", action: "history", delta: 1 }, "*");
+          postToParent({ source: "studio-ide-preview", action: "history", delta: 1 });
         };
         window.history.go = function (delta) {
           var n = typeof delta === "number" ? delta : Number(delta || 0);
           if (!n) {
-            parent.postMessage({ source: "studio-ide-preview", action: "reload" }, "*");
+            postToParent({ source: "studio-ide-preview", action: "reload" });
           } else {
-            parent.postMessage({ source: "studio-ide-preview", action: "history", delta: n }, "*");
+            postToParent({ source: "studio-ide-preview", action: "history", delta: n });
           }
         };
       }
     } catch (_) {}
   })();
+  function sanitizeReplCode(raw) {
+    var src = String(raw || "");
+    if (src.indexOf("location") !== -1) {
+      src = src
+        .replace(/\\b(?:(?:window|self|globalThis|document)\\s*\\.\\s*)?location\\s*\\.\\s*(?:assign|replace)\\s*\\(/g, "window.__ideNavigate(")
+        .replace(/\\b(?:(?:window|self|globalThis|document)\\s*\\.\\s*)?location\\s*\\.\\s*reload\\s*\\(/g, "window.__ideReload(")
+        .replace(/\\b(?:(?:window|self|globalThis|document)\\s*\\.\\s*)?location\\s*\\.\\s*href\\s*=(?![=>])\\s*([^;\\n]+)/g, "window.__ideNavigate($1)")
+        .replace(/\\b(?:window|self|globalThis|document)\\s*\\.\\s*location\\s*=(?![=>])\\s*([^;\\n]+)/g, "window.__ideNavigate($1)")
+        .replace(/(^|[;{}]\\s*)location\\s*=(?![=>])\\s*([^;\\n]+)/g, "$1window.__ideNavigate($2)");
+    }
+    if (/\\b(?:while|for|do)\\b/.test(src) && src.indexOf("__studioLoopGuard") === -1) {
+      src = src
+        .replace(/(\\b(?:while|for)\\s*\\([^)]*\\)\\s*)\\{/g, "$1{__studioLoopGuard(0);")
+        .replace(/(\\bdo\\s*)\\{/g, "$1{__studioLoopGuard(0);")
+        .replace(/(\\b(?:while|for)\\s*\\([^)]*\\)\\s*)(;)/g, "$1{__studioLoopGuard(0);}");
+    }
+    return src;
+  }
   // Mini-REPL interactivo conectado al panel Consola JS de Studio IDE
   window.addEventListener("message", function (ev) {
     var d = ev.data;
-    if (!d || d.source !== "studio-ide-repl" || d.action !== "eval") return;
+    if (!d || d.source !== "studio-ide-repl") return;
     if (ev.source !== window.parent) return;
-    var code = String(d.code || "").trim();
-    if (!code) return;
-    send("log", ["> " + code]);
+    if (bridgeNonce && d.nonce !== bridgeNonce) return;
+    if (d.action === "dispose") return;
+    if (d.action !== "eval") return;
+    var rawCode = String(d.code || "").trim();
+    if (!rawCode) return;
+    send("log", ["> " + rawCode]);
     try {
+      var code = sanitizeReplCode(rawCode);
       var res = (0, eval)(code);
       if (res !== undefined) {
         send("log", [res]);
@@ -608,7 +674,7 @@ ${buildLoopGuardRuntime()}
     }
     if (!normHref) {
       e.preventDefault();
-      parent.postMessage({ source: "studio-ide-preview", action: "navigate", href: "./" }, "*");
+      postToParent({ source: "studio-ide-preview", action: "navigate", href: "./" });
       return;
     }
     if (normHref.startsWith("#")) return;
@@ -618,11 +684,11 @@ ${buildLoopGuardRuntime()}
       return;
     }
     e.preventDefault();
-    parent.postMessage({
+    postToParent({
       source: "studio-ide-preview",
       action: "navigate",
       href: href
-    }, "*");
+    });
   }, false);
 
   // Interceptor de envíos de formularios: bloqueo estricto de esquemas peligrosos en captura
@@ -656,11 +722,11 @@ ${buildLoopGuardRuntime()}
     }
     if (normAction.startsWith("#") || isExternalNavRef(normAction)) return;
     e.preventDefault();
-    parent.postMessage({
+    postToParent({
       source: "studio-ide-preview",
       action: "navigate",
       href: action
-    }, "*");
+    });
   }, false);
 
   // Interceptor de llamadas programáticas de navegación (incluyendo rewrite de location.*)
@@ -679,14 +745,14 @@ ${buildLoopGuardRuntime()}
       if (origOpen) origOpen(rawTarget, "_blank", "noopener,noreferrer");
       return;
     }
-    parent.postMessage({
+    postToParent({
       source: "studio-ide-preview",
       action: "navigate",
       href: rawTarget || "/"
-    }, "*");
+    });
   };
   var triggerReload = function () {
-    parent.postMessage({ source: "studio-ide-preview", action: "reload" }, "*");
+    postToParent({ source: "studio-ide-preview", action: "reload" });
   };
   try {
     Object.defineProperty(window, "__ideNavigate", {
@@ -707,14 +773,17 @@ ${buildLoopGuardRuntime()}
   }
   try {
     if (origOpen) {
-      window.open = function (url, target, features) {
+      window.open = function (url) {
         var raw = url == null ? "" : String(url);
         var norm = normalizeNavRef(raw);
-        if (raw && !isExternalNavRef(norm)) {
+        if (!raw || isBlockedNavScheme(norm)) {
+          return null;
+        }
+        if (!isExternalNavRef(norm)) {
           triggerNav(raw);
           return null;
         }
-        return origOpen(url, target, features);
+        return origOpen(raw, "_blank", "noopener,noreferrer");
       };
     }
   } catch (_) {}

@@ -150,6 +150,7 @@ const SVG_DANGEROUS_TAG_NAMES = new Set([
 ]);
 
 const SVG_URI_ATTR_NAMES = new Set(["href", "xlink:href", "src", "action", "formaction"]);
+const SVG_EXTERNAL_URI_BLOCKED_TAGS = new Set(["use", "image", "feimage"]);
 const SVG_URL_REF_ATTR_NAMES = new Set([
   "fill",
   "stroke",
@@ -217,6 +218,12 @@ function isDangerousSvgUri(rawVal) {
   return false;
 }
 
+function isExternalHttpSvgUri(rawVal) {
+  const normVal = decodeSvgAttrValue(rawVal);
+  if (!normVal) return false;
+  return /^(?:https?:)?\/\//i.test(normVal);
+}
+
 function unescapeCssText(css) {
   const entitiesDecoded = decodeSvgEntitiesPreserveWs(css)
     .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -230,7 +237,7 @@ function unescapeCssText(css) {
 }
 
 const DANGEROUS_CSS_RESIDUAL_RE =
-  /(?:javascript|vbscript|blob|file|filesystem):|data:(?!image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)[;,])|expression\(|-moz-binding|behavior:|@import/i;
+  /(?:javascript|vbscript|blob|file|filesystem):|data:(?!image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)[;,])|url\(["']?(?:https?:)?\/\/|expression\(|-moz-binding|behavior:|@import/i;
 
 function sanitizeSvgStyleBlock(css, { forStyleTag = false } = {}) {
   let safe = decodeSvgEntitiesPreserveWs(css)
@@ -245,7 +252,8 @@ function sanitizeSvgStyleBlock(css, { forStyleTag = false } = {}) {
     const decodedCss = unescapeCssText(raw);
     if (
       isDangerousSvgUri(decodedCss) ||
-      /^(?:javascript|vbscript|blob|file|filesystem):|^data:(?!image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)[;,])/i.test(
+      isExternalHttpSvgUri(decodedCss) ||
+      /^(?:javascript|vbscript|blob|file|filesystem):|^(?:https?:)?\/\/|^data:(?!image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)[;,])/i.test(
         decodedCss
       )
     ) {
@@ -263,7 +271,7 @@ function sanitizeSvgStyleBlock(css, { forStyleTag = false } = {}) {
       .replace(/url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi, (full, q1, q2, bare) => {
         const raw = q1 ?? q2 ?? bare ?? "";
         const decodedCss = unescapeCssText(raw);
-        if (isDangerousSvgUri(decodedCss)) return "url(#)";
+        if (isDangerousSvgUri(decodedCss) || isExternalHttpSvgUri(decodedCss)) return "url(#)";
         return full;
       })
       .replace(/(?:javascript|vbscript|blob|file|filesystem)\s*:/gi, "");
@@ -355,7 +363,8 @@ function sanitizeSvgOpeningTag(tagSource) {
     if (
       rawAttrVal !== null &&
       (SVG_URI_ATTR_NAMES.has(attrLower) || SVG_URI_ATTR_NAMES.has(attrLocal)) &&
-      isDangerousSvgUri(rawAttrVal)
+      (isDangerousSvgUri(rawAttrVal) ||
+        (SVG_EXTERNAL_URI_BLOCKED_TAGS.has(tagLocal) && isExternalHttpSvgUri(rawAttrVal)))
     ) {
       keptAttrs.push(`${attrName}="#"`);
       continue;

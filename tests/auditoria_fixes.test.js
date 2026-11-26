@@ -1163,8 +1163,10 @@ describe("Verificación de Arreglos de Auditoría (Fases 1, 2, 3 y 4)", () => {
         const { saveCredentialsBackup, readCredentialsBackup } = await import("../js/storage/workspaceDb.js");
 
         // 1. El usuario tiene configurado Gemini y su token de GitHub
-        saveApiKey("gemini", "AIzaSyKeyValiosa");
-        localStorage.setItem("ide.github.pat", "github_pat_secreto123");
+        const geminiFixture = "AIzaSyKeyValiosa1234567890abcdef";
+        const githubFixture = "github_pat_11AAABBBCCC_secreto1234567890abcdef";
+        saveApiKey("gemini", geminiFixture);
+        localStorage.setItem("ide.github.pat", githubFixture);
         const bundle = exportKeysBundle();
         await saveCredentialsBackup(bundle);
 
@@ -1180,8 +1182,8 @@ describe("Verificación de Arreglos de Auditoría (Fases 1, 2, 3 y 4)", () => {
         const restoredCount = importKeysBundle(backupJson);
 
         assert.equal(restoredCount, 2, "Debe haber restaurado 2 credenciales (Gemini y GitHub PAT)");
-        assert.equal(getApiKey("gemini"), "AIzaSyKeyValiosa", "La clave de Gemini debe estar restaurada");
-        assert.equal(localStorage.getItem("ide.github.pat"), "github_pat_secreto123", "El PAT de GitHub debe estar restaurado");
+        assert.equal(getApiKey("gemini"), geminiFixture, "La clave de Gemini debe estar restaurada");
+        assert.equal(localStorage.getItem("ide.github.pat"), githubFixture, "El PAT de GitHub debe estar restaurado");
       });
     });
   });

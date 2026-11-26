@@ -316,6 +316,8 @@
   max-height: 52vh;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  contain: layout style;
   border: var(--rule-hair) solid var(--color-rule);
   border-radius: var(--radius-card);
   background: var(--color-editor-bg);
@@ -534,6 +536,8 @@
   max-height: 48vh;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  contain: layout style;
   border: var(--rule-hair) solid var(--color-rule);
   border-radius: var(--radius-card);
   background: var(--color-editor-bg);
@@ -864,7 +868,7 @@
   color: var(--color-muted);
 }
 
-/* Cascada final táctil iOS/iPadOS (< 16px dispara auto-zoom en WebKit): prevalece tras todas las hojas importadas */
+/* Cascada global táctil iOS/iPadOS (< 16px dispara auto-zoom en WebKit): unifica piso 16px junto a las hojas específicas */
 @media (pointer: coarse) {
   input,
   select,

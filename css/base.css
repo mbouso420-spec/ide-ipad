@@ -3,7 +3,7 @@
   scrollbar-width: thin;
   scrollbar-color: var(--color-rule-strong) transparent;
 }
-html, body { overflow-x: clip; }
+html, body { overflow-x: clip; overscroll-behavior: none; }
 html { scroll-padding-top: var(--space-3xl); }
 
 /* Barras de desplazamiento elegantes estilo Antigravity para navegadores Chromium (PC Windows/Linux/macOS) */
