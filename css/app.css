@@ -868,6 +868,87 @@
   color: var(--color-muted);
 }
 
+.models-provider-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  flex-wrap: wrap;
+}
+
+.models-provider-quota {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: var(--color-paper);
+  border: var(--rule-hair) solid var(--color-rule);
+  font-size: var(--text-xs);
+  color: var(--color-ink-2);
+}
+
+.models-provider-quota[data-quota-state="limited"] {
+  border-color: var(--color-error);
+  background: var(--color-error-soft);
+  color: var(--color-error);
+}
+
+.models-provider-quota[data-quota-state="reset"] {
+  border-color: var(--color-success);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.models-provider-quota[data-quota-state="active"] {
+  border-color: var(--color-accent);
+}
+
+.models-quota-main {
+  font-weight: 600;
+}
+
+.models-quota-reset {
+  color: var(--color-muted);
+}
+
+.models-provider-quota[data-quota-state="limited"] .models-quota-reset {
+  color: var(--color-error);
+  font-weight: 600;
+}
+
+.models-provider-quota[data-quota-state="reset"] .models-quota-reset {
+  color: var(--color-success);
+}
+
+.models-verify-feedback {
+  font-size: var(--text-xs);
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper);
+  color: var(--color-ink-2);
+  line-height: 1.4;
+}
+
+.models-verify-feedback.is-valid {
+  border-color: var(--color-success);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.models-verify-feedback.is-invalid {
+  border-color: var(--color-error);
+  background: var(--color-error-soft);
+  color: var(--color-error);
+}
+
+.models-context-caption {
+  font-size: 0.7rem;
+  color: var(--color-muted);
+}
+
 /* Cascada global táctil iOS/iPadOS (< 16px dispara auto-zoom en WebKit): unifica piso 16px junto a las hojas específicas */
 @media (pointer: coarse) {
   input,

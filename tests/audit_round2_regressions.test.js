@@ -1413,7 +1413,13 @@ describe("Ronda 2 — Parte 3: Editor, UI, CSS, A11y y PWA", () => {
       default: rootVars,
       dracula: { ...rootVars, ...extractBlock('[data-theme="dracula"]') },
       nord: { ...rootVars, ...extractBlock('[data-theme="nord"]') },
-      monokai: { ...rootVars, ...extractBlock('[data-theme="monokai"]') }
+      monokai: { ...rootVars, ...extractBlock('[data-theme="monokai"]') },
+      "tokyo-night": { ...rootVars, ...extractBlock('[data-theme="tokyo-night"]') },
+      "catppuccin-mocha": { ...rootVars, ...extractBlock('[data-theme="catppuccin-mocha"]') },
+      "gruvbox-dark": { ...rootVars, ...extractBlock('[data-theme="gruvbox-dark"]') },
+      "oled-midnight": { ...rootVars, ...extractBlock('[data-theme="oled-midnight"]') },
+      "studio-light": { ...rootVars, ...extractBlock('[data-theme="studio-light"]') },
+      "solarized-light": { ...rootVars, ...extractBlock('[data-theme="solarized-light"]') }
     };
 
     for (const [name, vars] of Object.entries(themes)) {

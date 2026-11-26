@@ -307,6 +307,23 @@ export function isTokenRejectedInSession(scope, rawToken) {
 }
 
 /**
+ * Elimina la huella de una credencial rechazada en la sesión para un alcance dado
+ * cuando el usuario solicita explícitamente re-verificar su clave (manteniendo intacto el lockout).
+ * @param {string} scope
+ * @param {string} [rawToken]
+ */
+export function clearRejectedTokenInSession(scope, rawToken = "") {
+  const set = rejectedHashesByScope.get(scope);
+  if (!set || set.size === 0) return;
+  const clean = String(rawToken || "").trim();
+  if (!clean) {
+    set.clear();
+    return;
+  }
+  set.delete(computeTokenFingerprint(scope, clean));
+}
+
+/**
  * Valida localmente formato, longitud mínima, ausencia de caracteres de control/espacios,
  * prefijo y entropía mínima ANTES de disparar cualquier petición HTTP.
  *

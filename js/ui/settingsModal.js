@@ -29,7 +29,10 @@ import {
   getApiKey,
   getSavedModel,
   getSavedProviderId,
-  getModelContextWindow
+  getModelContextWindow,
+  getProviderQuotaStatus,
+  validateApiKey,
+  fetchLiveFreeModels
 } from "../ai/providers.js";
 
 const THEME_STORAGE_KEY = "studio_theme";
@@ -81,6 +84,8 @@ export function initSettingsModal({
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = controller ? { signal: controller.signal } : undefined;
   let modelsRenderController = null;
+  let verifyController = null;
+  const verifyFeedbackByProvider = new Map();
   const dialog = document.getElementById("settings-dialog");
   const openBtn = document.getElementById("btn-open-settings");
   const closeBtn = document.getElementById("btn-close-settings");
@@ -214,6 +219,57 @@ export function initSettingsModal({
     renderActiveModelsList(usedTokens);
   }
 
+  function formatQuotaSummary(quota) {
+    if (!quota) {
+      return { state: "ready", main: "Cuota lista", reset: "" };
+    }
+    if (quota.state === "limited") {
+      return {
+        state: "limited",
+        main: "Límite temporal alcanzado (0% disponible)",
+        reset: quota.resetLabel || quota.resetCadence
+      };
+    }
+    if (quota.state === "active") {
+      const parts = [];
+      if (quota.limitRequests != null && quota.remainingRequests != null) {
+        parts.push(`${quota.remainingRequests.toLocaleString()} / ${quota.limitRequests.toLocaleString()} req`);
+      }
+      if (quota.limitTokens != null && quota.remainingTokens != null) {
+        parts.push(`${quota.remainingTokens.toLocaleString()} / ${quota.limitTokens.toLocaleString()} tok/min`);
+      }
+      const detail = parts.length > 0 ? `Cuota API en vivo: ${parts.join(" · ")}` : `Cuota API activa (${quota.availablePct}% libre)`;
+      return {
+        state: "active",
+        main: detail,
+        reset: quota.resetLabel || quota.resetCadence
+      };
+    }
+    if (quota.state === "reset") {
+      return {
+        state: "reset",
+        main: "Cuota restablecida · 100% disponible",
+        reset: quota.resetCadence
+      };
+    }
+    const orUsage = quota.openRouterUsage;
+    if (orUsage && (orUsage.limitRemaining != null || orUsage.usageDaily != null)) {
+      const parts = [];
+      if (orUsage.limitRemaining != null) parts.push(`Saldo: $${orUsage.limitRemaining}`);
+      if (orUsage.usageDaily != null) parts.push(`Uso hoy: $${orUsage.usageDaily}`);
+      return {
+        state: "active",
+        main: `Cuota OpenRouter: ${parts.join(" · ")}`,
+        reset: orUsage.limitReset ? `Restablecimiento: ${orUsage.limitReset}` : quota.resetCadence
+      };
+    }
+    return {
+      state: "ready",
+      main: "Cuota API disponible (sin límite activo)",
+      reset: quota.resetCadence
+    };
+  }
+
   function renderActiveModelsList(usedTokens = 0) {
     if (!modelsListEl) return;
     const activeProviderId = getSavedProviderId();
@@ -226,6 +282,9 @@ export function initSettingsModal({
         const isCurrentActive = p.id === activeProviderId;
         const savedModel = getSavedModel(p.id) || p.models?.[0]?.id || "Predeterminado";
         const maxTokens = getModelContextWindow(p.id, savedModel);
+        const quota = hasKey ? getProviderQuotaStatus(p.id) : null;
+        const quotaInfo = hasKey ? formatQuotaSummary(quota) : null;
+        const verifyInfo = verifyFeedbackByProvider.get(p.id) || null;
 
         let progressPct = 0;
         let meterState = "inactive";
@@ -238,14 +297,29 @@ export function initSettingsModal({
             ? Math.max(0, Math.min(100, Math.round((remaining / maxTokens) * 100)))
             : 100;
           meterState = progressPct > 40 ? "good" : progressPct > 15 ? "warning" : "low";
-          detailText = `~${usedTokens.toLocaleString()} / ${maxTokens.toLocaleString()} tokens (${progressPct}% libre)`;
+          detailText = `Contexto abierto: ~${usedTokens.toLocaleString()} / ${maxTokens.toLocaleString()} tokens (${progressPct}% libre)`;
           remainingText = `${remaining.toLocaleString()} tokens libres`;
         } else {
           progressPct = 0;
           meterState = "inactive";
-          detailText = `Capacidad: ${maxTokens.toLocaleString()} tokens`;
+          detailText = `Capacidad de contexto: ${maxTokens.toLocaleString()} tokens`;
           remainingText = "Sin API key";
         }
+
+        const quotaHtml = hasKey && quotaInfo
+          ? `
+          <div class="models-provider-quota" data-quota-state="${escapeHtml(quotaInfo.state)}">
+            <span class="models-quota-main">${escapeHtml(quotaInfo.main)}</span>
+            ${quotaInfo.reset ? `<span class="models-quota-reset">${escapeHtml(quotaInfo.reset)}</span>` : ""}
+          </div>`
+          : "";
+
+        const verifyHtml = hasKey && verifyInfo
+          ? `
+          <div class="models-verify-feedback ${verifyInfo.status === "valid" ? "is-valid" : verifyInfo.status === "invalid" || verifyInfo.status === "locked" ? "is-invalid" : ""}" role="status">
+            ${escapeHtml(verifyInfo.message)}
+          </div>`
+          : "";
 
         return `
         <div class="models-provider-item ${isCurrentActive ? "is-active-provider" : ""}" role="listitem">
@@ -257,14 +331,21 @@ export function initSettingsModal({
                 ${hasKey ? "Conectado" : "Sin API key"}
               </span>
             </div>
-            <button
-              type="button"
-              class="btn ${isCurrentActive ? "btn-secondary" : "btn-ghost"} btn-sm btn-provider-action"
-              data-provider-id="${escapeHtml(p.id)}"
-              title="${hasKey ? (isCurrentActive ? "Proveedor actualmente seleccionado en el chat" : "Activar este proveedor en el chat") : "Configurar API key"}"
-            >
-              ${hasKey ? (isCurrentActive ? "Activo ✓" : "Usar en chat") : "Configurar"}
-            </button>
+            <div class="models-provider-actions">
+              ${
+                hasKey
+                  ? `<button type="button" class="btn btn-ghost btn-sm btn-provider-verify" data-verify-provider="${escapeHtml(p.id)}" title="Comprobar validez de la API key y actualizar estado de cuota">${verifyInfo?.status === "checking" ? "Verificando…" : "Verificar"}</button>`
+                  : ""
+              }
+              <button
+                type="button"
+                class="btn ${isCurrentActive ? "btn-secondary" : "btn-ghost"} btn-sm btn-provider-action"
+                data-provider-id="${escapeHtml(p.id)}"
+                title="${hasKey ? (isCurrentActive ? "Proveedor actualmente seleccionado en el chat" : "Activar este proveedor en el chat") : "Configurar API key"}"
+              >
+                ${hasKey ? (isCurrentActive ? "Activo ✓" : "Usar en chat") : "Configurar"}
+              </button>
+            </div>
           </div>
 
           <div class="models-provider-meta">
@@ -272,7 +353,11 @@ export function initSettingsModal({
             <span class="models-provider-hint">${escapeHtml(p.freeQuota || p.helpText || "")}</span>
           </div>
 
+          ${quotaHtml}
+          ${verifyHtml}
+
           <div class="models-provider-meter">
+            <span class="models-context-caption">Ventana de contexto del modelo (archivos abiertos en el editor)</span>
             <div class="models-meter-track" role="progressbar" aria-label="Contexto disponible en ${escapeHtml(p.name)}" aria-valuenow="${progressPct}" aria-valuemin="0" aria-valuemax="100">
               <div class="models-meter-fill" style="--progress-val: ${progressPct};" data-state="${meterState}"></div>
             </div>
@@ -289,6 +374,52 @@ export function initSettingsModal({
     modelsRenderController?.abort();
     modelsRenderController = typeof AbortController === "function" ? new AbortController() : null;
     const renderOpts = modelsRenderController ? { signal: modelsRenderController.signal } : undefined;
+
+    const verifyButtons = modelsListEl.querySelectorAll(".btn-provider-verify");
+    if (verifyButtons && verifyButtons.length > 0) {
+      verifyButtons.forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const pid = btn.dataset?.verifyProvider || btn.getAttribute?.("data-verify-provider");
+          if (!pid) return;
+          const key = getApiKey(pid);
+          if (!key) return;
+          verifyController?.abort();
+          const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+          verifyController = ctrl;
+          verifyFeedbackByProvider.set(pid, {
+            status: "checking",
+            message: "Verificando clave y estado de cuota en vivo…"
+          });
+          refreshTokensMeter();
+          try {
+            const res = await validateApiKey(pid, key, ctrl?.signal, { forceRevalidate: true });
+            if (verifyController !== ctrl) return;
+            verifyFeedbackByProvider.set(pid, {
+              status: res.status,
+              message: res.message
+            });
+            if (res.status === "valid" && AI_PROVIDERS[pid]?.supportsLiveModels) {
+              try {
+                await fetchLiveFreeModels(pid, key, ctrl?.signal, { trackAuthFailure: false });
+              } catch {
+                // Sincronización de modelos best-effort
+              }
+            }
+          } catch (err) {
+            if (verifyController !== ctrl) return;
+            verifyFeedbackByProvider.set(pid, {
+              status: "unknown",
+              message: formatSafeErrorMessage(err, [key], "No se pudo verificar la clave en este momento.")
+            });
+          } finally {
+            if (verifyController === ctrl) {
+              verifyController = null;
+            }
+            refreshTokensMeter();
+          }
+        }, renderOpts);
+      });
+    }
 
     const buttons = modelsListEl.querySelectorAll(".btn-provider-action");
     if (buttons && buttons.length > 0) {
@@ -673,12 +804,28 @@ export function initSettingsModal({
     renderShortcutsList((e?.target ? e.target.value : shortcutsFilter?.value) || "");
   }, listenOpts);
 
+  window?.addEventListener?.("studio-quota-updated", () => {
+    if (dialog?.open) {
+      refreshTokensMeter();
+    }
+  }, listenOpts);
+
+  window?.addEventListener?.("studio-credentials-updated", () => {
+    verifyFeedbackByProvider.clear();
+    if (dialog?.open) {
+      refreshTokensMeter();
+    }
+  }, listenOpts);
+
   return {
     open,
     close,
     syncControls: syncControlsWithState,
     destroy() {
       if (vaultPassphraseInput) vaultPassphraseInput.value = "";
+      verifyController?.abort();
+      verifyController = null;
+      verifyFeedbackByProvider.clear();
       modelsRenderController?.abort();
       controller?.abort();
     }

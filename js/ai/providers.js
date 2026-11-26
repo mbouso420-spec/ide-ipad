@@ -3,6 +3,7 @@ import {
   AuthLockoutError,
   assertNotLockedOut,
   checkAuthLockout,
+  clearRejectedTokenInSession,
   computeTokenFingerprint,
   CredentialFormatError,
   formatRemainingCooldown,
@@ -24,6 +25,7 @@ const STORAGE_MODE_KEY = "ide.ai.storageMode";
 const ACTIVE_PROVIDER_KEY = "ide.ai.provider";
 const CUSTOM_MODEL_PREFIX = "ide.ai.model.";
 const KEY_PREFIX = "ide.ai.key.";
+const RATE_LIMIT_PREFIX = "ide.ai.rateLimit.";
 const GH_TOKEN_STORAGE_KEY = "ide.github.pat";
 const GH_REPOS_CACHE_KEY = "ide.github.reposCache";
 const GH_USER_CACHE_KEY = "ide.github.userLogin";
@@ -93,11 +95,12 @@ export const AI_PROVIDERS = {
     helpText: "Sincroniza automáticamente los modelos Flash gratuitos activos en tu cuenta y reintenta si hay alta demanda.",
     contextWindow: 1000000,
     freeQuota: "Cuota gratuita por proyecto (Google AI Studio)",
+    resetCadence: "Límite por minuto (RPM/TPM) cada 60 s · cuota diaria (RPD) a medianoche PT",
     models: [
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Recomendado, cuota gratuita)", contextWindow: 1000000 },
-      { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash (Estable, cuota gratuita)", contextWindow: 1000000 },
-      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite (Rápido, menor latencia)", contextWindow: 1000000 },
-      { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite (Ligero, cuota amplia)", contextWindow: 1000000 }
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Estable, cuota gratuita)", contextWindow: 1000000 },
+      { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite (Rápido, cuota amplia)", contextWindow: 1000000 },
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Última generación)", contextWindow: 1000000 },
+      { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite (Ligero, menor latencia)", contextWindow: 1000000 }
     ]
   },
   groq: {
@@ -110,6 +113,7 @@ export const AI_PROVIDERS = {
     helpText: "100% gratis sin tarjeta en console.groq.com/keys. Incluye GPT-OSS 120B, Llama 3.3 70B y Qwen 3.8.",
     contextWindow: 128000,
     freeQuota: "30 req/min · Modelos abiertos de producción ultrarrápidos",
+    resetCadence: "Tokens/min (TPM) cada 60 s · cuota diaria (RPD/TPD) cada 24 h (en vivo)",
     models: [
       { id: "openai/gpt-oss-120b", label: "OpenAI GPT-OSS 120B (Gratis y ultrarrápido)", contextWindow: 128000 },
       { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B Versatile (Potente y gratuito)", contextWindow: 128000 },
@@ -128,6 +132,7 @@ export const AI_PROVIDERS = {
     helpText: "Gratis sin tarjeta en openrouter.ai/keys. El modo Auto-Router elige siempre un modelo :free activo.",
     contextWindow: 16000,
     freeQuota: "20 req/min · Modelos :free rotativos sin tarjeta",
+    resetCadence: "20 req/min · cuota diaria de modelos :free a las 00:00 UTC",
     models: [
       { id: "openrouter/free", label: "Auto-Router Gratis (Elige un modelo :free activo)", contextWindow: 16000 },
       { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "NVIDIA Nemotron 3 Ultra (:free)", contextWindow: 32000 },
@@ -146,6 +151,7 @@ export const AI_PROVIDERS = {
     helpText: "Gratis activando el plan Experiment (sin tarjeta) en console.mistral.ai.",
     contextWindow: 32000,
     freeQuota: "1 req/seg · Plan Experiment gratis",
+    resetCadence: "1 req/seg · cuota mensual del plan Experiment",
     models: [
       { id: "codestral-latest", label: "Codestral (Especialista en código)", contextWindow: 32000 },
       { id: "devstral-small-latest", label: "Devstral Small (Agente de programación)", contextWindow: 32000 },
@@ -317,6 +323,7 @@ export function saveApiKey(providerId, apiKey) {
   }
   const trimmed = raw.trim();
   liveSyncedByProvider.delete(providerId);
+  clearProviderQuotaStatus(providerId);
   if (providerId !== "openrouter") {
     liveModelsByProvider.delete(providerId);
   }
@@ -546,6 +553,406 @@ export function saveModel(providerId, modelId) {
   }
 }
 
+const MAX_TRACKED_RESET_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
+
+function notifyQuotaUpdated(providerId) {
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+  try {
+    const evt =
+      typeof CustomEvent === "function"
+        ? new CustomEvent("studio-quota-updated", { detail: { providerId } })
+        : { type: "studio-quota-updated", detail: { providerId } };
+    window.dispatchEvent(evt);
+  } catch {
+    // Entorno sin soporte completo de eventos DOM
+  }
+}
+
+/**
+ * Parsea encabezados de tiempo de restablecimiento de cuota (`x-ratelimit-reset-*` estilo Groq/OpenAI
+ * como "14h23m12s", "2m59.56s", "7.66s", "500ms", segundos numéricos `retry-after`, o fecha HTTP/ISO)
+ * devolviendo milisegundos restantes (> 0) o 0 si no es válido.
+ * @param {string | number | null | undefined} rawValue
+ * @param {number} [nowMs=Date.now()]
+ * @returns {number}
+ */
+export function parseRateLimitResetDurationMs(rawValue, nowMs = Date.now()) {
+  if (rawValue == null) return 0;
+  const raw = String(rawValue).trim();
+  if (!raw) return 0;
+
+  if (/^\d+(?:\.\d+)?$/.test(raw)) {
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    // Epoch en segundos (Unix timestamp futuro > 1e9) vs duración en segundos
+    if (num > 1_000_000_000) {
+      const targetMs = num > 1_000_000_000_000 ? num : num * 1000;
+      const diff = targetMs - nowMs;
+      return diff > 0 ? Math.min(diff, MAX_TRACKED_RESET_WINDOW_MS) : 0;
+    }
+    return Math.min(Math.round(num * 1000), MAX_TRACKED_RESET_WINDOW_MS);
+  }
+
+  let totalMs = 0;
+  let matchedDuration = false;
+  const tokenRe = /(\d+(?:\.\d+)?)(ms|d|h|m|s)/gi;
+  let m;
+  let consumed = "";
+  while ((m = tokenRe.exec(raw)) !== null) {
+    matchedDuration = true;
+    consumed += m[0];
+    const val = Number(m[1]);
+    const unit = m[2].toLowerCase();
+    if (!Number.isFinite(val) || val < 0) continue;
+    if (unit === "ms") totalMs += val;
+    else if (unit === "s") totalMs += val * 1000;
+    else if (unit === "m") totalMs += val * 60_000;
+    else if (unit === "h") totalMs += val * 3_600_000;
+    else if (unit === "d") totalMs += val * 86_400_000;
+  }
+  if (matchedDuration && consumed.length === raw.replace(/\s+/g, "").length) {
+    return totalMs > 0 ? Math.min(Math.round(totalMs), MAX_TRACKED_RESET_WINDOW_MS) : 0;
+  }
+
+  const parsedDate = Date.parse(raw);
+  if (Number.isFinite(parsedDate)) {
+    const diff = parsedDate - nowMs;
+    return diff > 0 ? Math.min(diff, MAX_TRACKED_RESET_WINDOW_MS) : 0;
+  }
+  return 0;
+}
+
+function readHeaderSafe(headers, name) {
+  if (!headers) return null;
+  if (typeof headers.get === "function") {
+    return headers.get(name);
+  }
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) return v;
+  }
+  return null;
+}
+
+function parseNonNegInt(val) {
+  if (val == null || String(val).trim() === "") return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
+
+function readRawQuotaRecord(providerId) {
+  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return null;
+  try {
+    const raw = getStorageArea("localStorage")?.getItem(`${RATE_LIMIT_PREFIX}${providerId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRawQuotaRecord(providerId, record) {
+  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return;
+  try {
+    const local = getStorageArea("localStorage");
+    if (!local) return;
+    if (!record) {
+      local.removeItem(`${RATE_LIMIT_PREFIX}${providerId}`);
+    } else {
+      local.setItem(`${RATE_LIMIT_PREFIX}${providerId}`, JSON.stringify(record));
+    }
+  } catch {
+    // Entorno restringido
+  }
+}
+
+export function clearProviderQuotaStatus(providerId) {
+  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return;
+  writeRawQuotaRecord(providerId, null);
+  notifyQuotaUpdated(providerId);
+}
+
+/**
+ * Registra cabeceras reales de rate-limit (`x-ratelimit-*`, `retry-after`) o datos de OpenRouter `/key`
+ * para mostrar consumo real y fecha exacta de restablecimiento automático en Configuración → Modelos.
+ */
+export function recordProviderRateLimitFromResponse(providerId, res, openRouterKeyData = null, nowMs = Date.now()) {
+  if (!Object.hasOwn(AI_PROVIDERS, providerId) || !res) return null;
+
+  const headers = res.headers;
+  const limitReq = parseNonNegInt(readHeaderSafe(headers, "x-ratelimit-limit-requests"));
+  const remReq = parseNonNegInt(readHeaderSafe(headers, "x-ratelimit-remaining-requests"));
+  const resetReqMs = parseRateLimitResetDurationMs(readHeaderSafe(headers, "x-ratelimit-reset-requests"), nowMs);
+
+  const limitTok = parseNonNegInt(readHeaderSafe(headers, "x-ratelimit-limit-tokens"));
+  const remTok = parseNonNegInt(readHeaderSafe(headers, "x-ratelimit-remaining-tokens"));
+  const resetTokMs = parseRateLimitResetDurationMs(readHeaderSafe(headers, "x-ratelimit-reset-tokens"), nowMs);
+
+  const retryAfterMs = parseRateLimitResetDurationMs(readHeaderSafe(headers, "retry-after"), nowMs);
+
+  const orData = openRouterKeyData?.data && typeof openRouterKeyData.data === "object" ? openRouterKeyData.data : null;
+  const hasOrUsage =
+    orData &&
+    (typeof orData.usage_daily === "number" ||
+      typeof orData.limit === "number" ||
+      typeof orData.limit_remaining === "number");
+
+  const hasRateHeaders =
+    limitReq !== null ||
+    remReq !== null ||
+    resetReqMs > 0 ||
+    limitTok !== null ||
+    remTok !== null ||
+    resetTokMs > 0 ||
+    retryAfterMs > 0 ||
+    res.status === 429;
+
+  if (!hasRateHeaders && !hasOrUsage) {
+    return null;
+  }
+
+  const prev = readRawQuotaRecord(providerId) || {};
+  const next = { ...prev, updatedAt: nowMs };
+
+  if (limitReq !== null) next.limitRequests = limitReq;
+  if (remReq !== null) next.remainingRequests = remReq;
+  if (resetReqMs > 0) {
+    next.resetRequestsAt = nowMs + resetReqMs;
+  } else if (remReq !== null && limitReq !== null && remReq < limitReq && !next.resetRequestsAt) {
+    // Groq RPD por defecto se restablece en 24h si no vino cabecera de reset
+    next.resetRequestsAt = nowMs + 24 * 3_600_000;
+  }
+
+  if (limitTok !== null) next.limitTokens = limitTok;
+  if (remTok !== null) next.remainingTokens = remTok;
+  if (resetTokMs > 0) {
+    next.resetTokensAt = nowMs + resetTokMs;
+  } else if (remTok !== null && limitTok !== null && remTok < limitTok && !next.resetTokensAt) {
+    next.resetTokensAt = nowMs + 60_000;
+  }
+
+  if (res.status === 429) {
+    const fallbackMs = retryAfterMs || resetTokMs || resetReqMs || 60_000;
+    next.retryAfterAt = nowMs + fallbackMs;
+  } else if (retryAfterMs > 0) {
+    next.retryAfterAt = nowMs + retryAfterMs;
+  } else if (res.ok && next.retryAfterAt && next.retryAfterAt <= nowMs) {
+    delete next.retryAfterAt;
+  }
+
+  if (hasOrUsage) {
+    next.openRouterUsage = {
+      limit: typeof orData.limit === "number" ? orData.limit : null,
+      limitRemaining: typeof orData.limit_remaining === "number" ? orData.limit_remaining : null,
+      usageDaily: typeof orData.usage_daily === "number" ? orData.usage_daily : null,
+      limitReset: typeof orData.limit_reset === "string" ? orData.limit_reset : null
+    };
+  }
+
+  writeRawQuotaRecord(providerId, next);
+  notifyQuotaUpdated(providerId);
+  return next;
+}
+
+/**
+ * Formatea una marca temporal de restablecimiento de cuota en texto legible en español
+ * con hora local exacta y cuenta regresiva.
+ * @param {number} resetAt
+ * @param {number} [nowMs=Date.now()]
+ * @returns {string}
+ */
+export function formatQuotaResetLabel(resetAt, nowMs = Date.now()) {
+  if (!Number.isFinite(resetAt) || resetAt <= 0) return "";
+  const remainingMs = resetAt - nowMs;
+  if (remainingMs <= 0) {
+    return "Cuota restablecida";
+  }
+
+  const totalSec = Math.ceil(remainingMs / 1000);
+  if (totalSec < 60) {
+    return `Se restablece en ${totalSec} s`;
+  }
+
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.ceil((totalSec % 3600) / 60);
+  const countdown = hours > 0 ? (mins > 0 ? `${hours} h ${mins} min` : `${hours} h`) : `${mins} min`;
+
+  try {
+    const nowDate = new Date(nowMs);
+    const resetDate = new Date(resetAt);
+    const timeStr = resetDate.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+    const sameDay =
+      nowDate.getFullYear() === resetDate.getFullYear() &&
+      nowDate.getMonth() === resetDate.getMonth() &&
+      nowDate.getDate() === resetDate.getDate();
+    if (sameDay) {
+      return `Se restablece hoy a las ${timeStr} (en ${countdown})`;
+    }
+    const tomorrow = new Date(nowMs + 86_400_000);
+    const isTomorrow =
+      tomorrow.getFullYear() === resetDate.getFullYear() &&
+      tomorrow.getMonth() === resetDate.getMonth() &&
+      tomorrow.getDate() === resetDate.getDate();
+    if (isTomorrow) {
+      return `Se restablece mañana a las ${timeStr} (en ${countdown})`;
+    }
+    const dateStr = resetDate.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" });
+    return `Se restablece el ${dateStr} a las ${timeStr} (en ${countdown})`;
+  } catch {
+    return `Se restablece en ${countdown}`;
+  }
+}
+
+/**
+ * Devuelve el estado vigente de cuota de API de un proveedor, expirando y restableciendo
+ * automáticamente cualquier ventana cuyo horario de reset ya pasó (`nowMs >= resetAt`).
+ * @param {string} providerId
+ * @param {number} [nowMs=Date.now()]
+ */
+export function getProviderQuotaStatus(providerId, nowMs = Date.now()) {
+  const provider = Object.hasOwn(AI_PROVIDERS, providerId) ? AI_PROVIDERS[providerId] : null;
+  const resetCadence = provider?.resetCadence || provider?.freeQuota || "";
+  const rec = readRawQuotaRecord(providerId);
+
+  if (!rec) {
+    return {
+      providerId,
+      state: "ready",
+      availablePct: 100,
+      remainingRequests: null,
+      limitRequests: null,
+      resetRequestsAt: null,
+      remainingTokens: null,
+      limitTokens: null,
+      resetTokensAt: null,
+      retryAfterAt: null,
+      resetAt: null,
+      remainingMs: 0,
+      resetLabel: "",
+      resetCadence,
+      openRouterUsage: null,
+      updatedAt: 0,
+      lastResetAt: null
+    };
+  }
+
+  let mutated = false;
+  let lastResetAt = null;
+  const clean = { ...rec };
+
+  if (clean.retryAfterAt && clean.retryAfterAt <= nowMs) {
+    lastResetAt = Math.max(lastResetAt || 0, clean.retryAfterAt);
+    delete clean.retryAfterAt;
+    mutated = true;
+  }
+  if (clean.resetTokensAt && clean.resetTokensAt <= nowMs) {
+    lastResetAt = Math.max(lastResetAt || 0, clean.resetTokensAt);
+    delete clean.resetTokensAt;
+    delete clean.remainingTokens;
+    delete clean.limitTokens;
+    mutated = true;
+  }
+  if (clean.resetRequestsAt && clean.resetRequestsAt <= nowMs) {
+    lastResetAt = Math.max(lastResetAt || 0, clean.resetRequestsAt);
+    delete clean.resetRequestsAt;
+    delete clean.remainingRequests;
+    delete clean.limitRequests;
+    mutated = true;
+  }
+
+  const hasActiveWindow = Boolean(
+    clean.retryAfterAt ||
+      clean.resetTokensAt ||
+      clean.resetRequestsAt ||
+      clean.remainingTokens != null ||
+      clean.remainingRequests != null
+  );
+
+  if (mutated) {
+    if (!hasActiveWindow && !clean.openRouterUsage) {
+      writeRawQuotaRecord(providerId, null);
+    } else {
+      writeRawQuotaRecord(providerId, clean);
+    }
+  }
+
+  if (!hasActiveWindow) {
+    return {
+      providerId,
+      state: lastResetAt ? "reset" : "ready",
+      availablePct: 100,
+      remainingRequests: null,
+      limitRequests: null,
+      resetRequestsAt: null,
+      remainingTokens: null,
+      limitTokens: null,
+      resetTokensAt: null,
+      retryAfterAt: null,
+      resetAt: null,
+      remainingMs: 0,
+      resetLabel: lastResetAt ? "Cuota restablecida" : "",
+      resetCadence,
+      openRouterUsage: clean.openRouterUsage || null,
+      updatedAt: clean.updatedAt || 0,
+      lastResetAt
+    };
+  }
+
+  const isLimited = Boolean(
+    (clean.retryAfterAt && clean.retryAfterAt > nowMs) ||
+      (clean.limitTokens > 0 && clean.remainingTokens === 0) ||
+      (clean.limitRequests > 0 && clean.remainingRequests === 0)
+  );
+
+  // Elegir el próximo reset relevante (si está limitado, el que bloquea; si no, el más cercano activo)
+  let governingResetAt = null;
+  if (clean.retryAfterAt && clean.retryAfterAt > nowMs) {
+    governingResetAt = clean.retryAfterAt;
+  } else if (clean.limitTokens > 0 && clean.remainingTokens === 0 && clean.resetTokensAt > nowMs) {
+    governingResetAt = clean.resetTokensAt;
+  } else if (clean.limitRequests > 0 && clean.remainingRequests === 0 && clean.resetRequestsAt > nowMs) {
+    governingResetAt = clean.resetRequestsAt;
+  } else {
+    const candidates = [clean.resetTokensAt, clean.resetRequestsAt].filter(
+      (ts) => Number.isFinite(ts) && ts > nowMs
+    );
+    if (candidates.length > 0) {
+      governingResetAt = Math.min(...candidates);
+    }
+  }
+
+  const pctCandidates = [];
+  if (clean.limitTokens > 0 && clean.remainingTokens != null) {
+    pctCandidates.push(Math.max(0, Math.min(100, Math.round((clean.remainingTokens / clean.limitTokens) * 100))));
+  }
+  if (clean.limitRequests > 0 && clean.remainingRequests != null) {
+    pctCandidates.push(Math.max(0, Math.min(100, Math.round((clean.remainingRequests / clean.limitRequests) * 100))));
+  }
+  const availablePct = isLimited ? 0 : pctCandidates.length > 0 ? Math.min(...pctCandidates) : 100;
+  const remainingMs = governingResetAt ? Math.max(0, governingResetAt - nowMs) : 0;
+
+  return {
+    providerId,
+    state: isLimited ? "limited" : "active",
+    availablePct,
+    remainingRequests: clean.remainingRequests ?? null,
+    limitRequests: clean.limitRequests ?? null,
+    resetRequestsAt: clean.resetRequestsAt ?? null,
+    remainingTokens: clean.remainingTokens ?? null,
+    limitTokens: clean.limitTokens ?? null,
+    resetTokensAt: clean.resetTokensAt ?? null,
+    retryAfterAt: clean.retryAfterAt ?? null,
+    resetAt: governingResetAt,
+    remainingMs,
+    resetLabel: governingResetAt ? formatQuotaResetLabel(governingResetAt, nowMs) : "",
+    resetCadence,
+    openRouterUsage: clean.openRouterUsage || null,
+    updatedAt: clean.updatedAt || 0,
+    lastResetAt
+  };
+}
+
 /**
  * Consulta en vivo los modelos gratuitos vigentes directamente desde el servidor del proveedor.
  */
@@ -561,9 +968,9 @@ const KEY_CHECK_ENDPOINTS = {
  * Comprueba una API Key con UNA consulta liviana al proveedor oficial (no consume cuota de generación).
  * Respuestas verificadas contra las APIs reales: Gemini responde 400 "API key not valid";
  * Groq, Mistral y OpenRouter responden 401 ante una clave inválida.
- * @returns {Promise<{ status: "valid" | "invalid" | "offline" | "unknown", message: string }>}
+ * @returns {Promise<{ status: "valid" | "invalid" | "offline" | "unknown" | "locked", message: string }>}
  */
-export async function validateApiKey(providerId, apiKey, signal) {
+export async function validateApiKey(providerId, apiKey, signal, { forceRevalidate = false } = {}) {
   const scope = aiScope(providerId);
   const check = Object.hasOwn(KEY_CHECK_ENDPOINTS, providerId) ? KEY_CHECK_ENDPOINTS[providerId] : null;
   const label = providerLabel(providerId);
@@ -583,11 +990,15 @@ export async function validateApiKey(providerId, apiKey, signal) {
   }
   const cleanKey = fmt.clean;
 
+  if (forceRevalidate) {
+    clearRejectedTokenInSession(scope, cleanKey);
+  }
+
   if (isTokenRejectedInSession(scope, cleanKey)) {
     return {
       status: "invalid",
       rejectedInSession: true,
-      message: `Esta clave de ${label} ya fue rechazada en esta sesión. Probá con otra clave.`
+      message: `Esta clave de ${label} ya fue rechazada en esta sesión. Probá con otra clave o tocá "Verificar" para reintentar.`
     };
   }
 
@@ -620,9 +1031,26 @@ export async function validateApiKey(providerId, apiKey, signal) {
 
     if (res.ok || res.status === 429) {
       // 429 = la clave fue reconocida pero llegó al límite momentáneo de consultas.
-      res.body?.cancel?.().catch(() => {});
+      let openRouterKeyData = null;
+      if (res.ok && providerId === "openrouter") {
+        try {
+          openRouterKeyData = await res.json();
+        } catch {
+          // Cuerpo no JSON
+        }
+      } else {
+        res.body?.cancel?.().catch(() => {});
+      }
+      recordProviderRateLimitFromResponse(providerId, res, openRouterKeyData);
       recordAuthSuccess(scope);
-      return { status: "valid", message: `Clave de ${label} verificada.` };
+      const quotaNow = getProviderQuotaStatus(providerId);
+      const suffix = res.status === 429 && quotaNow.resetLabel ? ` (${quotaNow.resetLabel})` : "";
+      return {
+        status: "valid",
+        rateLimited: res.status === 429,
+        quota: quotaNow,
+        message: `Clave de ${label} verificada.${suffix}`
+      };
     }
 
     let detail = "";
@@ -643,16 +1071,22 @@ export async function validateApiKey(providerId, apiKey, signal) {
     if (keyRejected) {
       markTokenRejectedInSession(scope, cleanKey);
       const failure = recordAuthFailure(scope);
+      const safeDetail = detail
+        ? redactSensitiveTokens(detail.replace(/\s+/g, " ").trim().slice(0, 160), [cleanKey])
+        : "";
+      const detailPart = safeDetail ? ` Motivo del servidor: ${safeDetail}` : "";
       if (failure.locked) {
         return {
           status: "locked",
           remainingMs: failure.remainingMs,
-          message: `${label} rechazó la clave. Bloqueo temporal activado (${formatRemainingCooldown(failure.remainingMs)}) tras múltiples intentos fallidos.`
+          message: `${label} rechazó la clave. Bloqueo temporal activado (${formatRemainingCooldown(failure.remainingMs)}) tras múltiples intentos fallidos.${detailPart}`
         };
       }
       return {
         status: "invalid",
-        message: `${label} rechazó la clave. Revisá que la hayas copiado completa o generá una nueva.`
+        serverDetail: safeDetail,
+        httpStatus: res.status,
+        message: `${label} rechazó la clave.${detailPart} Revisá que esté activa en tu consola o generá una nueva.`
       };
     }
     return { status: "unknown", message: `No se pudo verificar la clave de ${label} (respuesta ${res.status}).` };
@@ -1346,10 +1780,15 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
     }
 
     if (!res.ok) {
+      if (res.status === 429) {
+        recordProviderRateLimitFromResponse("gemini", res);
+      }
       const errMsg = await extractApiError(res, `Gemini (${cleanModel})`, apiKey);
+      const isNonKey403 =
+        res.status === 403 && /location|country|region|billing|tier|quota/i.test(errMsg) && !/api key|api_key|apikey/i.test(errMsg);
       const keyInvalid =
         res.status === 401 ||
-        res.status === 403 ||
+        (res.status === 403 && !isNonKey403) ||
         (res.status === 400 && /api key|api_key|apikey/i.test(errMsg));
       if (keyInvalid) {
         const scope = aiScope("gemini");
@@ -1358,9 +1797,11 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
       }
       const err = new Error(errMsg);
       err.httpStatus = res.status;
+      if (isNonKey403) err.nonKeyForbidden = true;
       throw err;
     }
 
+    recordProviderRateLimitFromResponse("gemini", res);
     recordAuthSuccess(aiScope("gemini"));
 
     await consumeSseStream(
@@ -1431,6 +1872,9 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
     }
 
     if (!res.ok) {
+      if (res.status === 429) {
+        recordProviderRateLimitFromResponse(providerId, res);
+      }
       const errMsg = await extractApiError(res, `${AI_PROVIDERS[providerId]?.name || providerId} (${model})`, apiKey);
       if (res.status === 401 || res.status === 403) {
         const scope = aiScope(providerId);
@@ -1442,6 +1886,7 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
       throw err;
     }
 
+    recordProviderRateLimitFromResponse(providerId, res);
     recordAuthSuccess(aiScope(providerId));
 
     await consumeSseStream(

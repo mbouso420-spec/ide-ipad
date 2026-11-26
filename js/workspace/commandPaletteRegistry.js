@@ -199,6 +199,78 @@ export function createCommandPaletteCommands({
       }
     },
     {
+      id: "theme-tokyo-night",
+      title: "Tema: Tokyo Night (Índigo Neón)",
+      category: "Tema",
+      icon: "sparkles",
+      shortcut: "",
+      run: () => {
+        document.documentElement.dataset.theme = "tokyo-night";
+        saveStoredValue(themeStorageKey, "tokyo-night");
+        getSettingsModal()?.syncControls?.();
+      }
+    },
+    {
+      id: "theme-catppuccin-mocha",
+      title: "Tema: Catppuccin Mocha (Lavanda Suave)",
+      category: "Tema",
+      icon: "sparkles",
+      shortcut: "",
+      run: () => {
+        document.documentElement.dataset.theme = "catppuccin-mocha";
+        saveStoredValue(themeStorageKey, "catppuccin-mocha");
+        getSettingsModal()?.syncControls?.();
+      }
+    },
+    {
+      id: "theme-gruvbox-dark",
+      title: "Tema: Gruvbox Dark (Ámbar Retro)",
+      category: "Tema",
+      icon: "sparkles",
+      shortcut: "",
+      run: () => {
+        document.documentElement.dataset.theme = "gruvbox-dark";
+        saveStoredValue(themeStorageKey, "gruvbox-dark");
+        getSettingsModal()?.syncControls?.();
+      }
+    },
+    {
+      id: "theme-oled-midnight",
+      title: "Tema: OLED Negro Puro (Ahorro Batería)",
+      category: "Tema",
+      icon: "sparkles",
+      shortcut: "",
+      run: () => {
+        document.documentElement.dataset.theme = "oled-midnight";
+        saveStoredValue(themeStorageKey, "oled-midnight");
+        getSettingsModal()?.syncControls?.();
+      }
+    },
+    {
+      id: "theme-studio-light",
+      title: "Tema: Studio Light (Claro Minimalista)",
+      category: "Tema",
+      icon: "sparkles",
+      shortcut: "",
+      run: () => {
+        document.documentElement.dataset.theme = "studio-light";
+        saveStoredValue(themeStorageKey, "studio-light");
+        getSettingsModal()?.syncControls?.();
+      }
+    },
+    {
+      id: "theme-solarized-light",
+      title: "Tema: Solarized Light (Papel Cálido)",
+      category: "Tema",
+      icon: "sparkles",
+      shortcut: "",
+      run: () => {
+        document.documentElement.dataset.theme = "solarized-light";
+        saveStoredValue(themeStorageKey, "solarized-light");
+        getSettingsModal()?.syncControls?.();
+      }
+    },
+    {
       id: "clear-chat",
       title: "Asistente IA: Limpiar conversación",
       category: "Asistente",

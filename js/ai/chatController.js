@@ -446,7 +446,11 @@ export function initChatController({
         const rawMessage =
           error instanceof Error ? error.message : "Error de red al conectar con el proveedor gratuito.";
         const message = redactSensitiveTokens(rawMessage, [apiKey]);
-        if (error instanceof AuthLockoutError || error?.httpStatus === 401 || error?.httpStatus === 403) {
+        if (
+          error instanceof AuthLockoutError ||
+          error?.httpStatus === 401 ||
+          (error?.httpStatus === 403 && !error?.nonKeyForbidden)
+        ) {
           settingsPanel.recordStreamAuthError(streamProviderId, apiKey, message, isVisible());
         }
         if (assistantEntry.content.trim()) {

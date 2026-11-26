@@ -1023,10 +1023,20 @@
             <div class="setting-field">
               <label for="select-theme" class="setting-label">Tema visual de la interfaz</label>
               <select id="select-theme" class="field-control">
-                <option value="default">Studio Dark (Cobalto Neutro)</option>
-                <option value="dracula">Dracula (Púrpura y Rosa)</option>
-                <option value="nord">Nord (Polar Ártico)</option>
-                <option value="monokai">Monokai (Cálido Clásico)</option>
+                <optgroup label="Temas Oscuros">
+                  <option value="default">Studio Dark (Cobalto Neutro)</option>
+                  <option value="dracula">Dracula (Púrpura y Rosa)</option>
+                  <option value="nord">Nord (Polar Ártico)</option>
+                  <option value="monokai">Monokai (Cálido Clásico)</option>
+                  <option value="tokyo-night">Tokyo Night (Índigo Neón)</option>
+                  <option value="catppuccin-mocha">Catppuccin Mocha (Lavanda Suave)</option>
+                  <option value="gruvbox-dark">Gruvbox Dark (Ámbar Retro)</option>
+                  <option value="oled-midnight">OLED Negro Puro (Ahorro Batería iPad)</option>
+                </optgroup>
+                <optgroup label="Temas Claros">
+                  <option value="studio-light">Studio Light (Claro Minimalista iPadOS)</option>
+                  <option value="solarized-light">Solarized Light (Papel Cálido)</option>
+                </optgroup>
               </select>
             </div>
 
@@ -1067,9 +1077,9 @@
               <div class="models-overview-info">
                 <span data-icon="sparkles" class="models-overview-icon" aria-hidden="true"></span>
                 <div class="models-overview-texts">
-                  <h3 class="models-card-title">Proveedores Disponibles y Capacidad de Contexto (4)</h3>
+                  <h3 class="models-card-title">Proveedores de IA, Ventana de Contexto y Cuota (4)</h3>
                   <p class="models-card-desc">
-                    Tu proyecto actual ocupa <strong id="models-tokens-detail" class="code-font">~0 tokens en contexto actual</strong>. Cada proveedor tiene su propio medidor individual y límites de cuota gratuita:
+                    Tus archivos abiertos ocupan <strong id="models-tokens-detail" class="code-font">~0 tokens en contexto actual</strong> (esto mide el tamaño de tus pestañas abiertas, no tu cuota gastada). Abajo ves el estado real de tu API key y el restablecimiento automático de cuota de cada proveedor:
                   </p>
                 </div>
               </div>

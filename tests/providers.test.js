@@ -203,4 +203,91 @@ describe("Streaming SSE OpenAI-compatible", () => {
       assert.equal(p.getAiContextBudget(), 40000);
     });
   });
+
+  describe("Cuota en vivo, fecha de restablecimiento automático y diagnóstico de API keys", () => {
+    beforeEach(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      resetAuthSecurityState();
+    });
+
+    test("parseRateLimitResetDurationMs interpreta formatos Groq (h/m/s/ms), segundos numéricos y fechas HTTP", () => {
+      const now = Date.UTC(2026, 10, 26, 14, 0, 0);
+      assert.equal(p.parseRateLimitResetDurationMs("1h2m3s", now), (3600 + 120 + 3) * 1000);
+      assert.equal(p.parseRateLimitResetDurationMs("7.66s", now), 7660);
+      assert.equal(p.parseRateLimitResetDurationMs("500ms", now), 500);
+      assert.equal(p.parseRateLimitResetDurationMs("45", now), 45_000);
+      const futureIso = new Date(now + 120_000).toISOString();
+      assert.equal(p.parseRateLimitResetDurationMs(futureIso, now), 120_000);
+      assert.equal(p.parseRateLimitResetDurationMs("invalido", now), 0);
+    });
+
+    test("Groq: registra cabeceras x-ratelimit-* y restablece automáticamente al vencer resetAt", () => {
+      const t0 = Date.UTC(2026, 10, 26, 14, 0, 0);
+      const res = new Response("{}", {
+        status: 200,
+        headers: {
+          "x-ratelimit-limit-requests": "14400",
+          "x-ratelimit-remaining-requests": "14350",
+          "x-ratelimit-reset-requests": "2h30m",
+          "x-ratelimit-limit-tokens": "6000",
+          "x-ratelimit-remaining-tokens": "0",
+          "x-ratelimit-reset-tokens": "45s"
+        }
+      });
+
+      p.recordProviderRateLimitFromResponse("groq", res, null, t0);
+
+      // En t0 + 10s sigue limitado por tokens/min (reset en 35s)
+      const limited = p.getProviderQuotaStatus("groq", t0 + 10_000);
+      assert.equal(limited.state, "limited");
+      assert.equal(limited.availablePct, 0);
+      assert.match(limited.resetLabel, /Se restablece en 35 s/);
+
+      // En t0 + 50s expiró la ventana de tokens/min pero sigue activa la de requests/día
+      const active = p.getProviderQuotaStatus("groq", t0 + 50_000);
+      assert.equal(active.state, "active");
+      assert.equal(active.remainingTokens, null);
+      assert.equal(active.remainingRequests, 14350);
+      assert.ok(active.resetLabel.includes("Se restablece"));
+
+      // Después de 2h30m ambas ventanas expiraron -> restablecimiento automático al 100%
+      const reset = p.getProviderQuotaStatus("groq", t0 + 3 * 3_600_000);
+      assert.equal(reset.state, "reset");
+      assert.equal(reset.availablePct, 100);
+      assert.equal(reset.resetLabel, "Cuota restablecida");
+
+      // Llamada posterior sin registros vencidos vuelve a "ready" limpio
+      const ready = p.getProviderQuotaStatus("groq", t0 + 4 * 3_600_000);
+      assert.equal(ready.state, "ready");
+      assert.equal(ready.availablePct, 100);
+    });
+
+    test("validateApiKey conserva el motivo real del servidor (Gemini) y soporta forceRevalidate", async () => {
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: { message: "API key expired. Please renew the API key." } }), {
+          status: 400
+        });
+      const r1 = await p.validateApiKey("gemini", TEST_GEMINI_KEY);
+      assert.equal(r1.status, "invalid");
+      assert.match(r1.message, /rechazó la clave/);
+      assert.match(r1.message, /API key expired/);
+
+      // Sin forceRevalidate devuelve rechazo en caché de sesión sin consultar red
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        return new Response(JSON.stringify({ models: [] }), { status: 200 });
+      };
+      const rCached = await p.validateApiKey("gemini", TEST_GEMINI_KEY);
+      assert.equal(rCached.status, "invalid");
+      assert.equal(rCached.rejectedInSession, true);
+      assert.equal(calls, 0);
+
+      // Con forceRevalidate re-verifica contra la red y marca válida
+      const rFresh = await p.validateApiKey("gemini", TEST_GEMINI_KEY, undefined, { forceRevalidate: true });
+      assert.equal(rFresh.status, "valid");
+      assert.equal(calls, 1);
+    });
+  });
 });
