@@ -230,7 +230,15 @@ export function createChatSettingsPanel({
     }
 
     if (providerHelpEl) {
-      providerHelpEl.textContent = provider.helpText;
+      const savedKey = getApiKey(provider.id);
+      const savedFp = savedKey ? computeTokenFingerprint(`ai:${provider.id}`, savedKey) : "";
+      const check = keyChecks.get(provider.id);
+      const current = check && check.fingerprint === savedFp ? check : null;
+      if (current && (current.status === "invalid" || current.status === "locked") && current.message) {
+        providerHelpEl.textContent = redactSensitiveTokens(current.message, [savedKey]);
+      } else {
+        providerHelpEl.textContent = provider.helpText;
+      }
     }
 
     syncStorageModeButtons();
@@ -358,7 +366,9 @@ export function createChatSettingsPanel({
     if (settingsBtn) {
       settingsBtn.setAttribute("aria-expanded", String(settingsOpen));
     }
-    if (!settingsOpen) {
+    if (settingsOpen) {
+      syncSettingsForm();
+    } else {
       syncApiKeyMaskPlaceholder(activeProviderId);
       clearImportKeysSlot();
     }
@@ -604,8 +614,17 @@ export function createChatSettingsPanel({
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     liveModelsController = ctrl;
     try {
-      const liveModels = await fetchLiveFreeModels(targetProviderId, targetKey, ctrl?.signal);
+      const liveModels = await fetchLiveFreeModels(targetProviderId, targetKey, ctrl?.signal, {
+        forceRevalidate: true
+      });
       if (isDestroyed() || activeProviderId !== targetProviderId) return;
+      if (targetKey) {
+        keyChecks.set(targetProviderId, {
+          fingerprint: computeTokenFingerprint(`ai:${targetProviderId}`, targetKey),
+          status: "valid",
+          message: `Clave de ${PROVIDER_SHORT_NAMES[targetProviderId] || provider.name} verificada.`
+        });
+      }
       if (liveModels.length > 0) {
         activeModelId = liveModels[0].id;
         saveModel(targetProviderId, activeModelId);
@@ -614,6 +633,8 @@ export function createChatSettingsPanel({
         if (providerHelpEl) {
           providerHelpEl.textContent = `Lista actualizada (${liveModels.length} modelos gratuitos disponibles).`;
         }
+      } else {
+        updateModelStrip();
       }
     } catch (error) {
       if (!isDestroyed() && !isAbortError(error) && providerHelpEl && activeProviderId === targetProviderId) {

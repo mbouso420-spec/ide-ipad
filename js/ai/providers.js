@@ -97,10 +97,10 @@ export const AI_PROVIDERS = {
     freeQuota: "Cuota gratuita por proyecto (Google AI Studio)",
     resetCadence: "Límite por minuto (RPM/TPM) cada 60 s · cuota diaria (RPD) a medianoche PT",
     models: [
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Estable, cuota gratuita)", contextWindow: 1000000 },
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Recomendado, cuota gratuita)", contextWindow: 1000000 },
       { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite (Rápido, cuota amplia)", contextWindow: 1000000 },
-      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Última generación)", contextWindow: 1000000 },
-      { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite (Ligero, menor latencia)", contextWindow: 1000000 }
+      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Última generación)", contextWindow: 1000000 },
+      { id: "gemma-3-27b-it", label: "Gemma 3 27B IT (Abierto, cuota gratuita)", contextWindow: 128000 }
     ]
   },
   groq: {
@@ -188,6 +188,10 @@ function isFreeActiveGoogleModelId(id) {
     "1.0",
     "1.5",
     "2.0",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
     "argon",
     "carbon",
     "-pro",
@@ -1358,6 +1362,26 @@ export async function validateApiKey(providerId, apiKey, signal, { forceRevalida
       // Sin cuerpo JSON
     }
 
+    const isNonKey403 =
+      providerId === "gemini" &&
+      res.status === 403 &&
+      /location|country|region|billing|tier|quota|disabled|not been used/i.test(detail) &&
+      !/api key|api_key|apikey/i.test(detail);
+    const safeDetail = detail
+      ? redactSensitiveTokens(detail.replace(/\s+/g, " ").trim().slice(0, 160), [cleanKey])
+      : "";
+    const detailPart = safeDetail ? ` Motivo del servidor: ${safeDetail}` : "";
+
+    if (isNonKey403) {
+      return {
+        status: "unknown",
+        serverDetail: safeDetail,
+        httpStatus: res.status,
+        nonKeyForbidden: true,
+        message: `${label} respondió 403 sin rechazar tu API key.${detailPart}`
+      };
+    }
+
     const keyRejected =
       res.status === 401 ||
       res.status === 403 ||
@@ -1365,10 +1389,6 @@ export async function validateApiKey(providerId, apiKey, signal, { forceRevalida
     if (keyRejected) {
       markTokenRejectedInSession(scope, cleanKey);
       const failure = recordAuthFailure(scope);
-      const safeDetail = detail
-        ? redactSensitiveTokens(detail.replace(/\s+/g, " ").trim().slice(0, 160), [cleanKey])
-        : "";
-      const detailPart = safeDetail ? ` Motivo del servidor: ${safeDetail}` : "";
       if (failure.locked) {
         return {
           status: "locked",
@@ -1441,13 +1461,21 @@ async function fetchModelsJson(url, fetchInit, signal, onNotOk) {
   }
 }
 
-async function fetchLiveFreeModelsRaw(providerId, apiKey, signal, { trackAuthFailure = true } = {}) {
+async function fetchLiveFreeModelsRaw(
+  providerId,
+  apiKey,
+  signal,
+  { trackAuthFailure = true, forceRevalidate = false } = {}
+) {
   const scope = aiScope(providerId);
   if (providerId !== "openrouter") {
     assertNotLockedOut(scope);
     const fmt = validateCredentialFormat(providerId, apiKey);
     if (!fmt.valid) {
       throw new CredentialFormatError(fmt.reason, fmt.code);
+    }
+    if (forceRevalidate) {
+      clearRejectedTokenInSession(scope, fmt.clean);
     }
     if (isTokenRejectedInSession(scope, fmt.clean)) {
       const err = new Error(`Esta clave de ${providerLabel(providerId)} ya fue rechazada en esta sesión.`);
@@ -1471,24 +1499,37 @@ async function fetchLiveFreeModelsRaw(providerId, apiKey, signal, { trackAuthFai
         if (res.status === 429) {
           recordProviderRateLimitFromResponse("gemini", res);
         }
-        let isBadKey = res.status === 401 || res.status === 403;
-        if (!isBadKey && res.status === 400) {
+        let detail = "";
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
           try {
             const errBody = await res.json();
-            const detail = String(errBody?.error?.message || errBody?.message || "");
-            isBadKey = /api key|api_key|apikey/i.test(detail);
+            detail = String(errBody?.error?.message || errBody?.message || "");
           } catch {
             // Sin JSON de error
           }
         } else {
           res.body?.cancel?.().catch(() => {});
         }
+        const isNonKey403 =
+          res.status === 403 &&
+          /location|country|region|billing|tier|quota|disabled|not been used/i.test(detail) &&
+          !/api key|api_key|apikey/i.test(detail);
+        const isBadKey =
+          res.status === 401 ||
+          (res.status === 403 && !isNonKey403) ||
+          (res.status === 400 && /api key|api_key|apikey/i.test(detail));
         if (trackAuthFailure && isBadKey) {
           markTokenRejectedInSession(scope, apiKey);
           recordAuthFailure(scope);
         }
-        const err = new Error(`Error al consultar Gemini (${res.status}).`);
+        const safeDetail = detail
+          ? redactSensitiveTokens(detail.replace(/\s+/g, " ").trim().slice(0, 160), [apiKey])
+          : "";
+        const err = new Error(
+          safeDetail ? `Error al consultar Gemini (${res.status}): ${safeDetail}` : `Error al consultar Gemini (${res.status}).`
+        );
         err.httpStatus = res.status;
+        if (isNonKey403) err.nonKeyForbidden = true;
         throw err;
       }
     );

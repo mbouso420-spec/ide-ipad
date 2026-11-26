@@ -146,15 +146,15 @@ describe("Studio IDE — Pruebas E2E Reales en Navegador (Chromium/Edge)", () =>
       "En arranque frío no debe descargarse ningún runtime pesado (Pyodide/SQLite/tsc)"
     );
 
-    // Verificar sw.js accesible, versión v35 y API de Cache Storage activa en localhost
+    // Verificar sw.js accesible, versión v36 y API de Cache Storage activa en localhost
     const swAssetOk = await page.evaluate(async () => {
       if (!("serviceWorker" in navigator) || !("caches" in window)) return false;
       const res = await fetch("./sw.js");
       if (!res.ok) return false;
       const text = await res.text();
-      return text.includes("studio-ide-shell-v35");
+      return text.includes("studio-ide-shell-v36");
     });
-    assert.equal(swAssetOk, true, "sw.js debe responder HTTP 200 con studio-ide-shell-v35");
+    assert.equal(swAssetOk, true, "sw.js debe responder HTTP 200 con studio-ide-shell-v36");
 
     // 2. Crear archivos E2E vía IndexedDB, recargar, abrir desde árbol, formatear y comprobar persistencia
     await page.evaluate(async () => {

@@ -332,15 +332,6 @@
             </button>
             <button
               type="button"
-              id="btn-quick-theme"
-              class="btn-status-action"
-              title="Alternar tema claro/oscuro"
-              aria-label="Alternar tema claro/oscuro"
-            >
-              <span data-icon="sparkles"></span>
-            </button>
-            <button
-              type="button"
               id="btn-open-settings"
               class="btn-status-action"
               aria-label="Configuración y atajos de teclado"
@@ -1030,24 +1021,8 @@
           <!-- Pestaña 1: Apariencia -->
           <div id="settings-panel-appearance" class="settings-tab-panel" data-tab="appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
             <div class="setting-field">
-              <label for="select-theme" class="setting-label">Tema visual de la interfaz</label>
-              <select id="select-theme" class="field-control">
-                <optgroup label="Temas Oscuros">
-                  <option value="default">Studio Dark (Cobalto Neutro)</option>
-                  <option value="dracula">Dracula (Púrpura y Rosa)</option>
-                  <option value="nord">Nord (Polar Ártico)</option>
-                  <option value="monokai">Monokai (Cálido Clásico)</option>
-                  <option value="tokyo-night">Tokyo Night (Índigo Neón)</option>
-                  <option value="catppuccin-mocha">Catppuccin Mocha (Lavanda Suave)</option>
-                  <option value="gruvbox-dark">Gruvbox Dark (Ámbar Retro)</option>
-                  <option value="oled-midnight">OLED Negro Puro (Ahorro Batería iPad)</option>
-                </optgroup>
-                <optgroup label="Temas Claros">
-                  <option value="studio-light">Studio Light (Claro Minimalista iPadOS)</option>
-                  <option value="solarized-light">Solarized Light (Papel Cálido)</option>
-                </optgroup>
-              </select>
-              <div id="settings-theme-grid" class="theme-swatch-grid"></div>
+              <span id="settings-theme-label" class="setting-label">Tema visual de la interfaz</span>
+              <div id="settings-theme-grid" class="theme-swatch-grid" role="radiogroup" aria-labelledby="settings-theme-label"></div>
             </div>
 
             <div class="setting-toggles-list">

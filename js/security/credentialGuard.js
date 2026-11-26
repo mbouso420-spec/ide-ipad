@@ -406,14 +406,17 @@ export function validateCredentialFormat(kindOrProvider, rawToken) {
 
   // Validación para proveedores de IA
   if (kind === "gemini") {
-    if (clean.length < 20 || !clean.startsWith("AIza")) {
+    const hasAizaPrefix = clean.startsWith("AIza");
+    const hasAqPrefix = clean.startsWith("AQ.");
+    if (clean.length < 20 || (!hasAizaPrefix && !hasAqPrefix)) {
       return {
         valid: false,
-        reason: "La API Key de Google Gemini es inválida (debe comenzar con 'AIza' y tener al menos 20 caracteres).",
+        reason: "La API Key de Google Gemini es inválida (debe comenzar con 'AIza' o 'AQ.' y tener al menos 20 caracteres).",
         code: "ERR_INVALID_PREFIX"
       };
     }
-    if (new Set(clean.slice(4)).size < 6) {
+    const payload = hasAizaPrefix ? clean.slice(4) : clean.slice(3);
+    if (new Set(payload).size < 6) {
       return {
         valid: false,
         reason: "La API Key de Gemini carece de entropía válida.",
@@ -486,7 +489,7 @@ export function maskCredentialPreview(secret) {
   const clean = String(secret || "").trim();
   if (!clean) return "";
   if (clean.length <= 8) return "••••";
-  const prefixMatch = clean.match(/^(github_pat_|gh[pousr]_|AIza|sk-or-v1-|sk-or-|gsk_|sk-)/i);
+  const prefixMatch = clean.match(/^(github_pat_|gh[pousr]_|AIza|AQ\.|sk-or-v1-|sk-or-|gsk_|sk-)/i);
   const prefix = prefixMatch ? prefixMatch[0] : "";
   const tail = clean.slice(-4);
   return `${prefix}••••${tail}`;
@@ -505,7 +508,7 @@ export function redactSensitiveTokens(input, extraKnownSecrets = []) {
 
   out = out
     .replace(/(^|[^A-Za-z0-9])(?:github_pat|gh[pousr])_[A-Za-z0-9_]{6,}(?![A-Za-z0-9_])/gi, "$1[REDACTED_GH_TOKEN]")
-    .replace(/(^|[^A-Za-z0-9])AIza[A-Za-z0-9_.-]{7,}[A-Za-z0-9_-](?![A-Za-z0-9_-])/g, "$1[REDACTED_AI_KEY]")
+    .replace(/(^|[^A-Za-z0-9])(?:AIza|AQ\.)[A-Za-z0-9_.-]{7,}[A-Za-z0-9_-](?![A-Za-z0-9_-])/g, "$1[REDACTED_AI_KEY]")
     .replace(/(^|[^A-Za-z0-9])(?:sk-or-v1-|sk-or-|sk-ant-|sk-proj-|sk-|gsk_)[A-Za-z0-9_.-]{7,}[A-Za-z0-9_-](?![A-Za-z0-9_-])/gi, "$1[REDACTED_AI_KEY]")
     .replace(/((?:Bearer|token|Basic)\s+)[A-Za-z0-9._~+/=-]{6,}/gi, "$1[REDACTED]")
     .replace(/((?:["']?(?:x-goog-api-key|x-api-key|x-auth-token|proxy-authorization)["']?\s*[:=]\s*["']?))([^\s"',<>}]+)/gi, "$1[REDACTED]")

@@ -28,7 +28,6 @@ import {
   setKeyStorageMode
 } from "./ai/providers.js";
 import {
-  broadcastWorkspaceChange,
   cacheBatchGithubFileContents,
   closeWorkspaceBroadcast,
   ensureInitialWorkspace,
@@ -60,7 +59,7 @@ import {
   MAX_IMPORT_FILE_BYTES
 } from "./storage/fileImport.js";
 import { sanitizeSvgMarkup } from "./preview/previewUtils.js";
-import { getThemeMeta, toggleLightDarkTheme } from "./ui/themeManager.js";
+import { getThemeMeta } from "./ui/themeManager.js";
 import { cacheAndSyncGithubFile } from "./workspace/githubBlobCache.js";
 import { readStoredValue, removeStoredValue, saveStoredValue } from "./utils/storage.js";
 import { createAutosaveManager } from "./workspace/autosaveManager.js";
@@ -647,20 +646,6 @@ async function initApp() {
       chat?.switchProvider?.(providerId);
     }
   });
-
-  document.getElementById("btn-quick-theme")?.addEventListener("click", () => {
-    toggleLightDarkTheme({
-      persist: true,
-      broadcast: true,
-      saveStoredValue,
-      removeStoredValue,
-      broadcastWorkspaceChange,
-      onThemeChange: (_id, meta) => {
-        editor?.setThemeMode?.(Boolean(meta?.isLight));
-        settingsModal?.syncControls?.();
-      }
-    });
-  }, appListenOpts);
 
   keyboardRouter.registerGlobalShortcut("ctrl+,", () => settingsModal?.open());
   keyboardRouter.registerGlobalShortcut("meta+,", () => settingsModal?.open());

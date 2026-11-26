@@ -3,7 +3,7 @@ import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
 const p = await import("../js/ai/providers.js");
-const { resetAuthSecurityState } = await import("../js/security/credentialGuard.js");
+const { resetAuthSecurityState, validateCredentialFormat } = await import("../js/security/credentialGuard.js");
 
 const TEST_GROQ_KEY = "gsk_ValidFormatGroqKey1234567890abcd1";
 const TEST_MISTRAL_KEY = "mistralValidFormatKey1234567890abcd";
@@ -288,6 +288,36 @@ describe("Streaming SSE OpenAI-compatible", () => {
       const rFresh = await p.validateApiKey("gemini", TEST_GEMINI_KEY, undefined, { forceRevalidate: true });
       assert.equal(rFresh.status, "valid");
       assert.equal(calls, 1);
+    });
+
+    test("Gemini: acepta prefijo moderno AQ., migra gemini-3.8-flash obsoleto y no marca inválida clave ante 403 regional/cuota", async () => {
+      // 1. Prefijo moderno AQ. de Google AI Studio
+      const aqFmt = validateCredentialFormat("gemini", "AQ.Ab8RN6Lxyz1234567890abcdef");
+      assert.equal(aqFmt.valid, true);
+
+      // 2. Migración automática de modelo Gemini obsoleto guardado en localStorage
+      localStorage.setItem("ide.ai.model.gemini", "gemini-3.8-flash");
+      assert.equal(p.getSavedModel("gemini"), "gemini-2.5-flash");
+
+      // 3. 403 por región/cuota sin rechazo de clave no debe marcar "invalid" ni envenenar la sesión
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: { message: "User location is not supported for the API use." } }), {
+          status: 403
+        });
+      const r403 = await p.validateApiKey("gemini", TEST_GEMINI_KEY);
+      assert.equal(r403.status, "unknown");
+      assert.equal(r403.nonKeyForbidden, true);
+      assert.match(r403.message, /User location is not supported/);
+
+      // Siguiente intento no quedó bloqueado en lista negra de sesión
+      let nextCalls = 0;
+      globalThis.fetch = async () => {
+        nextCalls += 1;
+        return new Response(JSON.stringify({ models: [] }), { status: 200 });
+      };
+      const rOk = await p.validateApiKey("gemini", TEST_GEMINI_KEY);
+      assert.equal(rOk.status, "valid");
+      assert.equal(nextCalls, 1);
     });
   });
 });

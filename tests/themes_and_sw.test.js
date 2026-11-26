@@ -444,26 +444,26 @@ describe("ThemeManager, Palette, BroadcastSync & WCAG Tokens", () => {
     assert.ok(layoutJs.includes(".editor-tabs-scroll, .chat-extra-tabs, .settings-tabs-bar"));
   });
 
-  test("index.html mantiene paridad 10/10 entre #select-theme y THEME_CATALOG e incluye los ganchos DOM de Wave 2", () => {
+  test("index.html usa solo tarjetas visuales de tema (#settings-theme-grid) sin <select id='select-theme'> ni #btn-quick-theme y conserva los ganchos DOM de Wave 2", () => {
     const html = fs.readFileSync(path.join(ROOT_DIR, "index.html"), "utf8");
-    const selectMatch = /<select[^>]*id="select-theme"[^>]*>([\s\S]*?)<\/select>/i.exec(html);
-    assert.ok(selectMatch, "index.html debe incluir <select id='select-theme'>");
-
-    const optionValues = [...selectMatch[1].matchAll(/<option[^>]*value="([^"]+)"/gi)].map((m) => m[1]);
-    assert.deepEqual(
-      optionValues,
-      THEME_CATALOG.map((t) => t.id),
-      "#select-theme debe coincidir 10/10 con THEME_CATALOG"
+    assert.equal(
+      /<select[^>]*id="select-theme"/i.test(html),
+      false,
+      "index.html no debe incluir el desplegable <select id='select-theme'>"
+    );
+    assert.equal(
+      html.includes('id="btn-quick-theme"'),
+      false,
+      "index.html no debe incluir el botón de estrellita #btn-quick-theme en la barra de estado"
     );
 
     assert.ok(html.includes('id="settings-theme-grid"'), "Falta #settings-theme-grid en #settings-panel-appearance");
-    assert.ok(html.includes('id="btn-quick-theme"'), "Falta #btn-quick-theme en #editor-status-bar");
     assert.ok(html.includes('id="btn-models-sim-toggle"'), "Falta #btn-models-sim-toggle en #settings-panel-models");
     assert.ok(html.includes('id="models-sim-bar"'), "Falta #models-sim-bar en #settings-panel-models");
   });
 });
 
-describe("Service Worker v35 — Navigate Fix, Pinned Core Bundles & LRU Hardening", () => {
+describe("Service Worker v36 — Navigate Fix, Pinned Core Bundles & LRU Hardening", () => {
   function createSwTestHarness() {
     const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
     const listeners = new Map();
@@ -621,7 +621,7 @@ describe("Service Worker v35 — Navigate Fix, Pinned Core Bundles & LRU Hardeni
     assert.equal(fetchCalls[0].init.credentials, "same-origin");
     assert.equal(fetchCalls[0].init.redirect, "follow");
 
-    const shellBucket = getBucket("studio-ide-shell-v35");
+    const shellBucket = getBucket("studio-ide-shell-v36");
     assert.ok(shellBucket.store.has("./"), "Debe cachear navegación fresca bajo './'");
     assert.ok(shellBucket.store.has("./index.html"), "Debe cachear navegación fresca bajo './index.html'");
   });
