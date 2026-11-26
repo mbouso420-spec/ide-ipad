@@ -1,5 +1,6 @@
 import { isBinaryFile } from "../storage/fileImport.js";
 import { validateUserPath } from "../storage/workspaceDb.js";
+import { applyTheme } from "../ui/themeManager.js";
 
 function sanitizeBroadcastPath(rawPath) {
   if (typeof rawPath !== "string" || !rawPath) return "";
@@ -46,6 +47,11 @@ export function initBroadcastSync({
 
     if (event.type === "KEY_STORAGE_MODE_CHANGED" && (event.mode === "session" || event.mode === "local")) {
       onKeyStorageModeBroadcast?.(event.mode);
+      return;
+    }
+
+    if (event.type === "THEME_CHANGED" && typeof event.theme === "string") {
+      applyTheme(event.theme, { persist: false, broadcast: false });
       return;
     }
 

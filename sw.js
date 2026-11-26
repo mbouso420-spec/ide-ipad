@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v34";
+const SHELL_CACHE = "studio-ide-shell-v35";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -109,6 +109,7 @@ const APP_SHELL_URLS = [
   "./js/ui/settingsModal.js",
   "./js/ui/statusBarController.js",
   "./js/ui/symbolBar.js",
+  "./js/ui/themeManager.js",
   "./js/utils/dom.js",
   "./js/utils/encoding.js",
   "./js/utils/storage.js",
@@ -136,12 +137,24 @@ const APP_SHELL_FETCH_TIMEOUT_MS = 3500;
 const RUNTIME_CACHE_MAX_ENTRIES = 180;
 const RUNTIME_CACHE_MAX_BYTES = 45 * 1024 * 1024;
 const DEFAULT_HEAVY_ASSET_ESTIMATE_BYTES = 4 * 1024 * 1024;
+const DEFAULT_MEDIUM_ASSET_ESTIMATE_BYTES = 2 * 1024 * 1024;
 const DEFAULT_SMALL_ASSET_ESTIMATE_BYTES = 64 * 1024;
+const RUNTIME_PRUNE_MIN_INTERVAL_MS = 15000;
+const RUNTIME_PRUNE_PUT_THRESHOLD = 5;
+
+const PINNED_RUNTIME_URLS = new Set([ACORN_CDN_URL, ...IMPORTMAP_CDN_URLS]);
+const pinnedRuntimeUrls = new Set(PINNED_RUNTIME_URLS);
 
 let runtimeLruTick = 0;
 const runtimeLruOrder = new Map();
 const runtimeEntryBytes = new Map();
 let runtimePruneInFlight = null;
+let lastRuntimePruneAt = 0;
+let runtimePutsSincePrune = 0;
+
+function isPinnedRuntimeUrl(url) {
+  return Boolean(url && (PINNED_RUNTIME_URLS.has(url) || pinnedRuntimeUrls.has(url)));
+}
 
 function isCacheableCdnUrl(parsedUrl) {
   return Boolean(
@@ -226,6 +239,9 @@ function estimateResponseBytes(url, response) {
   if (/\.(?:wasm|tar|data)(?:$|\?)/i.test(url)) {
     return DEFAULT_HEAVY_ASSET_ESTIMATE_BYTES;
   }
+  if (/\.(?:zip|whl|bin|so|br|gz)(?:$|\?)/i.test(url)) {
+    return DEFAULT_MEDIUM_ASSET_ESTIMATE_BYTES;
+  }
   return DEFAULT_SMALL_ASSET_ESTIMATE_BYTES;
 }
 
@@ -260,6 +276,8 @@ async function pruneRuntimeCache(
     return runtimePruneInFlight;
   }
   runtimePruneInFlight = (async () => {
+    lastRuntimePruneAt = Date.now();
+    runtimePutsSincePrune = 0;
     const requests = await cache.keys().catch(() => []);
     if (!Array.isArray(requests) || requests.length === 0) {
       return;
@@ -286,19 +304,27 @@ async function pruneRuntimeCache(
       const lruScore = runtimeLruOrder.has(url)
         ? requests.length + runtimeLruOrder.get(url)
         : i;
-      entries.push({ req, url, bytes, lruScore });
+      entries.push({ req, url, bytes, lruScore, pinned: isPinnedRuntimeUrl(url) });
     }
 
     if (entries.length <= maxEntries && totalBytes <= maxBytes) {
       return;
     }
 
-    entries.sort((a, b) => a.lruScore - b.lruScore);
+    entries.sort((a, b) => {
+      if (a.pinned !== b.pinned) {
+        return a.pinned ? 1 : -1;
+      }
+      return a.lruScore - b.lruScore;
+    });
 
     let remainingEntries = entries.length;
     for (const entry of entries) {
       if (remainingEntries <= maxEntries && totalBytes <= maxBytes) {
         break;
+      }
+      if (entry.pinned) {
+        continue;
       }
       const deleted = await cache.delete(entry.req).catch(() => false);
       if (deleted !== false) {
@@ -314,6 +340,18 @@ async function pruneRuntimeCache(
     runtimePruneInFlight = null;
   });
   return runtimePruneInFlight;
+}
+
+function scheduleThrottledRuntimePrune(cache) {
+  runtimePutsSincePrune += 1;
+  const now = Date.now();
+  if (
+    runtimePutsSincePrune < RUNTIME_PRUNE_PUT_THRESHOLD &&
+    now - lastRuntimePruneAt < RUNTIME_PRUNE_MIN_INTERVAL_MS
+  ) {
+    return Promise.resolve();
+  }
+  return pruneRuntimeCache(cache).catch(() => undefined);
 }
 
 function safeCachePut(cache, key, response) {
@@ -403,7 +441,7 @@ async function precacheShellUrl(cache, url, limitFetch = (fn) => fn()) {
   console.warn("PWA prefetch skip:", url, lastError);
 }
 
-async function warmExternalScriptUrl(cache, targetUrl, state, depth = 0, limitFetch = (fn) => fn()) {
+async function warmExternalScriptUrl(cache, targetUrl, state, depth = 0, limitFetch = (fn) => fn(), pinEntry = false) {
   if (!targetUrl || state.visited.has(targetUrl) || state.visited.size >= 160 || depth > 2) {
     return;
   }
@@ -417,6 +455,9 @@ async function warmExternalScriptUrl(cache, targetUrl, state, depth = 0, limitFe
     return;
   }
   state.visited.add(targetUrl);
+  if (pinEntry) {
+    pinnedRuntimeUrls.add(targetUrl);
+  }
 
   const cached = await cache.match(targetUrl).catch(() => undefined);
   if (cached) {
@@ -449,6 +490,9 @@ async function warmExternalScriptUrl(cache, targetUrl, state, depth = 0, limitFe
   touchRuntimeLru(targetUrl, res);
   if (cloneForFinal) {
     state.visited.add(res.url);
+    if (pinEntry) {
+      pinnedRuntimeUrls.add(res.url);
+    }
     baseForRel = res.url;
     await safeCachePut(cache, res.url, cloneForFinal);
     touchRuntimeLru(res.url, cloneForFinal);
@@ -482,7 +526,7 @@ async function warmExternalScriptUrl(cache, targetUrl, state, depth = 0, limitFe
     if (spec.startsWith("/") || spec.startsWith("./") || spec.startsWith("../") || spec.startsWith("https://")) {
       try {
         const resolved = new URL(spec, baseForRel).href;
-        childTasks.push(warmExternalScriptUrl(cache, resolved, state, depth + 1, limitFetch));
+        childTasks.push(warmExternalScriptUrl(cache, resolved, state, depth + 1, limitFetch, pinEntry));
       } catch {
         // Ignorar especificador malformado
       }
@@ -491,27 +535,26 @@ async function warmExternalScriptUrl(cache, targetUrl, state, depth = 0, limitFe
   await Promise.all(childTasks.map((p) => p.catch(() => undefined)));
 }
 
+async function warmCoreCdnBundles() {
+  const cache = await caches.open(RUNTIME_CACHE).catch(() => null);
+  if (!cache) return;
+  const state = { visited: new Set() };
+  const limitFetch = createConcurrencyLimiter(CDN_WARM_CONCURRENCY);
+  const warmTasks = [
+    warmExternalScriptUrl(cache, ACORN_CDN_URL, state, 0, limitFetch, true),
+    ...IMPORTMAP_CDN_URLS.map((cdnUrl) => warmExternalScriptUrl(cache, cdnUrl, state, 0, limitFetch, true))
+  ];
+  await Promise.all(warmTasks.map((p) => p.catch(() => undefined)));
+  await pruneRuntimeCache(cache).catch(() => undefined);
+}
+
 self.addEventListener("install", (event) => {
   const limitShellFetch = createConcurrencyLimiter(8);
   event.waitUntil(
-    Promise.all([
-      caches
-        .open(SHELL_CACHE)
-        .then((cache) => Promise.all(APP_SHELL_URLS.map((url) => precacheShellUrl(cache, url, limitShellFetch)))),
-      caches
-        .open(RUNTIME_CACHE)
-        .then(async (cache) => {
-          const state = { visited: new Set() };
-          const limitFetch = createConcurrencyLimiter(CDN_WARM_CONCURRENCY);
-          const warmTasks = [
-            warmExternalScriptUrl(cache, ACORN_CDN_URL, state, 0, limitFetch),
-            ...IMPORTMAP_CDN_URLS.map((cdnUrl) => warmExternalScriptUrl(cache, cdnUrl, state, 0, limitFetch))
-          ];
-          await Promise.all(warmTasks.map((p) => p.catch(() => undefined)));
-          await pruneRuntimeCache(cache).catch(() => undefined);
-        })
-        .catch(() => undefined)
-    ]).then(() => self.skipWaiting())
+    caches
+      .open(SHELL_CACHE)
+      .then((cache) => Promise.all(APP_SHELL_URLS.map((url) => precacheShellUrl(cache, url, limitShellFetch))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -521,11 +564,8 @@ self.addEventListener("activate", (event) => {
       const keys = await caches.keys();
       const staleKeys = keys.filter((k) => k !== SHELL_CACHE && k !== RUNTIME_CACHE);
       await Promise.all(staleKeys.map((k) => caches.delete(k)));
-      const runtimeCache = await caches.open(RUNTIME_CACHE).catch(() => null);
-      if (runtimeCache) {
-        await pruneRuntimeCache(runtimeCache).catch(() => undefined);
-      }
       await self.clients.claim();
+      await warmCoreCdnBundles().catch(() => undefined);
     })()
   );
 });
@@ -533,6 +573,9 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") {
+    return;
+  }
+  if (request.cache === "only-if-cached" && request.mode !== "same-origin") {
     return;
   }
 
@@ -547,7 +590,7 @@ self.addEventListener("fetch", (event) => {
   if (isCacheableCdnUrl(url)) {
     const isImmutable = isImmutableVersionedCdnUrl(url);
     const isHeavyWasmAsset =
-      /\.(?:wasm|tar|data)(?:$|\?)/i.test(url.pathname) || url.hostname === "cdn.jsdelivr.net";
+      /\.(?:wasm|tar|data|zip|whl|bin)(?:$|\?)/i.test(url.pathname) || url.hostname === "cdn.jsdelivr.net";
     const cdnTimeoutMs = isHeavyWasmAsset ? 60000 : 15000;
 
     event.respondWith(
@@ -580,7 +623,7 @@ self.addEventListener("fetch", (event) => {
             if (isCacheableResponse(response) && hasSafeRedirectOrigin(response, request.url)) {
               await safeCachePut(cache, request, response);
               touchRuntimeLru(request, response);
-              const pruneTask = pruneRuntimeCache(cache).catch(() => undefined);
+              const pruneTask = scheduleThrottledRuntimePrune(cache);
               if (typeof event.waitUntil === "function") {
                 event.waitUntil(pruneTask);
               } else {
@@ -633,9 +676,23 @@ self.addEventListener("fetch", (event) => {
           (await cache.match("./", { ignoreSearch: true }));
 
         try {
-          const fresh = await fetchWithTimeout(request, APP_SHELL_FETCH_TIMEOUT_MS, { cache: "no-cache" });
+          const isNavigate = request.mode === "navigate";
+          const fresh = isNavigate
+            ? await fetchWithTimeout(request.url, APP_SHELL_FETCH_TIMEOUT_MS, {
+                cache: "no-cache",
+                credentials: "same-origin",
+                redirect: "follow"
+              })
+            : await fetchWithTimeout(request, APP_SHELL_FETCH_TIMEOUT_MS, { cache: "no-cache" });
           if (isCacheableResponse(fresh)) {
-            await safeCachePut(cache, request, fresh);
+            if (isNavigate) {
+              await Promise.all([
+                safeCachePut(cache, "./", fresh),
+                safeCachePut(cache, "./index.html", fresh)
+              ]);
+            } else {
+              await safeCachePut(cache, request, fresh);
+            }
             return fresh;
           }
           if (fresh && fresh.status >= 500) {
@@ -643,7 +700,7 @@ self.addEventListener("fetch", (event) => {
             if (cachedFallback) {
               return cachedFallback;
             }
-            if (request.mode === "navigate") {
+            if (isNavigate) {
               const navFallback = await matchNavigateFallback();
               if (navFallback) {
                 return navFallback;

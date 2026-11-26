@@ -291,11 +291,20 @@ export function initGithubController({
     () => {
       if (destroyed) return;
       if (document.hidden) {
+        if (tokenInput) tokenInput.value = "";
         window.clearTimeout(lockoutUiTimer);
         lockoutUiTimer = 0;
       } else if (dialog?.open) {
         syncLockoutUi();
       }
+    },
+    listenOpts
+  );
+
+  window?.addEventListener?.(
+    "pagehide",
+    () => {
+      if (tokenInput) tokenInput.value = "";
     },
     listenOpts
   );

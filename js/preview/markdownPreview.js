@@ -393,9 +393,27 @@ export function formatMdInline(str, options = {}) {
         } catch {
           // conservar cadena original si contiene % inválido
         }
+        const normNfc = (s) => (typeof String(s || "").normalize === "function" ? String(s || "").normalize("NFC") : String(s || ""));
+        const lookupAsset = (key) => {
+          if (!key) return null;
+          const direct = assetMap.get(key);
+          if (direct) return direct;
+          const nfcKey = normNfc(key);
+          if (nfcKey !== key) {
+            const nfcHit = assetMap.get(nfcKey);
+            if (nfcHit) return nfcHit;
+          }
+          const lowerWanted = nfcKey.toLowerCase();
+          for (const [k, v] of assetMap.entries()) {
+            if (normNfc(k).toLowerCase() === lowerWanted) {
+              return v;
+            }
+          }
+          return null;
+        };
         const relPath = resolveRelativePath(baseDir, cleanRef);
         const normRef = normalizePath(cleanRef);
-        const entry = assetMap.get(relPath) || assetMap.get(normRef) || assetMap.get(cleanRef) || null;
+        const entry = lookupAsset(relPath) || lookupAsset(normRef) || lookupAsset(cleanRef) || null;
         if (entry) {
           const built = buildSafeImageDataUrl(entry, cleanRef);
           if (built) {

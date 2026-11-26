@@ -28,6 +28,7 @@ import {
   setKeyStorageMode
 } from "./ai/providers.js";
 import {
+  broadcastWorkspaceChange,
   cacheBatchGithubFileContents,
   closeWorkspaceBroadcast,
   ensureInitialWorkspace,
@@ -47,11 +48,19 @@ import {
   saveProjectTabsState,
   setSavedActiveProjectId,
   updateFileContent,
-  upsertEntry
+  upsertEntry,
+  validateUserPath
 } from "./storage/workspaceDb.js";
 import { keyboardRouter } from "./ui/keyboardRouter.js";
 import { restoreEmergencyBackup } from "./storage/emergencyBackup.js";
-import { isBinaryFile } from "./storage/fileImport.js";
+import {
+  decodeImportedFile,
+  isBinaryFile,
+  isImageFile,
+  MAX_IMPORT_FILE_BYTES
+} from "./storage/fileImport.js";
+import { sanitizeSvgMarkup } from "./preview/previewUtils.js";
+import { getThemeMeta, toggleLightDarkTheme } from "./ui/themeManager.js";
 import { cacheAndSyncGithubFile } from "./workspace/githubBlobCache.js";
 import { readStoredValue, removeStoredValue, saveStoredValue } from "./utils/storage.js";
 import { createAutosaveManager } from "./workspace/autosaveManager.js";
@@ -227,8 +236,119 @@ async function initApp() {
     }
   });
 
+  async function importDroppedImage(file) {
+    if (!activeProject || !file) return null;
+    const sourceProjectId = activeProject.id;
+    if (typeof file.size === "number" && file.size > MAX_IMPORT_FILE_BYTES) {
+      explorer?.setAutosaveStatus?.("La imagen supera el límite seguro de 5 MB");
+      return null;
+    }
+
+    const mimeToExt = {
+      "image/png": "png",
+      "image/jpeg": "jpg",
+      "image/gif": "gif",
+      "image/webp": "webp",
+      "image/avif": "avif",
+      "image/bmp": "bmp",
+      "image/x-icon": "ico",
+      "image/vnd.microsoft.icon": "ico",
+      "image/svg+xml": "svg"
+    };
+    const rawName = String(file.name || "").split(/[/\\]/).pop() || "";
+    const fallbackExt = mimeToExt[String(file.type || "").toLowerCase()] || "png";
+    let safeBase = rawName
+      .replace(/[:*?"<>|\u0000-\u001f\u007f]/g, "_")
+      .replace(/\s+/g, "-")
+      .replace(/^\.+/, "")
+      .trim();
+    if (!safeBase) {
+      safeBase = `imagen.${fallbackExt}`;
+    } else if (!safeBase.includes(".")) {
+      safeBase = `${safeBase}.${fallbackExt}`;
+    }
+    if (!isImageFile(safeBase)) {
+      explorer?.setAutosaveStatus?.("Formato de imagen no soportado");
+      return null;
+    }
+
+    let bytes;
+    try {
+      if (typeof file.arrayBuffer === "function") {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      } else if (file instanceof Uint8Array) {
+        bytes = file;
+      } else {
+        return null;
+      }
+    } catch {
+      explorer?.setAutosaveStatus?.("No se pudo leer la imagen");
+      return null;
+    }
+
+    const decoded = decodeImportedFile(bytes, safeBase, { allowBinaryAssets: true });
+    if (!decoded.ok) {
+      explorer?.setAutosaveStatus?.(`Imagen rechazada: ${decoded.reason}`);
+      return null;
+    }
+
+    const ext = safeBase.split(".").pop().toLowerCase();
+    let content = "";
+    let isBinary = Boolean(decoded.isBinary);
+    let base64 = decoded.base64 || null;
+    if (ext === "svg") {
+      const safeSvg = sanitizeSvgMarkup(decoded.text || "");
+      if (!safeSvg) {
+        explorer?.setAutosaveStatus?.("SVG inválido o rechazado por seguridad");
+        return null;
+      }
+      content = safeSvg;
+      isBinary = false;
+      base64 = null;
+    }
+
+    const existingLower = new Set(filesOnly.map((f) => normalizePath(f.path).toLowerCase()));
+    const dotIdx = safeBase.lastIndexOf(".");
+    const stem = dotIdx > 0 ? safeBase.slice(0, dotIdx) : safeBase;
+    const extPart = dotIdx > 0 ? safeBase.slice(dotIdx) : "";
+    let candidate = `assets/${safeBase}`;
+    let suffix = 2;
+    while (existingLower.has(candidate.toLowerCase()) && suffix < 1000) {
+      candidate = `assets/${stem}-${suffix}${extPart}`;
+      suffix += 1;
+    }
+
+    let targetPath;
+    try {
+      targetPath = validateUserPath(candidate);
+    } catch (err) {
+      explorer?.setAutosaveStatus?.(err instanceof Error ? err.message : "Ruta de imagen inválida");
+      return null;
+    }
+
+    await autosaveManager.flushPendingSaves();
+    if (activeProject?.id !== sourceProjectId) return null;
+
+    await upsertEntry(sourceProjectId, targetPath, {
+      isFolder: false,
+      content,
+      isBinary,
+      base64
+    });
+    if (activeProject?.id !== sourceProjectId) return null;
+
+    await projectLifecycle.reloadProjectEntries();
+    if (activeProject?.id !== sourceProjectId) return null;
+
+    explorer?.setAutosaveStatus?.(`Imagen guardada en ${targetPath}`);
+    void github?.refreshTopbarBadge?.();
+    return targetPath;
+  }
+
   editor = await createEditorManager({
     mountEl: editorMountEl,
+    getProjectFilePaths: () => filesOnly.filter((e) => e && !e.isFolder && e.path).map((e) => e.path),
+    onImportDroppedImage: importDroppedImage,
     onDocChange(filePath, newContent) {
       applyDocumentEdit({
         filePath,
@@ -500,6 +620,9 @@ async function initApp() {
   settingsModal = initSettingsModal({
     editor,
     getContextSnapshot,
+    onThemeChange(themeId) {
+      editor?.setThemeMode?.(getThemeMeta(themeId).isLight);
+    },
     onHardwareKeyboardChange(hardwareMode) {
       splitController?.setHardwareKeyboardMode(hardwareMode);
     },
@@ -517,9 +640,6 @@ async function initApp() {
           : "Claves persistentes en este dispositivo"
       );
     },
-    onThinkingSpeedChange(speed) {
-      chat?.syncThinkingSpeed?.(speed);
-    },
     onSelectProvider(providerId) {
       if (!layout.isRightPanelOpen()) {
         layout.toggleRightPanel();
@@ -527,6 +647,20 @@ async function initApp() {
       chat?.switchProvider?.(providerId);
     }
   });
+
+  document.getElementById("btn-quick-theme")?.addEventListener("click", () => {
+    toggleLightDarkTheme({
+      persist: true,
+      broadcast: true,
+      saveStoredValue,
+      removeStoredValue,
+      broadcastWorkspaceChange,
+      onThemeChange: (_id, meta) => {
+        editor?.setThemeMode?.(Boolean(meta?.isLight));
+        settingsModal?.syncControls?.();
+      }
+    });
+  }, appListenOpts);
 
   keyboardRouter.registerGlobalShortcut("ctrl+,", () => settingsModal?.open());
   keyboardRouter.registerGlobalShortcut("meta+,", () => settingsModal?.open());

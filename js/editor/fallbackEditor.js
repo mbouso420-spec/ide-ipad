@@ -5,6 +5,7 @@ import { computeSmartReplacement } from "./smartReplace.js";
 import {
   extractWordBeforeCursor,
   getLanguageCompletions,
+  getEditorCompletions,
   createAutocompleteBarController
 } from "./autocompleteCatalog.js";
 import { getIndentSize } from "./languageConfig.js";
@@ -27,10 +28,15 @@ export function createFallbackEditor({
   applyFontSize,
   applyHardwareKeyboardAttributes,
   wrapTextWithDelimiters,
+  extractImageFilesFromDataTransfer = null,
+  formatImageInsertSnippet = null,
+  isDocumentThemeLight = null,
   onDocChange,
   onSelectionChange,
   onDiagnosticsChange = null,
   onOpenDiagnosticsPanel = null,
+  getProjectFilePaths = null,
+  onImportDroppedImage = null,
   enableMinimap = true,
   isSplitInstance = false,
   enableGlobalRuler = !isSplitInstance,
@@ -40,8 +46,19 @@ export function createFallbackEditor({
   let wordWrap = initialWrap;
   let fontSize = initialFontSize;
   let hardwareKeyboard = initialHardwareKeyboard;
+  let isLightTheme = typeof isDocumentThemeLight === "function" ? isDocumentThemeLight() : false;
   let activeFileId = null;
   let activeLang = "js";
+
+  function resolveProjectPaths() {
+    if (typeof getProjectFilePaths !== "function") return null;
+    try {
+      const list = getProjectFilePaths();
+      return Array.isArray(list) ? list : null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   const textarea = document.createElement("textarea");
   textarea.className = "editor-fallback-surface";
@@ -147,17 +164,112 @@ export function createFallbackEditor({
       fallbackAutocompleteBar.hide();
       return;
     }
-    const wordRange = extractWordBeforeCursor(textarea.value, end);
-    if (!wordRange.word || wordRange.word.length < 2) {
+    const resolved = getEditorCompletions({
+      lang: activeLang,
+      docText: textarea.value,
+      cursorOffset: end,
+      projectPaths: resolveProjectPaths(),
+      activeFilePath: activeFileId || "",
+      limit: 6,
+      explicit: false
+    });
+    if (resolved.items.length === 0) {
       fallbackAutocompleteBar.hide();
       return;
     }
-    const suggestions = getLanguageCompletions(activeLang, wordRange.word, textarea.value, 6);
-    fallbackAutocompleteBar.update(suggestions, wordRange);
+    fallbackAutocompleteBar.update(resolved.items, {
+      word: resolved.word,
+      from: resolved.from,
+      to: resolved.to
+    });
   }
 
   const listenerController = typeof AbortController === "function" ? new AbortController() : null;
   const listenerOpts = listenerController ? { signal: listenerController.signal } : undefined;
+
+  function setThemeMode(isLight) {
+    isLightTheme = Boolean(isLight);
+    fallbackMinimap?.render();
+    return isLightTheme;
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (isDestroyed || !document.hidden) return;
+      cancelLiveLint();
+    }, listenerOpts);
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio-theme-changed", (event) => {
+      if (isDestroyed) return;
+      const nextIsLight =
+        typeof event?.detail?.isLight === "boolean"
+          ? event.detail.isLight
+          : (typeof isDocumentThemeLight === "function" ? isDocumentThemeLight() : false);
+      setThemeMode(nextIsLight);
+    }, listenerOpts);
+  }
+
+  const handleFallbackImportedImages = async (imgFiles) => {
+    if (typeof onImportDroppedImage !== "function" || !activeFileId || imgFiles.length === 0) return;
+    const snippets = [];
+    for (const imgFile of imgFiles) {
+      try {
+        const savedPath = await onImportDroppedImage(imgFile);
+        if (isDestroyed || !activeFileId) return;
+        if (savedPath) {
+          const snippet =
+            typeof formatImageInsertSnippet === "function"
+              ? formatImageInsertSnippet(savedPath, activeFileId, activeLang, imgFile.name)
+              : savedPath;
+          if (snippet) snippets.push(snippet);
+        }
+      } catch (_) {
+        /* error ya reportado por onImportDroppedImage */
+      }
+    }
+    if (snippets.length > 0 && !isDestroyed) {
+      insertInTextarea(snippets.join("\n"), 0);
+    }
+  };
+
+  textarea.addEventListener("dragover", (event) => {
+    if (typeof onImportDroppedImage !== "function" || !activeFileId || typeof extractImageFilesFromDataTransfer !== "function") return;
+    const dt = event.dataTransfer;
+    const hasImage =
+      extractImageFilesFromDataTransfer(dt).length > 0 ||
+      (dt?.types && Array.from(dt.types).includes("Files"));
+    if (!hasImage) return;
+    event.preventDefault();
+    if (dt) dt.dropEffect = "copy";
+    mountEl?.classList?.add("is-image-drag-over");
+  }, listenerOpts);
+
+  textarea.addEventListener("dragleave", (event) => {
+    if (!textarea.contains?.(event.relatedTarget)) {
+      mountEl?.classList?.remove("is-image-drag-over");
+    }
+  }, listenerOpts);
+
+  textarea.addEventListener("drop", async (event) => {
+    mountEl?.classList?.remove("is-image-drag-over");
+    if (typeof onImportDroppedImage !== "function" || !activeFileId || typeof extractImageFilesFromDataTransfer !== "function") return;
+    const imgFiles = extractImageFilesFromDataTransfer(event.dataTransfer);
+    if (imgFiles.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    await handleFallbackImportedImages(imgFiles);
+  }, listenerOpts);
+
+  textarea.addEventListener("paste", async (event) => {
+    if (typeof onImportDroppedImage !== "function" || !activeFileId || typeof extractImageFilesFromDataTransfer !== "function") return;
+    const imgFiles = extractImageFilesFromDataTransfer(event.clipboardData);
+    if (imgFiles.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    await handleFallbackImportedImages(imgFiles);
+  }, listenerOpts);
 
   textarea.addEventListener("scroll", () => {
     fallbackMinimap?.updateSlider();
@@ -335,7 +447,9 @@ export function createFallbackEditor({
       const docText = textarea.value || "";
       if (docText.length > MAX_LIVE_LINT_CHARS) return;
       try {
-        const issues = await lintDocument(targetFileId, docText);
+        const issues = await lintDocument(targetFileId, docText, {
+          projectPaths: resolveProjectPaths()
+        });
         if (isDestroyed || seq !== liveLintSeq || targetFileId !== activeFileId) return;
         setLiveMarkers(targetFileId, issues);
       } catch (_) {
@@ -555,6 +669,8 @@ export function createFallbackEditor({
     getFontSize: () => fontSize,
     toggleMinimap: (force) => fallbackMinimap?.toggle(force),
     isMinimapVisible: () => (fallbackMinimap ? fallbackMinimap.isVisible() : false),
+    setThemeMode,
+    isLightThemeMode: () => isLightTheme,
     setHardwareKeyboardMode,
     toggleHardwareKeyboardMode() {
       return setHardwareKeyboardMode(!hardwareKeyboard);
@@ -563,6 +679,17 @@ export function createFallbackEditor({
     getActiveFileId: () => activeFileId,
     getValue: () => (textarea ? textarea.value : ""),
     getCompletions: (prefix) => {
+      if (prefix === undefined) {
+        return getEditorCompletions({
+          lang: activeLang,
+          docText: textarea.value,
+          cursorOffset: textarea.selectionEnd ?? textarea.value.length,
+          projectPaths: resolveProjectPaths(),
+          activeFilePath: activeFileId || "",
+          limit: 8,
+          explicit: true
+        }).items;
+      }
       const query = prefix !== undefined
         ? prefix
         : extractWordBeforeCursor(textarea.value, textarea.selectionEnd ?? textarea.value.length).word;

@@ -479,7 +479,7 @@ function bindSwipeToClose(panel, direction, onClose, signal) {
       // No interceptar gestos sobre campos editables, scroll del editor, pestañas o tablas
       if (
         target instanceof Element &&
-        target.closest("pre, code, input, textarea, .cm-scroller, .cm-editor, .tabs-strip, table")
+        target.closest("pre, code, input, textarea, .cm-scroller, .cm-editor, .editor-tabs-scroll, .chat-extra-tabs, .settings-tabs-bar, table")
       ) {
         tracking = false;
         return;

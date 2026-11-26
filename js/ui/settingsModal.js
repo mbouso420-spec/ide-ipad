@@ -4,6 +4,7 @@ import { broadcastWorkspaceChange } from "../storage/workspaceDb.js";
 import { escapeHtml, downloadBlob } from "../utils/dom.js";
 import { readStoredValue, saveStoredValue, removeStoredValue } from "../utils/storage.js";
 import { estimateTokens } from "../ai/markdownRenderer.js";
+import { THEME_STORAGE_KEY, THEME_CATALOG, applyTheme, normalizeThemeId } from "./themeManager.js";
 import {
   LEGACY_MIN_PASSPHRASE_LENGTH,
   MIN_PASSPHRASE_LENGTH,
@@ -31,12 +32,196 @@ import {
   getSavedProviderId,
   getModelContextWindow,
   getProviderQuotaStatus,
+  evaluateQuotaRecord,
   validateApiKey,
   fetchLiveFreeModels
 } from "../ai/providers.js";
 
-const THEME_STORAGE_KEY = "studio_theme";
 const MAX_VAULT_FILE_BYTES = 1024 * 1024;
+const QUOTA_TICK_INTERVAL_MS = 1000;
+
+export const QUOTA_SIMULATION_PRESETS = Object.freeze([
+  Object.freeze({ id: "mixed", label: "Mixto (4 estados)" }),
+  Object.freeze({ id: "ready", label: "Disponible" }),
+  Object.freeze({ id: "active", label: "Uso activo" }),
+  Object.freeze({ id: "warning", label: "Cerca del límite" }),
+  Object.freeze({ id: "limited", label: "Agotado" }),
+  Object.freeze({ id: "reset", label: "Restablecido" })
+]);
+
+function getUtcDayKeySafe(nowMs) {
+  try {
+    return new Date(nowMs).toISOString().slice(0, 10);
+  } catch {
+    return "";
+  }
+}
+
+function formatUsdAmount(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "";
+  return `$${value.toFixed(2)}`;
+}
+
+function buildSimulatedQuotaRecords(presetId, baseNow) {
+  const dayUtc = getUtcDayKeySafe(baseNow);
+  const map = new Map();
+  if (presetId === "ready") {
+    for (const id of Object.keys(AI_PROVIDERS)) {
+      map.set(id, null);
+    }
+    return map;
+  }
+  if (presetId === "active") {
+    map.set("gemini", {
+      limitRequests: 1500,
+      remainingRequests: 1210,
+      resetRequestsAt: baseNow + 6 * 3_600_000,
+      updatedAt: baseNow
+    });
+    map.set("groq", {
+      limitRequests: 14400,
+      remainingRequests: 11520,
+      resetRequestsAt: baseNow + 3 * 3_600_000,
+      limitTokens: 6000,
+      remainingTokens: 4500,
+      resetTokensAt: baseNow + 42_000,
+      updatedAt: baseNow
+    });
+    map.set("openrouter", {
+      limitRequests: 20,
+      remainingRequests: 15,
+      resetRequestsAt: baseNow + 52_000,
+      openRouterUsage: {
+        limit: 10,
+        limitRemaining: 7.45,
+        usageDaily: 0.18,
+        limitReset: "Diario 00:00 UTC",
+        usageDayUtc: dayUtc
+      },
+      updatedAt: baseNow
+    });
+    map.set("mistral", {
+      limitTokens: 500000,
+      remainingTokens: 410000,
+      resetTokensAt: baseNow + 55_000,
+      updatedAt: baseNow
+    });
+    return map;
+  }
+  if (presetId === "warning") {
+    map.set("gemini", {
+      limitRequests: 1500,
+      remainingRequests: 180,
+      resetRequestsAt: baseNow + 4 * 3_600_000,
+      updatedAt: baseNow
+    });
+    map.set("groq", {
+      limitRequests: 14400,
+      remainingRequests: 2100,
+      resetRequestsAt: baseNow + 2 * 3_600_000,
+      limitTokens: 6000,
+      remainingTokens: 900,
+      resetTokensAt: baseNow + 38_000,
+      updatedAt: baseNow
+    });
+    map.set("openrouter", {
+      limitRequests: 20,
+      remainingRequests: 3,
+      resetRequestsAt: baseNow + 40_000,
+      openRouterUsage: {
+        limit: 5,
+        limitRemaining: 0.65,
+        usageDaily: 0.85,
+        limitReset: "Diario 00:00 UTC",
+        usageDayUtc: dayUtc
+      },
+      updatedAt: baseNow
+    });
+    map.set("mistral", {
+      limitTokens: 500000,
+      remainingTokens: 85000,
+      resetTokensAt: baseNow + 50_000,
+      updatedAt: baseNow
+    });
+    return map;
+  }
+  if (presetId === "limited") {
+    map.set("gemini", {
+      limitRequests: 1500,
+      remainingRequests: 0,
+      resetRequestsAt: baseNow + 15_000,
+      retryAfterAt: baseNow + 15_000,
+      updatedAt: baseNow
+    });
+    map.set("groq", {
+      limitRequests: 14400,
+      remainingRequests: 1200,
+      resetRequestsAt: baseNow + 2 * 3_600_000,
+      limitTokens: 6000,
+      remainingTokens: 0,
+      resetTokensAt: baseNow + 45_000,
+      retryAfterAt: baseNow + 45_000,
+      updatedAt: baseNow
+    });
+    map.set("openrouter", {
+      limitRequests: 20,
+      remainingRequests: 0,
+      resetRequestsAt: baseNow + 3 * 60_000,
+      retryAfterAt: baseNow + 3 * 60_000,
+      updatedAt: baseNow
+    });
+    map.set("mistral", {
+      limitTokens: 500000,
+      remainingTokens: 0,
+      resetTokensAt: baseNow + 2 * 3_600_000 + 15 * 60_000,
+      retryAfterAt: baseNow + 2 * 3_600_000 + 15 * 60_000,
+      updatedAt: baseNow
+    });
+    return map;
+  }
+  if (presetId === "reset") {
+    for (const id of Object.keys(AI_PROVIDERS)) {
+      map.set(id, {
+        lastResetAt: baseNow - 1000,
+        lastResetNoticeUntil: baseNow + 5 * 60_000,
+        updatedAt: baseNow - 1000
+      });
+    }
+    return map;
+  }
+  // Default: "mixed" (muestra los 4 estados clave a la vez, con cuenta regresiva viva de 12 s en Mistral)
+  map.set("gemini", null);
+  map.set("groq", {
+    limitRequests: 14400,
+    remainingRequests: 11420,
+    resetRequestsAt: baseNow + 2 * 3_600_000 + 15 * 60_000,
+    limitTokens: 6000,
+    remainingTokens: 4800,
+    resetTokensAt: baseNow + 48_000,
+    updatedAt: baseNow
+  });
+  map.set("openrouter", {
+    limitRequests: 20,
+    remainingRequests: 3,
+    resetRequestsAt: baseNow + 45_000,
+    openRouterUsage: {
+      limit: 10,
+      limitRemaining: 1.5,
+      usageDaily: 0.42,
+      limitReset: "Diario 00:00 UTC",
+      usageDayUtc: dayUtc
+    },
+    updatedAt: baseNow
+  });
+  map.set("mistral", {
+    limitTokens: 500000,
+    remainingTokens: 0,
+    resetTokensAt: baseNow + 12_000,
+    retryAfterAt: baseNow + 12_000,
+    updatedAt: baseNow
+  });
+  return map;
+}
 
 export const KEYBOARD_SHORTCUTS = [
   { combo: "Cmd/Ctrl + P", desc: "Apertura rápida de archivo y salto directo a línea (ej. app.js:145)", category: "Navegación" },
@@ -84,19 +269,28 @@ export function initSettingsModal({
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = controller ? { signal: controller.signal } : undefined;
   let modelsRenderController = null;
-  let verifyController = null;
+  const verifyControllers = new Map();
   const verifyFeedbackByProvider = new Map();
+  const lastRenderedQuotaStates = new Map();
+  let quotaCountdownTimer = 0;
+  let simulationPreset = null;
+  let simulationRecords = null;
+  let simulationTimeOffsetMs = 0;
+
   const dialog = document.getElementById("settings-dialog");
   const openBtn = document.getElementById("btn-open-settings");
   const closeBtn = document.getElementById("btn-close-settings");
 
   const selectTheme = document.getElementById("select-theme");
+  const themeGridEl = document.getElementById("settings-theme-grid");
   const chkWordWrap = document.getElementById("setting-word-wrap");
   const chkMinimap = document.getElementById("setting-minimap");
   const chkHardwareKeyboard = document.getElementById("setting-hardware-keyboard");
   const selectKeyStorage = document.getElementById("setting-key-storage");
   const selectAutosave = document.getElementById("setting-autosave-delay");
   const modelsListEl = document.getElementById("settings-active-models-list");
+  const simToggleBtn = document.getElementById("btn-models-sim-toggle");
+  const simBarEl = document.getElementById("models-sim-bar");
   const quotaTextEl = document.getElementById("setting-quota-text");
   const vaultPassphraseInput = document.getElementById("vault-passphrase-input");
   const btnExportVault = document.getElementById("btn-export-keys-encrypted");
@@ -108,18 +302,293 @@ export function initSettingsModal({
 
   const tabButtons = dialog?.querySelectorAll(".settings-tab-btn");
   const tabPanels = dialog?.querySelectorAll(".settings-tab-panel");
+  const panelModelsEl = dialog?.querySelector?.('.settings-tab-panel[data-tab="models"]') || null;
+
+  function stopQuotaCountdownTimer() {
+    if (quotaCountdownTimer) {
+      const timerApi = typeof window !== "undefined" ? window : globalThis;
+      timerApi.clearInterval(quotaCountdownTimer);
+      quotaCountdownTimer = 0;
+    }
+  }
+
+  function abortAllVerifications() {
+    for (const ctrl of verifyControllers.values()) {
+      try {
+        ctrl?.abort?.();
+      } catch {
+        // Ignorar abort redundante
+      }
+    }
+    verifyControllers.clear();
+    for (const [pid, info] of verifyFeedbackByProvider.entries()) {
+      if (info?.status === "checking") {
+        verifyFeedbackByProvider.delete(pid);
+      }
+    }
+  }
+
+  function isModelsTabVisible() {
+    if (!dialog?.open) return false;
+    if (typeof document !== "undefined" && document.hidden) return false;
+    if (panelModelsEl && panelModelsEl.hidden) return false;
+    return true;
+  }
+
+  function getQuotaNowMs() {
+    return Date.now() + (simulationPreset ? simulationTimeOffsetMs : 0);
+  }
+
+  function getEffectiveQuotaStatus(providerId, hasKey, nowMs = getQuotaNowMs()) {
+    if (simulationPreset && simulationRecords) {
+      return evaluateQuotaRecord(providerId, simulationRecords.get(providerId) ?? null, nowMs);
+    }
+    if (!hasKey) return null;
+    return getProviderQuotaStatus(providerId, nowMs);
+  }
+
+  function exitSimulationMode(shouldRefresh = true) {
+    const wasActive = Boolean(simulationPreset);
+    simulationPreset = null;
+    simulationRecords = null;
+    simulationTimeOffsetMs = 0;
+    syncSimulationBarUi();
+    if (wasActive && shouldRefresh) {
+      refreshTokensMeter();
+    }
+  }
+
+  function activateSimulationPreset(presetId) {
+    const valid = QUOTA_SIMULATION_PRESETS.some((p) => p.id === presetId) ? presetId : "mixed";
+    const baseNow = Date.now();
+    simulationPreset = valid;
+    simulationTimeOffsetMs = 0;
+    simulationRecords = buildSimulatedQuotaRecords(valid, baseNow);
+    syncSimulationBarUi();
+    refreshTokensMeter();
+  }
+
+  function advanceSimulationReset() {
+    if (!simulationPreset || !simulationRecords) return;
+    const nowMs = getQuotaNowMs();
+    let nearestResetAt = Infinity;
+    for (const pid of Object.keys(AI_PROVIDERS)) {
+      const st = evaluateQuotaRecord(pid, simulationRecords.get(pid) ?? null, nowMs);
+      if (st.resetAt && st.resetAt > nowMs && st.resetAt < nearestResetAt) {
+        nearestResetAt = st.resetAt;
+      }
+    }
+    if (Number.isFinite(nearestResetAt)) {
+      simulationTimeOffsetMs += nearestResetAt - nowMs + 1000;
+      refreshTokensMeter();
+    }
+  }
+
+  function hasAnyActiveSimulatedCountdown() {
+    if (!simulationPreset || !simulationRecords) return false;
+    const nowMs = getQuotaNowMs();
+    for (const pid of Object.keys(AI_PROVIDERS)) {
+      const st = evaluateQuotaRecord(pid, simulationRecords.get(pid) ?? null, nowMs);
+      if (st.resetAt && st.resetAt > nowMs) return true;
+    }
+    return false;
+  }
+
+  function syncSimulationBarUi() {
+    const active = Boolean(simulationPreset);
+    if (simToggleBtn) {
+      simToggleBtn.setAttribute("aria-pressed", String(active));
+      simToggleBtn.classList.toggle("is-active", active);
+    }
+    if (!simBarEl) return;
+    simBarEl.hidden = !active;
+    if (!active) {
+      simBarEl.innerHTML = "";
+      return;
+    }
+    simBarEl.innerHTML = "";
+
+    const banner = document.createElement("div");
+    banner.className = "models-sim-banner";
+    banner.setAttribute("role", "status");
+    const bannerText = document.createElement("span");
+    bannerText.className = "models-sim-banner-text";
+    bannerText.textContent = "Vista previa simulada (sin consumo real ni cambios guardados)";
+    const exitBtn = document.createElement("button");
+    exitBtn.type = "button";
+    exitBtn.className = "btn btn-ghost btn-sm";
+    exitBtn.setAttribute("data-sim-action", "exit");
+    exitBtn.textContent = "Salir";
+    exitBtn.addEventListener("click", () => exitSimulationMode(true));
+    banner.appendChild(bannerText);
+    banner.appendChild(exitBtn);
+
+    const presetsRow = document.createElement("div");
+    presetsRow.className = "models-sim-presets";
+    presetsRow.setAttribute("role", "group");
+    presetsRow.setAttribute("aria-label", "Escenarios de simulación de cuota");
+
+    for (const preset of QUOTA_SIMULATION_PRESETS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isSelected = simulationPreset === preset.id;
+      btn.className = isSelected ? "models-sim-pill is-active" : "models-sim-pill";
+      btn.setAttribute("data-sim-preset", preset.id);
+      btn.setAttribute("aria-pressed", String(isSelected));
+      btn.textContent = preset.label;
+      btn.addEventListener("click", () => activateSimulationPreset(preset.id));
+      presetsRow.appendChild(btn);
+    }
+
+    if (hasAnyActiveSimulatedCountdown()) {
+      const advanceBtn = document.createElement("button");
+      advanceBtn.type = "button";
+      advanceBtn.className = "models-sim-pill models-sim-advance";
+      advanceBtn.setAttribute("data-sim-action", "advance-reset");
+      advanceBtn.textContent = "Avanzar reset";
+      advanceBtn.title = "Adelanta el reloj simulado para comprobar el restablecimiento automático";
+      advanceBtn.addEventListener("click", () => advanceSimulationReset());
+      presetsRow.appendChild(advanceBtn);
+    }
+
+    simBarEl.appendChild(banner);
+    simBarEl.appendChild(presetsRow);
+  }
+
+  function tickQuotaCountdowns() {
+    if (!isModelsTabVisible()) {
+      stopQuotaCountdownTimer();
+      return;
+    }
+    const nowMs = getQuotaNowMs();
+    let anyActiveCountdown = false;
+    let stateTransitioned = false;
+
+    for (const p of Object.values(AI_PROVIDERS || {})) {
+      const key = getApiKey(p.id);
+      const hasKey = Boolean(key && key.trim());
+      const quota = getEffectiveQuotaStatus(p.id, hasKey, nowMs);
+      const prevState = lastRenderedQuotaStates.get(p.id) || "unconfigured";
+      const nextState = quota ? quota.state : "unconfigured";
+      if (nextState !== prevState) {
+        stateTransitioned = true;
+        break;
+      }
+      if (quota?.resetAt && quota.resetAt > nowMs) {
+        anyActiveCountdown = true;
+        const resetEl = modelsListEl?.querySelector?.(`[data-quota-reset-el="${p.id}"]`);
+        if (resetEl && quota.resetLabel) {
+          resetEl.textContent = quota.resetLabel;
+        }
+      }
+    }
+
+    if (stateTransitioned) {
+      refreshTokensMeter();
+      return;
+    }
+    if (!anyActiveCountdown) {
+      stopQuotaCountdownTimer();
+    }
+  }
+
+  function syncQuotaCountdownTimer(hasActiveCountdown) {
+    if (hasActiveCountdown && isModelsTabVisible()) {
+      if (!quotaCountdownTimer) {
+        const timerApi = typeof window !== "undefined" ? window : globalThis;
+        quotaCountdownTimer = timerApi.setInterval(tickQuotaCountdowns, QUOTA_TICK_INTERVAL_MS);
+        if (quotaCountdownTimer && typeof quotaCountdownTimer.unref === "function") {
+          quotaCountdownTimer.unref();
+        }
+      }
+    } else {
+      stopQuotaCountdownTimer();
+    }
+  }
+
+  function syncThemeSwatchSelection(activeId) {
+    if (!themeGridEl) return;
+    const normalized = normalizeThemeId(activeId);
+    const cards = themeGridEl.querySelectorAll?.(".theme-swatch-card") || [];
+    cards.forEach((card) => {
+      const cid = card.dataset?.themeId || card.getAttribute?.("data-theme-id");
+      const active = cid === normalized;
+      card.classList.toggle("is-active", active);
+      card.setAttribute("aria-checked", String(active));
+    });
+  }
+
+  function applySelectedTheme(themeId) {
+    const normalized = normalizeThemeId(themeId);
+    applyTheme(normalized, {
+      persist: true,
+      broadcast: true,
+      saveStoredValue,
+      removeStoredValue,
+      broadcastWorkspaceChange,
+      onThemeChange
+    });
+    if (selectTheme) {
+      selectTheme.value = normalized;
+    }
+    syncThemeSwatchSelection(normalized);
+  }
+
+  function renderThemeSwatchGrid(activeId = "default") {
+    if (!themeGridEl) return;
+    const normalized = normalizeThemeId(activeId);
+    themeGridEl.innerHTML = "";
+    themeGridEl.setAttribute("role", "radiogroup");
+    themeGridEl.setAttribute("aria-label", "Temas visuales del IDE");
+
+    for (const theme of THEME_CATALOG) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isSelected = theme.id === normalized;
+      btn.className = isSelected ? "theme-swatch-card is-active" : "theme-swatch-card";
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", String(isSelected));
+      btn.setAttribute("data-theme-id", theme.id);
+      btn.setAttribute("aria-label", theme.label);
+      btn.title = theme.label;
+
+      const dotsWrap = document.createElement("span");
+      dotsWrap.className = "theme-swatch-dots";
+      dotsWrap.setAttribute("aria-hidden", "true");
+      for (const color of theme.swatches || []) {
+        const dot = document.createElement("span");
+        dot.className = "theme-swatch-dot";
+        dot.style.setProperty("--swatch-color", color);
+        dotsWrap.appendChild(dot);
+      }
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "theme-swatch-name";
+      nameEl.textContent = theme.shortLabel || theme.label;
+
+      const badgeEl = document.createElement("span");
+      badgeEl.className = "theme-swatch-group";
+      badgeEl.textContent = theme.isLight ? "Claro" : "Oscuro";
+
+      btn.appendChild(dotsWrap);
+      btn.appendChild(nameEl);
+      btn.appendChild(badgeEl);
+      btn.addEventListener("click", () => applySelectedTheme(theme.id), listenOpts);
+      themeGridEl.appendChild(btn);
+    }
+  }
 
   function open() {
     if (!dialog) return;
+    if (!dialog.open) {
+      dialog.showModal();
+    }
     syncControlsWithState();
     refreshStorageInfo();
     if (shortcutsFilter) shortcutsFilter.value = "";
     renderShortcutsList("");
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
     setVaultStatus("", "neutral");
-    if (!dialog.open) {
-      dialog.showModal();
-    }
     keyboardRouter.pushModal({
       id: "settings-dialog",
       blockGlobalShortcuts: true,
@@ -128,6 +597,9 @@ export function initSettingsModal({
   }
 
   function close() {
+    stopQuotaCountdownTimer();
+    abortAllVerifications();
+    exitSimulationMode(false);
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
     keyboardRouter.popModal("settings-dialog");
     if (dialog?.open) {
@@ -155,7 +627,10 @@ export function initSettingsModal({
       }
     } catch (_) {}
 
-    const usedTokens = estimateTokens(contextChars);
+    const rawEstimated = estimateTokens(contextChars);
+    const usedTokens = Number.isFinite(rawEstimated) && rawEstimated >= 0 ? Math.floor(rawEstimated) : 0;
+    const isSimulated = Boolean(simulationPreset);
+    const nowMs = getQuotaNowMs();
     const activeProviderId = getSavedProviderId();
     let effectiveProviderId = activeProviderId;
     let activeKey = getApiKey(activeProviderId);
@@ -173,7 +648,29 @@ export function initSettingsModal({
     const provider = AI_PROVIDERS[effectiveProviderId] || AI_PROVIDERS.gemini;
     const maxModelTokens = getModelContextWindow(effectiveProviderId, activeModelId);
 
-    if (!hasKey) {
+    if (isSimulated) {
+      const remainingTokens = Math.max(0, maxModelTokens - usedTokens);
+      const availablePct = maxModelTokens > 0
+        ? Math.max(0, Math.min(100, Math.round((remainingTokens / maxModelTokens) * 100)))
+        : 100;
+      if (pctEl) {
+        pctEl.textContent = "Vista previa simulada (sin consumo real)";
+        pctEl.className = "models-tokens-badge badge-sim";
+      }
+      if (fillEl) {
+        fillEl.style.setProperty("--progress-val", String(availablePct));
+        fillEl.dataset.state = availablePct > 40 ? "good" : availablePct > 15 ? "warning" : "low";
+      }
+      if (trackEl) {
+        trackEl.setAttribute("aria-valuenow", String(availablePct));
+      }
+      if (detailEl) {
+        detailEl.textContent = `~${usedTokens.toLocaleString()} tokens en contexto actual (modo simulación)`;
+      }
+      if (remainingEl) {
+        remainingEl.textContent = "Vista previa simulada sin modificar tus claves ni cuotas reales";
+      }
+    } else if (!hasKey) {
       if (pctEl) {
         pctEl.textContent = "Sin API key configurada";
         pctEl.className = "models-tokens-badge badge-neutral";
@@ -192,18 +689,30 @@ export function initSettingsModal({
         remainingEl.textContent = "Elegí y configurá una API key de algún proveedor para activar el Asistente";
       }
     } else {
+      const activeQuota = getProviderQuotaStatus(effectiveProviderId, nowMs);
       const remainingTokens = Math.max(0, maxModelTokens - usedTokens);
       const availablePct = maxModelTokens > 0
         ? Math.max(0, Math.min(100, Math.round((remainingTokens / maxModelTokens) * 100)))
         : 100;
 
       if (pctEl) {
-        pctEl.textContent = `${availablePct}% disponible (${connectedProviders.length}/${allProviders.length} conectados · ${provider.name.split(" ")[0]})`;
-        pctEl.className = "models-tokens-badge";
+        if (activeQuota?.state === "limited") {
+          pctEl.textContent = `Límite temporal alcanzado (${provider.name.split(" ")[0]})`;
+          pctEl.className = "models-tokens-badge badge-limited";
+        } else {
+          pctEl.textContent = `${availablePct}% disponible (${connectedProviders.length}/${allProviders.length} conectados · ${provider.name.split(" ")[0]})`;
+          pctEl.className = "models-tokens-badge";
+        }
       }
       if (fillEl) {
         fillEl.style.setProperty("--progress-val", String(availablePct));
-        fillEl.dataset.state = availablePct > 40 ? "good" : availablePct > 15 ? "warning" : "low";
+        fillEl.dataset.state = activeQuota?.state === "limited"
+          ? "low"
+          : availablePct > 40
+            ? "good"
+            : availablePct > 15
+              ? "warning"
+              : "low";
       }
       if (trackEl) {
         trackEl.setAttribute("aria-valuenow", String(availablePct));
@@ -216,88 +725,117 @@ export function initSettingsModal({
       }
     }
 
+    syncSimulationBarUi();
     renderActiveModelsList(usedTokens);
   }
 
   function formatQuotaSummary(quota) {
     if (!quota) {
-      return { state: "ready", main: "Cuota lista", reset: "" };
+      return { state: "ready", main: "Cuota lista", reset: "", pct: 100, showBar: false };
     }
+    const safePct = Number.isFinite(quota.availablePct)
+      ? Math.max(0, Math.min(100, Math.round(quota.availablePct)))
+      : 100;
     if (quota.state === "limited") {
       return {
         state: "limited",
         main: "Límite temporal alcanzado (0% disponible)",
-        reset: quota.resetLabel || quota.resetCadence
+        reset: quota.resetLabel || quota.resetCadence,
+        pct: 0,
+        showBar: true
       };
     }
-    if (quota.state === "active") {
+    if (quota.state === "warning" || quota.state === "active") {
       const parts = [];
-      if (quota.limitRequests != null && quota.remainingRequests != null) {
+      if (Number.isFinite(quota.limitRequests) && Number.isFinite(quota.remainingRequests)) {
         parts.push(`${quota.remainingRequests.toLocaleString()} / ${quota.limitRequests.toLocaleString()} req`);
       }
-      if (quota.limitTokens != null && quota.remainingTokens != null) {
+      if (Number.isFinite(quota.limitTokens) && Number.isFinite(quota.remainingTokens)) {
         parts.push(`${quota.remainingTokens.toLocaleString()} / ${quota.limitTokens.toLocaleString()} tok/min`);
       }
-      const detail = parts.length > 0 ? `Cuota API en vivo: ${parts.join(" · ")}` : `Cuota API activa (${quota.availablePct}% libre)`;
+      const prefix = quota.state === "warning" ? `Cerca del límite (${safePct}% libre)` : `Cuota API en vivo (${safePct}% libre)`;
+      const detail = parts.length > 0 ? `${prefix}: ${parts.join(" · ")}` : prefix;
       return {
-        state: "active",
+        state: quota.state,
         main: detail,
-        reset: quota.resetLabel || quota.resetCadence
+        reset: quota.resetLabel || quota.resetCadence,
+        pct: safePct,
+        showBar: true
       };
     }
     if (quota.state === "reset") {
       return {
         state: "reset",
         main: "Cuota restablecida · 100% disponible",
-        reset: quota.resetCadence
+        reset: quota.resetCadence,
+        pct: 100,
+        showBar: true
       };
     }
     const orUsage = quota.openRouterUsage;
-    if (orUsage && (orUsage.limitRemaining != null || orUsage.usageDaily != null)) {
+    if (orUsage && (Number.isFinite(orUsage.limitRemaining) || Number.isFinite(orUsage.usageDaily))) {
       const parts = [];
-      if (orUsage.limitRemaining != null) parts.push(`Saldo: $${orUsage.limitRemaining}`);
-      if (orUsage.usageDaily != null) parts.push(`Uso hoy: $${orUsage.usageDaily}`);
+      if (Number.isFinite(orUsage.limitRemaining)) parts.push(`Saldo: ${formatUsdAmount(orUsage.limitRemaining)}`);
+      if (Number.isFinite(orUsage.usageDaily)) parts.push(`Uso hoy: ${formatUsdAmount(orUsage.usageDaily)}`);
       return {
         state: "active",
         main: `Cuota OpenRouter: ${parts.join(" · ")}`,
-        reset: orUsage.limitReset ? `Restablecimiento: ${orUsage.limitReset}` : quota.resetCadence
+        reset: orUsage.limitReset ? `Restablecimiento: ${orUsage.limitReset}` : quota.resetCadence,
+        pct: safePct,
+        showBar: false
       };
     }
     return {
       state: "ready",
       main: "Cuota API disponible (sin límite activo)",
-      reset: quota.resetCadence
+      reset: quota.resetCadence,
+      pct: 100,
+      showBar: false
     };
   }
 
   function renderActiveModelsList(usedTokens = 0) {
     if (!modelsListEl) return;
+    const safeUsedTokens = Number.isFinite(usedTokens) && usedTokens >= 0 ? Math.floor(usedTokens) : 0;
+    const isSimulated = Boolean(simulationPreset);
+    const nowMs = getQuotaNowMs();
     const activeProviderId = getSavedProviderId();
     const providers = Object.values(AI_PROVIDERS || {});
+    let hasActiveCountdown = false;
+    lastRenderedQuotaStates.clear();
 
     modelsListEl.innerHTML = providers
       .map((p) => {
         const key = getApiKey(p.id);
         const hasKey = Boolean(key && key.trim());
+        const showConnectedLook = hasKey || isSimulated;
         const isCurrentActive = p.id === activeProviderId;
         const savedModel = getSavedModel(p.id) || p.models?.[0]?.id || "Predeterminado";
         const maxTokens = getModelContextWindow(p.id, savedModel);
-        const quota = hasKey ? getProviderQuotaStatus(p.id) : null;
-        const quotaInfo = hasKey ? formatQuotaSummary(quota) : null;
-        const verifyInfo = verifyFeedbackByProvider.get(p.id) || null;
+        const verifyInfo = !isSimulated ? verifyFeedbackByProvider.get(p.id) || null : null;
+        const keyFailedVerify = Boolean(
+          verifyInfo && (verifyInfo.status === "invalid" || verifyInfo.status === "locked")
+        );
+        const quota = !keyFailedVerify ? getEffectiveQuotaStatus(p.id, hasKey, nowMs) : null;
+        const quotaInfo = quota ? formatQuotaSummary(quota) : null;
+
+        if (quota?.resetAt && quota.resetAt > nowMs) {
+          hasActiveCountdown = true;
+        }
+        lastRenderedQuotaStates.set(p.id, quota ? quota.state : "unconfigured");
 
         let progressPct = 0;
         let meterState = "inactive";
         let detailText = "";
         let remainingText = "";
 
-        if (hasKey) {
-          const remaining = Math.max(0, maxTokens - usedTokens);
+        if (showConnectedLook) {
+          const remaining = Math.max(0, maxTokens - safeUsedTokens);
           progressPct = maxTokens > 0
             ? Math.max(0, Math.min(100, Math.round((remaining / maxTokens) * 100)))
             : 100;
           meterState = progressPct > 40 ? "good" : progressPct > 15 ? "warning" : "low";
-          detailText = `Contexto abierto: ~${usedTokens.toLocaleString()} / ${maxTokens.toLocaleString()} tokens (${progressPct}% libre)`;
+          detailText = `Contexto abierto: ~${safeUsedTokens.toLocaleString()} / ${maxTokens.toLocaleString()} tokens (${progressPct}% libre)`;
           remainingText = `${remaining.toLocaleString()} tokens libres`;
         } else {
           progressPct = 0;
@@ -306,13 +844,33 @@ export function initSettingsModal({
           remainingText = "Sin API key";
         }
 
-        const quotaHtml = hasKey && quotaInfo
-          ? `
-          <div class="models-provider-quota" data-quota-state="${escapeHtml(quotaInfo.state)}">
-            <span class="models-quota-main">${escapeHtml(quotaInfo.main)}</span>
-            ${quotaInfo.reset ? `<span class="models-quota-reset">${escapeHtml(quotaInfo.reset)}</span>` : ""}
-          </div>`
-          : "";
+        let quotaHtml = "";
+        if (!keyFailedVerify) {
+          if (showConnectedLook && quotaInfo) {
+            const barHtml = quotaInfo.showBar
+              ? `
+            <div class="models-quota-bar" role="progressbar" aria-label="Cuota API disponible en ${escapeHtml(p.name)}" aria-valuenow="${quotaInfo.pct}" aria-valuemin="0" aria-valuemax="100">
+              <div class="models-quota-bar-fill" style="--quota-val: ${quotaInfo.pct};" data-quota-state="${escapeHtml(quotaInfo.state)}"></div>
+            </div>`
+              : "";
+            quotaHtml = `
+          <div class="models-provider-quota" data-quota-state="${escapeHtml(quotaInfo.state)}" data-quota-provider="${escapeHtml(p.id)}">
+            <div class="models-quota-row">
+              <span class="models-quota-main">${escapeHtml(quotaInfo.main)}</span>
+              ${quotaInfo.reset ? `<span class="models-quota-reset" data-quota-reset-el="${escapeHtml(p.id)}">${escapeHtml(quotaInfo.reset)}</span>` : ""}
+            </div>
+            ${barHtml}
+          </div>`;
+          } else {
+            const cadence = p.resetCadence || p.freeQuota || "";
+            quotaHtml = `
+          <div class="models-provider-quota" data-quota-state="unconfigured" data-quota-provider="${escapeHtml(p.id)}">
+            <div class="models-quota-row">
+              <span class="models-quota-main">Sin API key · ${escapeHtml(cadence)}</span>
+            </div>
+          </div>`;
+          }
+        }
 
         const verifyHtml = hasKey && verifyInfo
           ? `
@@ -321,20 +879,28 @@ export function initSettingsModal({
           </div>`
           : "";
 
+        const statusBadgeClass = isSimulated
+          ? "badge-sim"
+          : hasKey
+            ? "badge-connected"
+            : "badge-disconnected";
+        const statusBadgeLabel = isSimulated ? "Simulado" : hasKey ? "Conectado" : "Sin API key";
+        const isCheckingThis = verifyInfo?.status === "checking";
+
         return `
         <div class="models-provider-item ${isCurrentActive ? "is-active-provider" : ""}" role="listitem">
           <div class="models-provider-top">
             <div class="models-provider-header">
               <span class="models-provider-name">${escapeHtml(p.name)}</span>
               ${isCurrentActive ? '<span class="models-active-pill">En uso en chat</span>' : ""}
-              <span class="models-status-badge ${hasKey ? "badge-connected" : "badge-disconnected"}">
-                ${hasKey ? "Conectado" : "Sin API key"}
+              <span class="models-status-badge ${statusBadgeClass}">
+                ${statusBadgeLabel}
               </span>
             </div>
             <div class="models-provider-actions">
               ${
-                hasKey
-                  ? `<button type="button" class="btn btn-ghost btn-sm btn-provider-verify" data-verify-provider="${escapeHtml(p.id)}" title="Comprobar validez de la API key y actualizar estado de cuota">${verifyInfo?.status === "checking" ? "Verificando…" : "Verificar"}</button>`
+                hasKey && !isSimulated
+                  ? `<button type="button" class="btn btn-ghost btn-sm btn-provider-verify" data-verify-provider="${escapeHtml(p.id)}" ${isCheckingThis ? "disabled" : ""} title="Comprobar validez de la API key y actualizar estado de cuota">${isCheckingThis ? "Verificando…" : "Verificar"}</button>`
                   : ""
               }
               <button
@@ -380,12 +946,12 @@ export function initSettingsModal({
       verifyButtons.forEach((btn) => {
         btn.addEventListener("click", async () => {
           const pid = btn.dataset?.verifyProvider || btn.getAttribute?.("data-verify-provider");
-          if (!pid) return;
+          if (!pid || simulationPreset) return;
           const key = getApiKey(pid);
           if (!key) return;
-          verifyController?.abort();
+          verifyControllers.get(pid)?.abort?.();
           const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-          verifyController = ctrl;
+          verifyControllers.set(pid, ctrl);
           verifyFeedbackByProvider.set(pid, {
             status: "checking",
             message: "Verificando clave y estado de cuota en vivo…"
@@ -393,7 +959,7 @@ export function initSettingsModal({
           refreshTokensMeter();
           try {
             const res = await validateApiKey(pid, key, ctrl?.signal, { forceRevalidate: true });
-            if (verifyController !== ctrl) return;
+            if (verifyControllers.get(pid) !== ctrl) return;
             verifyFeedbackByProvider.set(pid, {
               status: res.status,
               message: res.message
@@ -406,16 +972,16 @@ export function initSettingsModal({
               }
             }
           } catch (err) {
-            if (verifyController !== ctrl) return;
+            if (verifyControllers.get(pid) !== ctrl) return;
             verifyFeedbackByProvider.set(pid, {
               status: "unknown",
               message: formatSafeErrorMessage(err, [key], "No se pudo verificar la clave en este momento.")
             });
           } finally {
-            if (verifyController === ctrl) {
-              verifyController = null;
+            if (verifyControllers.get(pid) === ctrl) {
+              verifyControllers.delete(pid);
+              refreshTokensMeter();
             }
-            refreshTokensMeter();
           }
         }, renderOpts);
       });
@@ -443,11 +1009,21 @@ export function initSettingsModal({
         modelsListEl.appendChild(btn);
       }
     }
+
+    syncQuotaCountdownTimer(hasActiveCountdown);
   }
 
   function syncControlsWithState() {
+    const savedTheme = normalizeThemeId(readStoredValue(THEME_STORAGE_KEY, "default") || "default");
     if (selectTheme) {
-      selectTheme.value = readStoredValue(THEME_STORAGE_KEY, "default") || "default";
+      selectTheme.value = savedTheme;
+    }
+    if (themeGridEl) {
+      if ((themeGridEl.children?.length || 0) === 0) {
+        renderThemeSwatchGrid(savedTheme);
+      } else {
+        syncThemeSwatchSelection(savedTheme);
+      }
     }
 
     if (chkWordWrap && editor) {
@@ -529,6 +1105,11 @@ export function initSettingsModal({
     tabPanels?.forEach((panel) => {
       panel.hidden = panel.dataset?.tab !== targetTab;
     });
+    if (targetTab === "models") {
+      refreshTokensMeter();
+    } else {
+      stopQuotaCountdownTimer();
+    }
     if (moveFocus && typeof targetBtn.focus === "function") {
       targetBtn.focus();
     }
@@ -569,30 +1150,47 @@ export function initSettingsModal({
   }, listenOpts);
 
   dialog?.addEventListener("close", () => {
+    stopQuotaCountdownTimer();
+    abortAllVerifications();
+    exitSimulationMode(false);
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
     keyboardRouter.popModal("settings-dialog");
   }, listenOpts);
 
+  simToggleBtn?.addEventListener("click", () => {
+    if (simulationPreset) {
+      exitSimulationMode(true);
+    } else {
+      activateSimulationPreset("mixed");
+    }
+  }, listenOpts);
+
   document?.addEventListener?.("visibilitychange", () => {
-    if (document.hidden && vaultPassphraseInput) {
-      vaultPassphraseInput.value = "";
+    if (document.hidden) {
+      stopQuotaCountdownTimer();
+      if (vaultPassphraseInput) {
+        vaultPassphraseInput.value = "";
+      }
+    } else if (isModelsTabVisible()) {
+      refreshTokensMeter();
     }
   }, listenOpts);
 
   window?.addEventListener?.("pagehide", () => {
+    stopQuotaCountdownTimer();
+    abortAllVerifications();
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
   }, listenOpts);
 
   selectTheme?.addEventListener("change", (e) => {
     const chosen = (e?.target ? e.target.value : selectTheme?.value) || "default";
-    if (chosen === "default") {
-      delete document.documentElement.dataset.theme;
-      removeStoredValue(THEME_STORAGE_KEY);
-    } else {
-      document.documentElement.dataset.theme = chosen;
-      saveStoredValue(THEME_STORAGE_KEY, chosen);
-    }
-    onThemeChange?.(chosen);
+    applySelectedTheme(chosen);
+  }, listenOpts);
+
+  window?.addEventListener?.("studio-theme-changed", (e) => {
+    const nextId = normalizeThemeId(e?.detail?.id || document.documentElement?.dataset?.theme || "default");
+    if (selectTheme) selectTheme.value = nextId;
+    syncThemeSwatchSelection(nextId);
   }, listenOpts);
 
   chkWordWrap?.addEventListener("change", () => {
@@ -805,27 +1403,34 @@ export function initSettingsModal({
   }, listenOpts);
 
   window?.addEventListener?.("studio-quota-updated", () => {
-    if (dialog?.open) {
+    if (dialog?.open && !simulationPreset) {
       refreshTokensMeter();
     }
   }, listenOpts);
 
   window?.addEventListener?.("studio-credentials-updated", () => {
     verifyFeedbackByProvider.clear();
+    exitSimulationMode(false);
     if (dialog?.open) {
       refreshTokensMeter();
     }
   }, listenOpts);
+
+  if (themeGridEl) {
+    renderThemeSwatchGrid(normalizeThemeId(readStoredValue(THEME_STORAGE_KEY, "default") || "default"));
+  }
 
   return {
     open,
     close,
     syncControls: syncControlsWithState,
     destroy() {
+      stopQuotaCountdownTimer();
+      abortAllVerifications();
+      exitSimulationMode(false);
       if (vaultPassphraseInput) vaultPassphraseInput.value = "";
-      verifyController?.abort();
-      verifyController = null;
       verifyFeedbackByProvider.clear();
+      lastRenderedQuotaStates.clear();
       modelsRenderController?.abort();
       controller?.abort();
     }

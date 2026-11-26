@@ -3,9 +3,11 @@
  */
 
 import { normalizePath } from "../../storage/workspaceDb.js";
+import { IMAGE_EXTENSIONS } from "../../storage/fileImport.js";
 import { transpileTypeScriptAndJsx } from "../tsTranspiler.js";
 import {
   TS_EXTENSIONS,
+  buildSafeImageDataUrl,
   escapeCloseScript,
   getFileExtension,
   getParentFolder,
@@ -233,6 +235,16 @@ export function buildVirtualModuleBundle({
     }
 
     if (node.ext && !CODE_SOURCE_EXTS.has(node.ext)) {
+      if (IMAGE_EXTENSIONS.has(node.ext) || node.entry?.isBinary) {
+        const builtAsset = buildSafeImageDataUrl(
+          node.entry || { path: node.id, content: node.content },
+          node.id
+        );
+        if (builtAsset?.src) {
+          graphNodes.push({ ...node, kind: "asset", assetUrl: builtAsset.src });
+          continue;
+        }
+      }
       graphNodes.push({ ...node, kind: "text" });
       continue;
     }
@@ -259,7 +271,7 @@ export function buildVirtualModuleBundle({
         if (target) {
           const targetId = normalizePath(target.path);
           if (!visited.has(targetId)) {
-            queue.push({ id: targetId, content: target.content, ext: getFileExtension(targetId) });
+            queue.push({ id: targetId, content: target.content, ext: getFileExtension(targetId), entry: target });
           }
         }
       } else if (/^(?:https?:|data:|blob:)/i.test(spec)) {
@@ -272,7 +284,7 @@ export function buildVirtualModuleBundle({
         if (target) {
           const targetId = normalizePath(target.path);
           if (!visited.has(targetId)) {
-            queue.push({ id: targetId, content: target.content, ext: getFileExtension(targetId) });
+            queue.push({ id: targetId, content: target.content, ext: getFileExtension(targetId), entry: target });
           }
         }
       }
@@ -295,6 +307,16 @@ export function buildVirtualModuleBundle({
           `  __st.textContent = ${cssLit};\n` +
           `  (document.head || document.documentElement).appendChild(__st);\n` +
           `  exports.default = "";\n` +
+          `});`
+      );
+      continue;
+    }
+
+    if (node.kind === "asset") {
+      const urlLit = JSON.stringify(String(node.assetUrl || "")).replace(/</g, "\\u003c");
+      compiledModules.push(
+        `__studioDefine(${idLit}, function (__studioRequire, module, exports) {\n` +
+          `  exports.default = ${urlLit};\n` +
           `});`
       );
       continue;

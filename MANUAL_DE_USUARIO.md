@@ -47,11 +47,12 @@ La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
 * **Centro (`Editor`):** barra de pestañas, controles de edición (`Deshacer`, `Rehacer`, `Buscar`, `Formatear`, `Minimapa`, `Vista dividida`, `Ajuste de línea`, tamaño tipográfico), editor de código, **barra táctil de símbolos rápidos**, **panel táctil de diagnósticos** y barra de estado.
 * **Derecha (`Asistente`):** chat contextual con IA, menciones `@archivo`, contador de tokens en vivo y configuración de proveedores gratuitos.
 
-### Linting en vivo y Panel táctil de Diagnósticos
+### Linting en vivo, Temas Visuales (10 presets WCAG) y Panel táctil de Diagnósticos
 Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX (`.ts`/`.tsx` 100% offline)**, **JSON (`.json`)**, **HTML (`.html`)** o **CSS (`.css`)**, Studio IDE analiza la sintaxis automáticamente (con debounce de 500 ms para cuidar batería y fluidez en el iPad):
-- **Indicador en la barra de estado:** cuando hay errores o advertencias aparece el botón de diagnósticos (`✖ E  ⚠ W`) junto al lenguaje del archivo activo.
+- **Indicador en la barra de estado:** cuando hay errores o advertencias aparece el botón de diagnósticos (`✖ E  ⚠ W`) junto al lenguaje del archivo activo. En archivos HTML y CSS, el analizador también advierte 100% offline sobre **rutas de imágenes locales inexistentes, escapes `../` o diferencias de mayúsculas/minúsculas**.
 - **Panel táctil de diagnósticos:** tocá el contador en la barra de estado, cualquier marcador en el gutter del editor o una píldora de la regla lateral para desplegar el **Panel de Diagnósticos** encima de la barra de estado.
 - **Salto directo al problema:** tocá cualquier diagnóstico de la lista para ir directo a la línea y columna exactas (con objetivos táctiles cómodos de `44px` en iPadOS). Presioná `Escape` o tocá el botón de cierre para ocultarlo.
+- **10 Temas Visuales WCAG 2.1 AA (8 oscuros y 2 claros):** desde **Configuración (`Cmd/Ctrl + ,`) → Apariencia** podés elegir con un toque en la **cuadrícula visual de tarjetas de color** (o desde el selector y la Paleta de Comandos `Cmd/Ctrl + K`) entre `Studio Dark`, `Dracula`, `Nord`, `Monokai`, `Tokyo Night`, `Catppuccin Mocha`, `Gruvbox Dark`, `OLED Negro Puro`, `Studio Light` y `Solarized Light`. Además, en la barra de estado inferior contás con el botón rápido **Alternar tema claro/oscuro** (icono de destellos junto al engranaje) que recuerda tu último tema oscuro y tu último tema claro, sincronizando automáticamente el color de la barra de Safari/iPadOS, el editor CodeMirror y el minimapa.
 
 ### Atajos de teclado (PC o Magic Keyboard en iPad)
 
@@ -101,10 +102,10 @@ Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX (`.t
    - Si intentás cerrar una pestaña que tiene cambios locales aún no sincronizados con GitHub, el IDE abre un diálogo de confirmación accesible antes de purgar el estado de memoria del archivo.
 5. **Adaptación fluida a la rotación de pantalla:**
    - Si rotás el iPad de horizontal a vertical o reacomodás el tamaño de ventana en Stage Manager, los paneles laterales se re-ajustan proporcionalmente al instante para que nunca desborden la pantalla ni queden cortados.
-6. **Soporte y gestión de imágenes y archivos binarios:**
+6. **Soporte y gestión de imágenes, DX en editor y archivos binarios:**
    - Si abrís una imagen (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.ico`), el panel central monta una previsualización visual con sus dimensiones en píxeles, peso formateado, botón de descarga directa y botón para **Cargar / Reemplazar imagen**.
-   - **Arrastrar y soltar (Drag & Drop):** Podés arrastrar archivos de imagen directamente sobre la tarjeta del editor o sobre el árbol del explorador para cargarlos en el proyecto al instante.
-   - **Pegar desde el portapapeles (`Ctrl+V` / `Cmd+V`):** Si tomás una captura de pantalla o copiás una imagen en tu iPad o PC, al pulsar `Ctrl+V` teniendo un archivo de imagen abierto se guardará automáticamente en el proyecto.
+   - **Arrastrar, soltar o pegar directo en el editor:** podés arrastrar archivos de imagen (o pegar capturas con `Ctrl+V` / `Cmd+V`) sobre un archivo `.html`, `.css` o `.md` abierto en el editor; Studio IDE los valida (límite 5 MB y saneamiento SVG), los guarda automáticamente en `assets/` e inserta en el cursor `<img src="..." alt="...">`, `url("...")` o `![...](...)` con la ruta relativa exacta. También funciona sobre la tarjeta de vista previa binaria o el árbol del explorador.
+   - **Autocompletado de rutas de imágenes:** al escribir dentro de `<img src="...">`, `<source srcset="...">`, `url(...)` en CSS o `![](...)` en Markdown, el editor sugiere automáticamente las rutas relativas de las imágenes de tu proyecto.
    - Si creás un archivo de imagen nuevo con **+ Archivo** (ej. `logo.png`), el editor te presentará un asistente visual con acceso directo para seleccionar una imagen de tu disco o arrastrarla.
    - Si abrís cualquier otro archivo binario (`.pdf`, `.zip`, `.wasm`), el IDE presenta una ficha técnica con su peso y opción de descarga, protegiendo a CodeMirror y a la memoria del navegador de corrupciones por texto plano.
 
@@ -169,8 +170,8 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
   - Iconos de favoritos `<link rel="icon">` y `apple-touch-icon`.
   - Posters de video `<video poster="...">`.
   - Botones de formulario `<input type="image" src="...">`.
-  - Gráficos vectoriales SVG `<image href="...">`.
-  - Estilos inline con imágenes de fondo (`style="background: url('...');"`).
+  - Gráficos vectoriales SVG `<image href="...">` (incluidos SVGs de Illustrator/Inkscape con `<![CDATA[...]]>`).
+  - Estilos inline y hojas CSS con imágenes de fondo (`style="background: url('...');"`, `el.style.backgroundImage = ...` dinámico desde JS e imágenes hasta 5 MB sin afectar las hojas de estilo) e importaciones ES Modules (`import logo from "./logo.png"`).
 - **Vista previa contextual o directa de imágenes:** Si abrís la Vista Previa teniendo un archivo de imagen seleccionado, el visor te permite alternar entre ver la imagen aplicada en el HTML del proyecto o abrir el visor dedicado de imágenes (con controles de zoom *Ajustar*, *100%* y *200%* sobre cuadrícula de transparencia y dimensiones exactas en px).
 - **Imágenes en Markdown:** Los documentos `.md` previsualizan imágenes locales escritas con sintaxis estándar `![Alt](./foto.png "Título")` o URLs externas (`https://...`).
 
@@ -217,6 +218,12 @@ En el panel **Asistente**, tocá el icono del **engranaje** para configurar tu p
 2. **Google Gemini (Gratis — AI Studio):** clave en `https://aistudio.google.com/apikey`. Cuenta con selección de modelos gratuitos (`gemini-2.5-flash`, etc.).
 3. **OpenRouter (Modelos gratuitos `:free`):** clave en `https://openrouter.ai/keys`.
 4. **Mistral (Gratis — La Plateforme):** clave en `https://console.mistral.ai/api-keys`.
+
+### Rastreo en vivo de cuotas, restablecimiento y Modo Simulación
+En **Configuración (`Cmd/Ctrl + ,`) → Modelos** contás con un panel unificado para los 4 proveedores:
+- **Estado y cadencia visibles siempre:** incluso antes de configurar una API key, cada tarjeta muestra la cadencia de restablecimiento de su nivel gratuito.
+- **Cuota y cuenta regresiva en vivo:** al conectar una clave y conversar con el Asistente o pulsar **Verificar**, Studio IDE lee las cabeceras reales de rate-limit (Groq, Mistral, OpenRouter) y los tiempos de espera de Gemini (`429`), mostrando una barra dedicada de cuota y una cuenta regresiva en tiempo real que pasa automáticamente al estado **Cuota restablecida** al vencer el período.
+- **Modo Simulación visual (`Simular cuota`):** tocá **Simular cuota** para previsualizar todos los estados visuales (`Mixto`, `Listo`, `Activo`, `Advertencia`, `Limitado`, `Restablecido` y **Avanzar reset**) sin necesitar una API key ni modificar tus credenciales guardadas (se ejecuta 100% en memoria y se desactiva automáticamente al cerrar Configuración).
 
 ### Bóveda cifrada AES-GCM 256 endurecida y migración de claves (PC ↔ iPad)
 Para resguardar y trasladar tus API keys de IA y tu token de GitHub entre dispositivos de forma segura:

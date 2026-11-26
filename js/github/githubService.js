@@ -15,7 +15,7 @@ import {
   sanitizeErrorCause,
   validateCredentialFormat
 } from "../security/credentialGuard.js";
-import { isBinaryFile, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
+import { isBinaryFile, isImageFile, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
 import { base64ToBytes, hasNullBytes, slugifyName, utf8ToBase64 } from "../utils/encoding.js";
 
 const GH_TOKEN_KEY = "ide.github.pat";
@@ -795,7 +795,7 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
       if (node.mode === "120000") return false;
       if (safePath.startsWith("node_modules/") || safePath.startsWith(".git/")) return false;
       const isBin = isBinaryFile(safePath);
-      const maxSize = isBin ? MAX_IMPORT_FILE_BYTES : MAX_TEXT_FILE_BYTES;
+      const maxSize = isBin || isImageFile(safePath) ? MAX_IMPORT_FILE_BYTES : MAX_TEXT_FILE_BYTES;
       if (typeof node.size === "number" && node.size > maxSize) return false;
       return true;
     })
@@ -1004,7 +1004,7 @@ export async function compareRemoteCommits({ token, owner, repo, base, head }) {
       if (safePath.startsWith("node_modules/") || safePath.startsWith(".git/")) return null;
       if (f?.status !== "removed" && typeof f?.size === "number") {
         const isBin = isBinaryFile(safePath);
-        const maxSize = isBin ? MAX_IMPORT_FILE_BYTES : MAX_TEXT_FILE_BYTES;
+        const maxSize = isBin || isImageFile(safePath) ? MAX_IMPORT_FILE_BYTES : MAX_TEXT_FILE_BYTES;
         if (f.size > maxSize) return null;
       }
       const safePrevRaw = f?.previous_filename ? sanitizeRemoteRepoPath(f.previous_filename) || null : null;
@@ -1494,19 +1494,33 @@ export async function fetchGistBackupContent(token, gistId) {
       throw new Error(`El manifiesto del Gist excede el límite máximo permitido (${MAX_GIST_RESTORE_ENTRIES} archivos).`);
     }
 
+    const maxGistBase64Chars = Math.ceil((MAX_IMPORT_FILE_BYTES * 4) / 3) + 4;
     const sanitizedEntries = rawEntries
       .map((e) => {
         if (!e || typeof e.path !== "string") return null;
         const safePath = sanitizeRemoteRepoPath(e.path);
         if (!safePath) return null;
         const isBinary = Boolean(e.isBinary);
+        let safeBase64 = null;
+        if (isBinary && typeof e.base64 === "string") {
+          const compact = e.base64.replace(/\s+/g, "");
+          if (
+            compact.length > 0 &&
+            compact.length <= maxGistBase64Chars &&
+            compact.length % 4 === 0 &&
+            /^[A-Za-z0-9+/]*={0,2}$/.test(compact)
+          ) {
+            safeBase64 = compact;
+          }
+        }
+        const safeMode = e.mode === "100755" ? "100755" : e.mode === "100644" ? "100644" : null;
         return {
           path: safePath,
           isFolder: false,
           isBinary,
           content: !isBinary && typeof e.content === "string" ? e.content : "",
-          base64: isBinary && typeof e.base64 === "string" ? e.base64 : null,
-          mode: typeof e.mode === "string" ? e.mode : null
+          base64: safeBase64,
+          mode: safeMode
         };
       })
       .filter(Boolean);

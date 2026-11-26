@@ -92,13 +92,18 @@ function doesBackupKeyBelongToProject(storage, key, projectId) {
   return payload.items.some((it) => it.projectId === projectId);
 }
 
+const MAX_FUTURE_CLOCK_SKEW_MS = 60_000;
+
 function parseBackupPayload(raw) {
   if (!raw) return { savedAt: 0, projectId: null, items: [] };
   try {
     const parsed = JSON.parse(raw);
-    const savedAt = typeof parsed?.savedAt === "number" && Number.isFinite(parsed.savedAt) && parsed.savedAt > 0
-      ? parsed.savedAt
-      : 0;
+    const maxAllowedSavedAt = Date.now() + MAX_FUTURE_CLOCK_SKEW_MS;
+    const rawSavedAt =
+      typeof parsed?.savedAt === "number" && Number.isFinite(parsed.savedAt) && parsed.savedAt > 0
+        ? parsed.savedAt
+        : 0;
+    const savedAt = rawSavedAt > maxAllowedSavedAt ? maxAllowedSavedAt : rawSavedAt;
     const projectId = typeof parsed?.projectId === "string" && parsed.projectId ? parsed.projectId : null;
     const items = Array.isArray(parsed?.items) ? parsed.items : [];
     return {

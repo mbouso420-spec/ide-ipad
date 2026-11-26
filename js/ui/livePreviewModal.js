@@ -164,6 +164,7 @@ export function initLivePreviewModal({
   let destroyed = false;
   let previewSessionActive = false;
   let currentBridgeNonce = "";
+  let currentSandboxMode = "";
   let currentPreviewPath = null;
   let activePreviewExt = "";
   /** @type {"auto" | "standalone" | "folder"} */
@@ -257,17 +258,22 @@ export function initLivePreviewModal({
   }, listenOpts);
 
   const MAX_TRANSITIVE_DEPS = 250;
-  const MAX_PROJECT_IMAGE_PRELOADS_DESKTOP = 24;
-  const MAX_PROJECT_IMAGE_PRELOADS_MOBILE = 12;
+  const MAX_PROJECT_IMAGE_PRELOADS_STATIC_DESKTOP = 24;
+  const MAX_PROJECT_IMAGE_PRELOADS_STATIC_MOBILE = 16;
+  const MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP = 48;
+  const MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_MOBILE = 24;
 
-  function getProjectImagePreloadLimit() {
+  function getProjectImagePreloadLimit(hasDynamicScripts = false) {
     const isTouchOrMobile = Boolean(
       (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
         (typeof navigator !== "undefined" &&
           (/iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent || "") ||
             (Number(navigator.maxTouchPoints) > 1 && /Macintosh/i.test(navigator.userAgent || ""))))
     );
-    return isTouchOrMobile ? MAX_PROJECT_IMAGE_PRELOADS_MOBILE : MAX_PROJECT_IMAGE_PRELOADS_DESKTOP;
+    if (hasDynamicScripts) {
+      return isTouchOrMobile ? MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_MOBILE : MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP;
+    }
+    return isTouchOrMobile ? MAX_PROJECT_IMAGE_PRELOADS_STATIC_MOBILE : MAX_PROJECT_IMAGE_PRELOADS_STATIC_DESKTOP;
   }
 
   function isFileContentUnloaded(file) {
@@ -285,6 +291,11 @@ export function initLivePreviewModal({
     return file.content === "" && Boolean(file.blobSha);
   }
 
+  function normalizeLookupNfc(str) {
+    const s = String(str || "");
+    return typeof s.normalize === "function" ? s.normalize("NFC") : s;
+  }
+
   function buildFilesByNormPathMap(allFiles) {
     const exactMap = new Map();
     const lowerMap = new Map();
@@ -293,16 +304,21 @@ export function initLivePreviewModal({
     for (const f of allFiles || []) {
       if (f && f.path) {
         const norm = normalizePath(f.path);
+        const nfcNorm = normalizeLookupNfc(norm);
         exactMap.set(norm, f);
-        const lower = norm.toLowerCase();
+        if (nfcNorm !== norm && !exactMap.has(nfcNorm)) {
+          exactMap.set(nfcNorm, f);
+        }
+        const lower = nfcNorm.toLowerCase();
         if (!lowerMap.has(lower)) {
           lowerMap.set(lower, f);
         }
         const baseName = f.shortName || norm.split("/").pop();
         if (baseName) {
-          const baseLower = baseName.toLowerCase();
+          const nfcBase = normalizeLookupNfc(baseName);
+          const baseLower = nfcBase.toLowerCase();
           shortNameCounts.set(baseLower, (shortNameCounts.get(baseLower) || 0) + 1);
-          shortNameEntries.push([baseName, baseLower, f]);
+          shortNameEntries.push([nfcBase, baseLower, f]);
         }
       }
     }
@@ -315,16 +331,42 @@ export function initLivePreviewModal({
     return {
       get(normPath) {
         if (!normPath) return null;
-        return exactMap.get(normPath) || lowerMap.get(String(normPath).toLowerCase()) || null;
+        const nfc = normalizeLookupNfc(normPath);
+        return exactMap.get(normPath) || exactMap.get(nfc) || lowerMap.get(nfc.toLowerCase()) || null;
       }
     };
   }
 
-  function collectDirectDependencies(file, allFiles) {
+  function extractInlineScriptBodies(htmlText) {
+    if (!htmlText || typeof htmlText !== "string" || !/<script\b/i.test(htmlText)) return [];
+    const bodies = [];
+    const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(htmlText)) !== null) {
+      const attrs = m[1] || "";
+      if (/\bsrc\s*=/i.test(attrs)) continue;
+      const body = m[2] || "";
+      if (body.trim()) bodies.push(body);
+    }
+    return bodies;
+  }
+
+  function collectDirectDependencies(file, allFiles, htmlBaseDir = "") {
     if (!file || typeof file.content !== "string") return [];
     const ext = getFileExtension(file.path);
     if (HTML_EXTENSIONS.has(ext)) {
-      return extractReferencedAssetPaths(file.path, file.content, { includeMedia: true });
+      const htmlDir = getParentFolder(file.path);
+      const refs = new Set(extractReferencedAssetPaths(file.path, file.content, { includeMedia: true }));
+      const inlineBodies = extractInlineScriptBodies(file.content);
+      for (const body of inlineBodies) {
+        for (const dep of extractModuleDependencyPaths(file.path, body, allFiles, { allowParentTraversal: true })) {
+          refs.add(dep);
+        }
+        for (const dep of extractTextAssetPaths(file.path, body, allFiles, { htmlBaseDir: htmlDir })) {
+          refs.add(dep);
+        }
+      }
+      return Array.from(refs);
     }
     if (ext === "css") {
       return extractCssImportPaths(file.path, file.content, { includeMedia: true });
@@ -333,16 +375,16 @@ export function initLivePreviewModal({
       const modDeps = extractModuleDependencyPaths(file.path, file.content, allFiles, {
         allowParentTraversal: true
       });
-      const textDeps = extractTextAssetPaths(file.path, file.content, allFiles);
+      const textDeps = extractTextAssetPaths(file.path, file.content, allFiles, { htmlBaseDir });
       return Array.from(new Set([...modDeps, ...textDeps]));
     }
     if (ext === "json") {
-      return extractTextAssetPaths(file.path, file.content, allFiles);
+      return extractTextAssetPaths(file.path, file.content, allFiles, { htmlBaseDir });
     }
     return [];
   }
 
-  async function loadTransitiveDependencies(seedFiles, allFiles) {
+  async function loadTransitiveDependencies(seedFiles, allFiles, htmlBaseDir = "") {
     const filesByNormPath = buildFilesByNormPathMap(allFiles);
     const visited = new Set();
     let wave = [];
@@ -368,13 +410,16 @@ export function initLivePreviewModal({
       const nextWave = [];
       for (const loadedFile of wave) {
         if (visited.size >= MAX_TRANSITIVE_DEPS) break;
-        const depPaths = collectDirectDependencies(loadedFile, allFiles);
+        const depPaths = collectDirectDependencies(loadedFile, allFiles, htmlBaseDir);
         for (const depPath of depPaths) {
           const norm = normalizePath(depPath);
           if (visited.has(norm)) continue;
           const depFile = filesByNormPath.get(norm);
           if (!depFile) continue;
+          const depNorm = normalizePath(depFile.path);
+          if (visited.has(depNorm)) continue;
           visited.add(norm);
+          visited.add(depNorm);
           nextWave.push(depFile);
           if (visited.size >= MAX_TRANSITIVE_DEPS) break;
         }
@@ -392,13 +437,16 @@ export function initLivePreviewModal({
       if (destroyed) return { html: "", assetMap: new Map() };
     }
 
-    // 2. Descargar transitivamente todas las dependencias locales (HTML -> CSS -> @import / JS/TS)
-    await loadTransitiveDependencies([targetFile], allFiles);
+    const targetFolder = getParentFolder(targetFile.path);
+
+    // 2. Descargar transitivamente todas las dependencias locales (HTML + scripts inline -> CSS -> @import / JS/TS/JSON)
+    await loadTransitiveDependencies([targetFile], allFiles, targetFolder);
     if (destroyed) return { html: "", assetMap: new Map() };
 
-    // 3. Precargar un lote acotado de imágenes restantes (priorizando la misma carpeta) para catálogos dinámicos
-    const targetFolder = getParentFolder(targetFile.path);
+    // 3. Precargar un lote acotado de imágenes restantes (priorizando misma carpeta y carpetas de assets) para catálogos dinámicos
     const targetFolderPrefix = targetFolder ? `${targetFolder}/` : "";
+    const htmlSource = String(targetFile.content || "");
+    const hasDynamicScripts = /<script\b/i.test(htmlSource) || /(^|[\s<])on[a-z]+\s*=/i.test(htmlSource);
     const unloadedCandidates = (allFiles || []).filter((f) => {
       if (!f || !f.path || !isFileContentUnloaded(f)) return false;
       const clean = normalizePath(f.path);
@@ -406,16 +454,22 @@ export function initLivePreviewModal({
       return IMAGE_EXTENSIONS.has(getFileExtension(clean));
     });
     const sameFolderImgs = [];
+    const assetDirImgs = [];
     const otherImgs = [];
     for (const imgFile of unloadedCandidates) {
       const clean = normalizePath(imgFile.path);
       if (!targetFolderPrefix || clean.startsWith(targetFolderPrefix)) {
         sameFolderImgs.push(imgFile);
+      } else if (/^(?:public|static|assets|img|images|media)\//i.test(clean)) {
+        assetDirImgs.push(imgFile);
       } else {
         otherImgs.push(imgFile);
       }
     }
-    const unloadedProjectImages = [...sameFolderImgs, ...otherImgs].slice(0, getProjectImagePreloadLimit());
+    const unloadedProjectImages = [...sameFolderImgs, ...assetDirImgs, ...otherImgs].slice(
+      0,
+      getProjectImagePreloadLimit(hasDynamicScripts)
+    );
     if (unloadedProjectImages.length > 0) {
       try {
         if (typeof ensureFilesLoaded === "function") {
@@ -629,6 +683,7 @@ export function initLivePreviewModal({
     // Navegación inesperada dentro del sandbox: invalidar confianza en el documento activo
     hasControlledSrcdoc = false;
     currentBridgeNonce = "";
+    currentSandboxMode = "";
   }, listenOpts);
 
   const ALLOWED_PREVIEW_DOWNLOAD_MIMES = new Set([
@@ -656,7 +711,13 @@ export function initLivePreviewModal({
       return;
     }
     if (data.action === "download") {
-      if (typeof data.content === "string" && typeof data.filename === "string") {
+      const MAX_PREVIEW_DOWNLOAD_CHARS = 10 * 1024 * 1024;
+      if (
+        currentSandboxMode === "sql" &&
+        typeof data.content === "string" &&
+        data.content.length <= MAX_PREVIEW_DOWNLOAD_CHARS &&
+        typeof data.filename === "string"
+      ) {
         const normMime = String(data.mime || "text/plain;charset=utf-8").trim().toLowerCase();
         const safeMime = ALLOWED_PREVIEW_DOWNLOAD_MIMES.has(normMime) ? normMime : "text/plain;charset=utf-8";
         downloadBlob(new Blob([data.content], { type: safeMime }), data.filename);
@@ -719,6 +780,7 @@ export function initLivePreviewModal({
     }
     hasControlledSrcdoc = false;
     currentBridgeNonce = "";
+    currentSandboxMode = "";
     if (resetSrcdoc && iframe) {
       expectingControlledLoad = false;
       if (iframe.getAttribute("srcdoc")) {
@@ -928,6 +990,7 @@ export function initLivePreviewModal({
       expectingControlledLoad = true;
       hasControlledSrcdoc = true;
       currentBridgeNonce = typeof bridgeNonce === "string" ? bridgeNonce : "";
+      currentSandboxMode = sandboxMode;
       iframe.srcdoc = `${compiledHtml}\n<!-- studio-run:${previewRunSeq} -->`;
     }
     if (consolePanel) {
@@ -1059,7 +1122,6 @@ export function initLivePreviewModal({
     activePreviewExt = ext;
     const extLabel = ext ? `.${ext}` : "sin extensión";
     const folder = getParentFolder(activeFile.path);
-    const sameFolderFiles = filterFolderScopeFiles(files, folder);
 
     // 1. Pestaña HTML: ensambla recursos relativos de todo el proyecto web
     if (HTML_EXTENSIONS.has(ext)) {
@@ -1199,7 +1261,16 @@ export function initLivePreviewModal({
       await ensureFileLoaded(activeFile);
       if (isStale()) return;
     }
-    const unloadedFolderCompanions = sameFolderFiles.filter(isFileContentUnloaded);
+    const folderPrefix = folder ? `${folder}/` : "";
+    const unloadedFolderCompanions = (files || []).filter((f) => {
+      if (!f || !f.path || !isFileContentUnloaded(f)) return false;
+      const clean = normalizePath(f.path);
+      if (isIgnoredPreviewPath(clean)) return false;
+      if (MARKDOWN_EXTENSIONS.has(ext)) {
+        return IMAGE_EXTENSIONS.has(getFileExtension(clean));
+      }
+      return !folderPrefix || clean.startsWith(folderPrefix);
+    }).slice(0, MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP);
     if (unloadedFolderCompanions.length > 0) {
       if (typeof ensureFilesLoaded === "function") {
         await ensureFilesLoaded(unloadedFolderCompanions);
@@ -1208,12 +1279,13 @@ export function initLivePreviewModal({
       }
       if (isStale()) return;
     }
+    const hydratedSameFolderFiles = filterFolderScopeFiles(files, folder);
 
     // 4. Pestaña Python: ejecuta Python 3 real en el navegador (Pyodide WebAssembly) con entrada inline sin popups
     if (PYTHON_EXTENSIONS.has(ext)) {
       hideWebNavigationControls();
       const renderNonce = String(generateBridgeNonce() || "");
-      const compiledPyHtml = buildStandalonePythonPreview(activeFile, sameFolderFiles, folder, {
+      const compiledPyHtml = buildStandalonePythonPreview(activeFile, hydratedSameFolderFiles, folder, {
         bridgeNonce: renderNonce
       });
       showRunnableIframe({
@@ -1269,7 +1341,7 @@ export function initLivePreviewModal({
     // 7. TypeScript / TSX (.ts / .tsx): ejecución offline en navegador o compilador remoto
     if (TS_EXTENSIONS.has(ext)) {
       if (tsRunOverride === "compiler") {
-        await showCRunnerView(activeFile, sameFolderFiles, seq);
+        await showCRunnerView(activeFile, hydratedSameFolderFiles, seq);
         return;
       }
       const savedHtml = getSavedPreviewHtml(projectId);
@@ -1335,7 +1407,7 @@ export function initLivePreviewModal({
       JAVA_EXTENSIONS.has(ext) ||
       CSHARP_EXTENSIONS.has(ext)
     ) {
-      await showCRunnerView(activeFile, sameFolderFiles, seq);
+      await showCRunnerView(activeFile, hydratedSameFolderFiles, seq);
       return;
     }
 

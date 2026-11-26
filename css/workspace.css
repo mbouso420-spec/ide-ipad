@@ -142,10 +142,6 @@
   font-size: var(--text-xs);
 }
 
-.explorer-token-warning[hidden] {
-  display: none;
-}
-
 .explorer-import-confirm {
   display: flex;
   flex-direction: column;
@@ -609,10 +605,6 @@
   white-space: nowrap;
 }
 
-.preview-file-badge[hidden] {
-  display: none;
-}
-
 .preview-stage-split {
   flex: 1;
   min-height: 0;
@@ -634,10 +626,6 @@
   text-align: center;
   background: var(--color-editor-bg);
   color: var(--color-ink-2);
-}
-
-.preview-unavailable-state[hidden] {
-  display: none;
 }
 
 .preview-nav-controls {
@@ -742,10 +730,6 @@
   max-width: 100%;
 }
 
-.preview-iframe[hidden] {
-  display: none;
-}
-
 .preview-console-panel {
   height: 168px;
   max-height: 36%;
@@ -755,10 +739,6 @@
   border-top: var(--rule-hair) solid var(--color-rule-strong);
   background: var(--color-paper);
   color: var(--color-ink);
-}
-
-.preview-console-panel[hidden] {
-  display: none;
 }
 
 .preview-console-header {
@@ -817,10 +797,6 @@
   padding-inline: var(--space-sm);
   border-top: var(--rule-hair) solid var(--color-rule);
   background: var(--color-paper-2);
-}
-
-.preview-repl-form[hidden] {
-  display: none;
 }
 
 .preview-repl-prompt {
@@ -1059,10 +1035,6 @@
   gap: var(--space-md);
 }
 
-.preview-c-runner[hidden] {
-  display: none !important;
-}
-
 .c-runner-shell {
   max-width: 900px;
   width: 100%;
@@ -1240,17 +1212,17 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
-  color: #38bdf8;
+  color: var(--color-accent-text);
   font-weight: 600;
   margin: 6px 0;
   padding: 3px 6px;
-  background: rgba(56, 189, 248, 0.08);
-  border-left: 2px solid #38bdf8;
+  background: var(--color-accent-soft);
+  border-left: 2px solid var(--color-accent);
   border-radius: var(--radius-control);
 }
 
 .c-term-user-prompt {
-  color: #38bdf8;
+  color: var(--color-accent-text);
   user-select: none;
 }
 
@@ -1334,7 +1306,7 @@
 }
 
 .c-term-err-line:hover {
-  background: oklch(62% 0.18 25 / 0.25);
+  background: color-mix(in oklab, var(--color-error) 22%, transparent);
   opacity: 0.95;
   text-decoration: underline;
 }
@@ -1356,13 +1328,13 @@
 
 /* Botón destructivo para descartar cambios en confirmDialog */
 .btn-danger {
-  background: oklch(56% 0.2 25);
-  border-color: oklch(64% 0.18 25);
+  background: oklch(48% 0.18 25);
+  border-color: oklch(54% 0.18 25);
   color: oklch(98% 0.01 25);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: oklch(62% 0.2 25);
+  background: oklch(43% 0.19 25);
 }
 
 /* Barra multi-archivo en Diff Modal (IA multi-archivo & pre-commit navegable) */

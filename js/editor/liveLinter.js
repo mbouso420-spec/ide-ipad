@@ -84,8 +84,8 @@ async function getLazyAcornParse() {
   return typeof mod?.parse === "function" ? mod.parse : null;
 }
 
-function extractHtmlIdValues(rawTag, startOffset) {
-  const ids = [];
+function extractHtmlTagAttributes(rawTag, startOffset) {
+  const attrs = [];
   const len = rawTag.length;
   let pos = startOffset;
   while (pos < len) {
@@ -116,11 +116,189 @@ function extractHtmlIdValues(rawTag, startOffset) {
         attrVal = rawTag.slice(valStart, pos);
       }
     }
-    if (attrName === "id" && attrVal) {
-      ids.push(attrVal);
+    if (attrName) {
+      attrs.push({ name: attrName, value: attrVal, offset: attrStart });
     }
   }
-  return ids;
+  return attrs;
+}
+
+const EXTERNAL_OR_DYNAMIC_ASSET_RE = /^(?:https?:|data:|blob:|mailto:|tel:|javascript:|about:|\/\/|#)/i;
+
+function normalizeProjectAssetPath(rawPath) {
+  return String(rawPath || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .replace(/\/+/g, "/");
+}
+
+function buildProjectPathIndex(projectPaths) {
+  if (!projectPaths) return null;
+  const exactSet = new Set();
+  const lowerMap = new Map();
+  for (const raw of projectPaths) {
+    const clean = normalizeProjectAssetPath(raw);
+    if (!clean) continue;
+    exactSet.add(clean);
+    const lower = clean.toLowerCase();
+    if (!lowerMap.has(lower)) {
+      lowerMap.set(lower, clean);
+    }
+  }
+  return { exactSet, lowerMap };
+}
+
+function isExternalOrDynamicAssetRef(rawRef) {
+  const trimmed = String(rawRef || "").trim();
+  if (!trimmed) return true;
+  if (EXTERNAL_OR_DYNAMIC_ASSET_RE.test(trimmed)) return true;
+  if (trimmed.includes("${") || trimmed.includes("{{") || trimmed.includes("<%")) return true;
+  return false;
+}
+
+function resolveLocalAssetRef(baseFilePath, rawRef) {
+  const stripped = String(rawRef || "").trim().split(/[?#]/)[0].trim();
+  let decoded = stripped;
+  if (stripped.includes("%")) {
+    try {
+      decoded = decodeURIComponent(stripped);
+    } catch {
+      decoded = stripped;
+    }
+  }
+  const normalizedRef = decoded.replace(/\\/g, "/");
+  if (!normalizedRef) return null;
+
+  if (normalizedRef.startsWith("/")) {
+    return {
+      cleanRef: stripped,
+      resolvedPath: normalizeProjectAssetPath(normalizedRef),
+      escapesRoot: false
+    };
+  }
+
+  const baseNorm = normalizeProjectAssetPath(baseFilePath);
+  const stack = baseNorm ? baseNorm.split("/").slice(0, -1) : [];
+  let escapesRoot = false;
+  for (const seg of normalizedRef.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (stack.length > 0) {
+        stack.pop();
+      } else {
+        escapesRoot = true;
+      }
+    } else {
+      stack.push(seg);
+    }
+  }
+  return {
+    cleanRef: stripped,
+    resolvedPath: stack.join("/"),
+    escapesRoot
+  };
+}
+
+function checkLocalAssetReference(rawRef, indexOffset, filePath, pathIndex, tagLabel, pushIssue) {
+  if (!pathIndex || isExternalOrDynamicAssetRef(rawRef)) return;
+  const res = resolveLocalAssetRef(filePath, rawRef);
+  if (!res || !res.resolvedPath) return;
+
+  if (res.escapesRoot) {
+    pushIssue(
+      indexOffset,
+      "warning",
+      `[${tagLabel} warning] La ruta "${res.cleanRef}" sube fuera de la raíz del proyecto.`
+    );
+    return;
+  }
+
+  if (pathIndex.exactSet.has(res.resolvedPath)) return;
+
+  // Coincidencia insensible a mayúsculas/minúsculas (ej. img/Logo.png vs img/logo.png)
+  const caseMatch = pathIndex.lowerMap.get(res.resolvedPath.toLowerCase());
+  if (caseMatch) {
+    pushIssue(
+      indexOffset,
+      "warning",
+      `[${tagLabel} warning] La ruta "${res.cleanRef}" no coincide en mayúsculas/minúsculas (archivo existente: "${caseMatch}").`
+    );
+    return;
+  }
+
+  pushIssue(
+    indexOffset,
+    "warning",
+    `[${tagLabel} warning] Imagen o recurso no encontrado en el proyecto: "${res.cleanRef}".`
+  );
+}
+
+function parseSrcsetUrls(rawSrcset) {
+  const urls = [];
+  const text = String(rawSrcset || "");
+  if (!text.trim()) return urls;
+  // Evitar partir data: URIs que contienen coma
+  if (/^\s*data:/i.test(text)) return urls;
+  for (const part of text.split(",")) {
+    const candidate = part.trim().split(/\s+/)[0];
+    if (candidate) urls.push(candidate);
+  }
+  return urls;
+}
+
+function scanCssUrlsForBrokenAssets(cssText, baseOffset, filePath, pathIndex, tagLabel, pushIssue) {
+  if (!pathIndex || !cssText) return;
+  const len = cssText.length;
+  let i = 0;
+  while (i < len) {
+    const ch = cssText[i];
+    if (ch === "/" && cssText[i + 1] === "*") {
+      const end = cssText.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 2;
+      continue;
+    }
+    if (
+      (ch === "u" || ch === "U") &&
+      (cssText[i + 1] === "r" || cssText[i + 1] === "R") &&
+      (cssText[i + 2] === "l" || cssText[i + 2] === "L") &&
+      cssText[i + 3] === "("
+    ) {
+      const prevCh = i > 0 ? cssText[i - 1] : " ";
+      if (/[a-zA-Z0-9_-]/.test(prevCh)) {
+        i += 1;
+        continue;
+      }
+      const urlStart = i;
+      i += 4;
+      while (i < len && cssText.charCodeAt(i) <= 32) i += 1;
+      let rawRef = "";
+      if (i < len && (cssText[i] === '"' || cssText[i] === "'")) {
+        const q = cssText[i];
+        i += 1;
+        const valStart = i;
+        while (i < len && cssText[i] !== q && cssText[i] !== "\n" && cssText[i] !== "\r") {
+          if (cssText[i] === "\\") i += 2;
+          else i += 1;
+        }
+        rawRef = cssText.slice(valStart, i);
+        if (i < len && cssText[i] === q) i += 1;
+        while (i < len && cssText[i] !== ")" && cssText[i] !== "\n") i += 1;
+        if (i < len && cssText[i] === ")") i += 1;
+      } else {
+        const valStart = i;
+        while (i < len && cssText[i] !== ")" && cssText[i] !== "\n" && cssText[i] !== "\r") i += 1;
+        rawRef = cssText.slice(valStart, i).trim();
+        if (i < len && cssText[i] === ")") i += 1;
+      }
+      if (rawRef) {
+        checkLocalAssetReference(rawRef, baseOffset + urlStart, filePath, pathIndex, tagLabel, pushIssue);
+      }
+      continue;
+    }
+    i += 1;
+  }
 }
 
 /**
@@ -356,16 +534,19 @@ export function lintJson(code) {
 }
 
 /**
- * Valida estructura básica HTML (etiquetas sin cerrar, cierres huérfanos, comentarios abiertos e IDs duplicados).
+ * Valida estructura básica HTML (etiquetas sin cerrar, cierres huérfanos, comentarios abiertos, IDs duplicados
+ * y, cuando se entrega `projectPaths`, rutas locales rotas de imágenes/recursos sin peticiones de red).
  * @param {string} code
+ * @param {{ filePath?: string, projectPaths?: Iterable<string> | null }} [options]
  */
-export function lintHtml(code) {
+export function lintHtml(code, { filePath = "", projectPaths = null } = {}) {
   const src = String(code ?? "");
   if (!src.trim()) return [];
 
   const issues = [];
   const stack = [];
   const seenIds = new Set();
+  const pathIndex = buildProjectPathIndex(projectPaths);
   const len = src.length;
   let i = 0;
 
@@ -458,13 +639,40 @@ export function lintHtml(code) {
     if (!nameMatch) continue;
     const tagName = nameMatch[1].toLowerCase();
 
-    // Detectar IDs duplicados como advertencia (ignorando atributos prefijados como data-id y valores entrecomillados)
-    const idValues = extractHtmlIdValues(rawTag, nameMatch[0].length);
-    for (const idVal of idValues) {
-      if (seenIds.has(idVal)) {
-        pushIssue(lt, "warning", `[HTML warning] Atributo id="${idVal}" duplicado en el documento.`);
-      } else {
-        seenIds.add(idVal);
+    // Extraer atributos una sola vez: IDs duplicados y rutas de imágenes/assets locales
+    const attrs = extractHtmlTagAttributes(rawTag, nameMatch[0].length);
+    let inputType = "";
+    if (pathIndex && tagName === "input") {
+      const typeAttr = attrs.find((a) => a.name === "type");
+      inputType = (typeAttr?.value || "").trim().toLowerCase();
+    }
+
+    for (const attr of attrs) {
+      if (attr.name === "id" && attr.value) {
+        if (seenIds.has(attr.value)) {
+          pushIssue(lt, "warning", `[HTML warning] Atributo id="${attr.value}" duplicado en el documento.`);
+        } else {
+          seenIds.add(attr.value);
+        }
+        continue;
+      }
+      if (!pathIndex || !attr.value) continue;
+
+      const attrPos = lt + 1 + attr.offset;
+      if (
+        (tagName === "img" && attr.name === "src") ||
+        (tagName === "source" && attr.name === "src") ||
+        (tagName === "video" && attr.name === "poster") ||
+        (tagName === "input" && inputType === "image" && attr.name === "src") ||
+        (tagName === "image" && (attr.name === "href" || attr.name === "xlink:href"))
+      ) {
+        checkLocalAssetReference(attr.value, attrPos, filePath, pathIndex, "HTML", pushIssue);
+      } else if ((tagName === "img" || tagName === "source") && attr.name === "srcset") {
+        for (const url of parseSrcsetUrls(attr.value)) {
+          checkLocalAssetReference(url, attrPos, filePath, pathIndex, "HTML", pushIssue);
+        }
+      } else if (attr.name === "style" && /url\s*\(/i.test(attr.value)) {
+        scanCssUrlsForBrokenAssets(attr.value, attrPos, filePath, pathIndex, "HTML", pushIssue);
       }
     }
 
@@ -476,6 +684,10 @@ export function lintHtml(code) {
       if (!closeHit) {
         pushIssue(lt, "error", `[HTML] Etiqueta <${tagName}> sin cierre </${tagName}>.`);
         break;
+      }
+      if (tagName === "style" && pathIndex) {
+        const cssBody = src.slice(i, closeHit.index);
+        scanCssUrlsForBrokenAssets(cssBody, i, filePath, pathIndex, "HTML", pushIssue);
       }
       i = closeHit.index + closeHit[0].length;
       continue;
@@ -727,11 +939,12 @@ export async function lintJavaScript(code, ext = "js", { parseFn = null } = {}) 
 
 /**
  * Valida estructura básica CSS (comentarios/cadenas sin cerrar, llaves/paréntesis/corchetes
- * desbalanceados, declaraciones malformadas y bloques vacíos) sin dependencias externas.
+ * desbalanceados, declaraciones malformadas, bloques vacíos y rutas `url(...)` locales rotas) sin dependencias externas.
  * @param {string} code
+ * @param {{ filePath?: string, projectPaths?: Iterable<string> | null }} [options]
  * @returns {Array<{ line: number, column: number, severity: "error" | "warning", message: string }>}
  */
-export function lintCss(code) {
+export function lintCss(code, { filePath = "", projectPaths = null } = {}) {
   const src = String(code ?? "");
   if (!src.trim()) return [];
 
@@ -739,6 +952,7 @@ export function lintCss(code) {
   const stack = [];
   const pairs = { "{": "}", "(": ")", "[": "]" };
   const closeToOpen = { "}": "{", ")": "(", "]": "[" };
+  const pathIndex = buildProjectPathIndex(projectPaths);
   const len = src.length;
   let i = 0;
 
@@ -923,6 +1137,10 @@ export function lintCss(code) {
     pushIssue(unclosed.index, "error", `[CSS] Falta cerrar '${pairs[unclosed.ch]}' abierto aquí.`);
   }
 
+  if (pathIndex && issues.length < MAX_LIVE_DIAGNOSTICS) {
+    scanCssUrlsForBrokenAssets(src, 0, filePath, pathIndex, "CSS", pushIssue);
+  }
+
   return issues.slice(0, MAX_LIVE_DIAGNOSTICS);
 }
 
@@ -974,10 +1192,10 @@ export async function lintTypeScript(code, ext = "ts", { parseFn = null } = {}) 
  * Ejecuta diagnóstico en vivo sobre el archivo indicado si su extensión está soportada.
  * @param {string} filePath
  * @param {string} content
- * @param {{ parseJsFn?: Function }} [options]
+ * @param {{ parseJsFn?: Function, projectPaths?: Iterable<string> | null }} [options]
  * @returns {Promise<Array<{ line: number, column: number, severity: "error" | "warning", message: string }>>}
  */
-export async function lintDocument(filePath, content, { parseJsFn = null } = {}) {
+export async function lintDocument(filePath, content, { parseJsFn = null, projectPaths = null } = {}) {
   const ext = getExtension(filePath);
   if (!LIVE_LINT_EXTENSIONS.has(ext)) return [];
 
@@ -985,10 +1203,10 @@ export async function lintDocument(filePath, content, { parseJsFn = null } = {})
     return lintJson(content);
   }
   if (ext === "html" || ext === "htm") {
-    return lintHtml(content);
+    return lintHtml(content, { filePath, projectPaths });
   }
   if (ext === "css") {
-    return lintCss(content);
+    return lintCss(content, { filePath, projectPaths });
   }
   if (ext === "ts" || ext === "tsx") {
     return lintTypeScript(content, ext, { parseFn: parseJsFn });

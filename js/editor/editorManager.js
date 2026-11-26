@@ -3,9 +3,13 @@ import { readStoredBool, readStoredValue, saveStoredValue } from "../utils/stora
 import { createMinimapController } from "./minimap.js";
 import { computeSmartReplacement } from "./smartReplace.js";
 import {
+  ASSET_IMAGE_EXTENSIONS,
+  computeRelativeAssetPath,
+  extractAssetPathContext,
   extractWordBeforeCursor,
   extractDocumentIdentifiers,
   getLanguageCompletions,
+  getEditorCompletions,
   createAutocompleteBarController
 } from "./autocompleteCatalog.js";
 import { getIndentSize } from "./languageConfig.js";
@@ -15,9 +19,12 @@ import { isLiveLintablePath, lintDocument, LIVE_LINT_DEBOUNCE_MS } from "./liveL
 
 export { scoreLineSimilarity, computeSmartReplacement } from "./smartReplace.js";
 export {
+  computeRelativeAssetPath,
+  extractAssetPathContext,
   extractWordBeforeCursor,
   scoreCompletionMatch,
-  getLanguageCompletions
+  getLanguageCompletions,
+  getEditorCompletions
 } from "./autocompleteCatalog.js";
 
 const MAX_IDENT_SLICE_CHARS = 120000;
@@ -220,6 +227,74 @@ export function wrapTextWithDelimiters(text, selectedText, cursorBack) {
 }
 
 
+function isDocumentThemeLight() {
+  if (typeof document === "undefined") return false;
+  const theme = document.documentElement?.dataset?.theme || "";
+  return theme === "studio-light" || theme === "solarized-light";
+}
+
+function isImageFileCandidate(file) {
+  if (!file) return false;
+  const type = String(file.type || "").toLowerCase();
+  if (type.startsWith("image/")) return true;
+  const name = String(file.name || "").toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return false;
+  return ASSET_IMAGE_EXTENSIONS.has(name.slice(dot + 1));
+}
+
+function extractImageFilesFromDataTransfer(dataTransfer) {
+  if (!dataTransfer) return [];
+  const out = [];
+  const seen = new Set();
+  if (dataTransfer.files && dataTransfer.files.length > 0) {
+    for (const file of dataTransfer.files) {
+      if (isImageFileCandidate(file) && !seen.has(file)) {
+        seen.add(file);
+        out.push(file);
+      }
+    }
+  }
+  if (out.length === 0 && dataTransfer.items && dataTransfer.items.length > 0) {
+    for (const item of dataTransfer.items) {
+      if (item?.kind === "file" && typeof item.getAsFile === "function") {
+        const file = item.getAsFile();
+        if (isImageFileCandidate(file) && !seen.has(file)) {
+          seen.add(file);
+          out.push(file);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function formatImageInsertSnippet(savedPath, activeFilePath, lang, fallbackName = "") {
+  const rawSaved = String(savedPath || "").trim();
+  if (!rawSaved) return "";
+  const isAlreadyRelative = rawSaved.startsWith("./") || rawSaved.startsWith("../") || rawSaved.startsWith("/");
+  const relPath = isAlreadyRelative
+    ? rawSaved
+    : (computeRelativeAssetPath(activeFilePath || "", rawSaved) || rawSaved);
+  const safePath = relPath.replace(/"/g, "&quot;");
+  const baseName = String(fallbackName || rawSaved.split("/").pop() || "imagen")
+    .replace(/\.[^.]+$/, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/"/g, "&quot;")
+    .trim() || "imagen";
+  const lowerLang = String(lang || "").toLowerCase();
+  if (lowerLang === "html" || lowerLang === "htm") {
+    return `<img src="${safePath}" alt="${baseName}">`;
+  }
+  if (lowerLang === "css") {
+    return `url("${safePath}")`;
+  }
+  if (lowerLang === "markdown" || lowerLang === "md") {
+    return `![${baseName}](${relPath})`;
+  }
+  return `"${safePath}"`;
+}
+
 /**
  * Gestor del motor de código principal basado en CodeMirror 6 vía ES Modules,
  * con caché de estado (historial Undo/Redo y cursor por archivo), indentación inteligente,
@@ -228,7 +303,9 @@ export function wrapTextWithDelimiters(text, selectedText, cursorBack) {
  * @param {{
  *   mountEl: HTMLElement,
  *   onDocChange: (fileId: string, content: string) => void,
- *   onSelectionChange: (selection: { text: string, lineCount: number }) => void
+ *   onSelectionChange: (selection: { text: string, lineCount: number }) => void,
+ *   getProjectFilePaths?: () => string[],
+ *   onImportDroppedImage?: (file: File) => Promise<string | null>
  * }} config
  */
 export async function createEditorManager({
@@ -237,6 +314,8 @@ export async function createEditorManager({
   onSelectionChange,
   onDiagnosticsChange = null,
   onOpenDiagnosticsPanel = null,
+  getProjectFilePaths = null,
+  onImportDroppedImage = null,
   enableMinimap = true,
   isSplitInstance = false,
   enableGlobalRuler = !isSplitInstance,
@@ -269,10 +348,15 @@ export async function createEditorManager({
       applyFontSize,
       applyHardwareKeyboardAttributes,
       wrapTextWithDelimiters,
+      extractImageFilesFromDataTransfer,
+      formatImageInsertSnippet,
+      isDocumentThemeLight,
       onDocChange,
       onSelectionChange,
       onDiagnosticsChange,
       onOpenDiagnosticsPanel,
+      getProjectFilePaths,
+      onImportDroppedImage,
       enableMinimap,
       isSplitInstance,
       enableGlobalRuler,
@@ -321,12 +405,24 @@ export async function createEditorManager({
   const wrapCompartment = new Compartment();
   const contentAttrsCompartment = new Compartment();
   const languageCompartment = new Compartment();
+  const themeCompartment = new Compartment();
   const statesByFile = new Map();
   const MAX_CACHED_STATES = isSplitInstance ? 4 : 15;
   const stateCompartmentPrefs = new WeakMap();
+  let isLightTheme = isDocumentThemeLight();
   let isDestroyed = false;
 
-  function setCachedState(fileId, state, prefs = { wordWrap, hardwareKeyboard }) {
+  function resolveProjectPaths() {
+    if (typeof getProjectFilePaths !== "function") return null;
+    try {
+      const list = getProjectFilePaths();
+      return Array.isArray(list) ? list : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function setCachedState(fileId, state, prefs = { wordWrap, hardwareKeyboard, isLightTheme }) {
     if (!fileId || !state) return;
     if (statesByFile.has(fileId)) {
       statesByFile.delete(fileId);
@@ -351,7 +447,7 @@ export async function createEditorManager({
       if (isDestroyed || typeof factory !== "function") return;
       const ext = buildLoadedLangExtension(lang);
       if (activeFileId === fileId && view) {
-        const prevPrefs = stateCompartmentPrefs.get(view.state) || { wordWrap, hardwareKeyboard };
+        const prevPrefs = stateCompartmentPrefs.get(view.state) || { wordWrap, hardwareKeyboard, isLightTheme };
         try {
           view.dispatch({ effects: languageCompartment.reconfigure(ext) });
           stateCompartmentPrefs.set(view.state, prevPrefs);
@@ -507,6 +603,11 @@ export async function createEditorManager({
     document.addEventListener("visibilitychange", () => {
       if (isDestroyed || !document.hidden) return;
       cancelLiveLint();
+      cancelPendingSelectionEmit();
+      if (docVocabTimer) {
+        clearTimeout(docVocabTimer);
+        docVocabTimer = null;
+      }
       // Liberar estados de CodeMirror de archivos inactivos en segundo plano para reducir RAM en iPadOS
       for (const cachedKey of [...statesByFile.keys()]) {
         if (cachedKey !== activeFileId) {
@@ -528,7 +629,9 @@ export async function createEditorManager({
       if (view.state.doc.length > MAX_LIVE_LINT_CHARS) return;
       const docText = view.state.doc.toString();
       try {
-        const issues = await lintDocument(targetFileId, docText);
+        const issues = await lintDocument(targetFileId, docText, {
+          projectPaths: resolveProjectPaths()
+        });
         if (seq !== liveLintSeq || targetFileId !== activeFileId || !view) return;
         setLiveMarkers(targetFileId, issues);
       } catch (_) {
@@ -614,28 +717,56 @@ export async function createEditorManager({
   }
   const studioHighlightStyle = HighlightStyle.define(highlightRules);
 
-  const studioBaseTheme = EditorView.theme(
-    {
-      "&": {
-        backgroundColor: "var(--color-editor-bg)",
-        color: "var(--color-ink)"
+  const buildStudioBaseTheme = (isLight) =>
+    EditorView.theme(
+      {
+        "&": {
+          backgroundColor: "var(--color-editor-bg)",
+          color: "var(--color-ink)"
+        },
+        ".cm-content": {
+          caretColor: "var(--color-accent-text)",
+          paddingBlock: "var(--space-sm)"
+        },
+        ".cm-gutters": {
+          backgroundColor: "var(--color-editor-gutter)",
+          color: "var(--color-gutter-ink)",
+          borderRight: "var(--rule-hair) solid var(--color-rule)"
+        },
+        ".cm-matchingBracket": {
+          backgroundColor: "var(--color-accent-soft)",
+          outline: "1px solid var(--color-rule-strong)"
+        }
       },
-      ".cm-content": {
-        caretColor: "var(--color-accent-text)",
-        paddingBlock: "var(--space-sm)"
-      },
-      ".cm-gutters": {
-        backgroundColor: "var(--color-editor-gutter)",
-        color: "var(--color-gutter-ink)",
-        borderRight: "var(--rule-hair) solid var(--color-rule)"
-      },
-      ".cm-matchingBracket": {
-        backgroundColor: "var(--color-accent-soft)",
-        outline: "1px solid var(--color-rule-strong)"
+      { dark: !isLight }
+    );
+
+  function setThemeMode(isLight) {
+    isLightTheme = Boolean(isLight);
+    if (view && activeFileId) {
+      try {
+        view.dispatch({
+          effects: themeCompartment.reconfigure(buildStudioBaseTheme(isLightTheme))
+        });
+        stateCompartmentPrefs.set(view.state, { wordWrap, hardwareKeyboard, isLightTheme });
+      } catch (_) {
+        /* vista aún no montada o destruida */
       }
-    },
-    { dark: true }
-  );
+    }
+    minimap?.render();
+    return isLightTheme;
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio-theme-changed", (event) => {
+      if (isDestroyed) return;
+      const nextIsLight =
+        typeof event?.detail?.isLight === "boolean"
+          ? event.detail.isLight
+          : isDocumentThemeLight();
+      setThemeMode(nextIsLight);
+    }, editorListenOpts);
+  }
 
   let view = null;
   let scrollHandler = null;
@@ -719,6 +850,43 @@ export async function createEditorManager({
     };
   }
 
+  function resolveCmCompletions(state, pos, lang, { limit = 8, explicit = false } = {}) {
+    const doc = state.doc;
+    const winStart = Math.max(0, pos - 240);
+    const sliceBefore = doc.sliceString(winStart, pos);
+    const projectPaths = resolveProjectPaths();
+    if (projectPaths && projectPaths.length > 0) {
+      const assetCtx = extractAssetPathContext(sliceBefore, sliceBefore.length, lang);
+      if (assetCtx) {
+        const res = getEditorCompletions({
+          lang,
+          docText: sliceBefore,
+          cursorOffset: sliceBefore.length,
+          projectPaths,
+          activeFilePath: activeFileId || "",
+          limit,
+          explicit
+        });
+        if (res.isAssetPath && res.items.length > 0) {
+          return {
+            from: winStart + res.from,
+            to: winStart + res.to,
+            word: res.word,
+            isAssetPath: true,
+            items: res.items
+          };
+        }
+      }
+    }
+    const wordRange = extractPrefixWordFromDoc(doc, pos);
+    if (!wordRange.word || (wordRange.word.length < 2 && !explicit)) {
+      return { from: wordRange.from, to: wordRange.to, word: wordRange.word, isAssetPath: false, items: [] };
+    }
+    const docWords = getCachedDocWords(doc, { immediate: Boolean(explicit) });
+    const items = getLanguageCompletions(lang, wordRange.word, docWords, limit);
+    return { from: wordRange.from, to: wordRange.to, word: wordRange.word, isAssetPath: false, items };
+  }
+
   function refreshAutocompleteBar(state) {
     if (!enableAutocomplete) return;
     if (!state) {
@@ -730,32 +898,28 @@ export async function createEditorManager({
       autocompleteBar.hide();
       return;
     }
-    const wordRange = extractPrefixWordFromDoc(state.doc, main.head);
-    if (!wordRange.word || wordRange.word.length < 2) {
+    const resolved = resolveCmCompletions(state, main.head, activeLang, { limit: 6, explicit: false });
+    if (resolved.items.length === 0) {
       autocompleteBar.hide();
       return;
     }
-    const docWords = getCachedDocWords(state.doc);
-    const suggestions = getLanguageCompletions(activeLang, wordRange.word, docWords, 6);
-    autocompleteBar.update(suggestions, wordRange);
+    autocompleteBar.update(resolved.items, { word: resolved.word, from: resolved.from, to: resolved.to });
   }
 
   function createCmCompletionSource(lang) {
     return (context) => {
-      const wordRange = extractPrefixWordFromDoc(context.state.doc, context.pos);
-      if (!wordRange.word || (wordRange.word.length < 2 && !context.explicit)) {
-        return null;
-      }
-      const docWords = getCachedDocWords(context.state.doc, { immediate: Boolean(context.explicit) });
-      const items = getLanguageCompletions(lang, wordRange.word, docWords, 12);
-      if (items.length === 0) {
+      const resolved = resolveCmCompletions(context.state, context.pos, lang, {
+        limit: 12,
+        explicit: Boolean(context.explicit)
+      });
+      if (resolved.items.length === 0) {
         return null;
       }
       return {
-        from: wordRange.from,
-        to: wordRange.to,
+        from: resolved.from,
+        to: resolved.to,
         filter: false,
-        options: items.map((it, idx) => ({
+        options: resolved.items.map((it, idx) => ({
           label: it.label,
           apply: it.apply,
           detail: it.detail ? ` ${it.detail}` : "",
@@ -799,7 +963,7 @@ export async function createEditorManager({
         contentAttrsCompartment.of(buildCmContentAttrsExtension(hardwareKeyboard)),
         languageCompartment.of(langExt),
         syntaxHighlighting(studioHighlightStyle),
-        studioBaseTheme,
+        themeCompartment.of(buildStudioBaseTheme(isLightTheme)),
         ...(errorMarkerField ? [errorMarkerField] : []),
         keymap.of([
           ...(enableAutocomplete
@@ -917,7 +1081,7 @@ export async function createEditorManager({
       nextState = buildEditorState(file);
       setCachedState(file.id, nextState);
     } else {
-      // Sincronizar Word Wrap y atributos de teclado físico solo si cambiaron desde el último uso
+      // Sincronizar Word Wrap, teclado físico y modo claro/oscuro solo si cambiaron desde el último uso
       const prevPrefs = stateCompartmentPrefs.get(nextState);
       const effects = [];
       if (!prevPrefs || prevPrefs.wordWrap !== wordWrap) {
@@ -925,6 +1089,9 @@ export async function createEditorManager({
       }
       if (!prevPrefs || prevPrefs.hardwareKeyboard !== hardwareKeyboard) {
         effects.push(contentAttrsCompartment.reconfigure(buildCmContentAttrsExtension(hardwareKeyboard)));
+      }
+      if (!prevPrefs || prevPrefs.isLightTheme !== isLightTheme) {
+        effects.push(themeCompartment.reconfigure(buildStudioBaseTheme(isLightTheme)));
       }
       if (effects.length > 0) {
         nextState = nextState.update({ effects }).state;
@@ -954,6 +1121,63 @@ export async function createEditorManager({
           if (markers.some((m) => m.lineNum === lineNum)) {
             onOpenDiagnosticsPanel();
           }
+        }, editorListenOpts);
+
+        const handleImportedImages = async (imgFiles) => {
+          if (typeof onImportDroppedImage !== "function" || !activeFileId || imgFiles.length === 0) return;
+          const snippets = [];
+          for (const imgFile of imgFiles) {
+            try {
+              const savedPath = await onImportDroppedImage(imgFile);
+              if (isDestroyed || !view || !activeFileId) return;
+              if (savedPath) {
+                const snippet = formatImageInsertSnippet(savedPath, activeFileId, activeLang, imgFile.name);
+                if (snippet) snippets.push(snippet);
+              }
+            } catch (_) {
+              /* error ya reportado por onImportDroppedImage */
+            }
+          }
+          if (snippets.length > 0 && !isDestroyed && view) {
+            insertAtCursor(snippets.join("\n"), 0);
+          }
+        };
+
+        view.dom.addEventListener("dragover", (event) => {
+          if (typeof onImportDroppedImage !== "function" || !activeFileId) return;
+          const dt = event.dataTransfer;
+          const hasImage =
+            extractImageFilesFromDataTransfer(dt).length > 0 ||
+            (dt?.types && Array.from(dt.types).includes("Files"));
+          if (!hasImage) return;
+          event.preventDefault();
+          if (dt) dt.dropEffect = "copy";
+          mountEl?.classList?.add("is-image-drag-over");
+        }, editorListenOpts);
+
+        view.dom.addEventListener("dragleave", (event) => {
+          if (!view?.dom?.contains?.(event.relatedTarget)) {
+            mountEl?.classList?.remove("is-image-drag-over");
+          }
+        }, editorListenOpts);
+
+        view.dom.addEventListener("drop", async (event) => {
+          mountEl?.classList?.remove("is-image-drag-over");
+          if (typeof onImportDroppedImage !== "function" || !activeFileId) return;
+          const imgFiles = extractImageFilesFromDataTransfer(event.dataTransfer);
+          if (imgFiles.length === 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          await handleImportedImages(imgFiles);
+        }, editorListenOpts);
+
+        view.dom.addEventListener("paste", async (event) => {
+          if (typeof onImportDroppedImage !== "function" || !activeFileId) return;
+          const imgFiles = extractImageFilesFromDataTransfer(event.clipboardData);
+          if (imgFiles.length === 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          await handleImportedImages(imgFiles);
         }, editorListenOpts);
       }
     } else {
@@ -1053,7 +1277,7 @@ export async function createEditorManager({
 
   function renameFileStates(oldPath, newPath, isFolder) {
     if (view && activeFileId) {
-      const activePrefs = stateCompartmentPrefs.get(view.state) || { wordWrap, hardwareKeyboard };
+      const activePrefs = stateCompartmentPrefs.get(view.state) || { wordWrap, hardwareKeyboard, isLightTheme };
       setCachedState(activeFileId, view.state, activePrefs);
     }
 
@@ -1278,7 +1502,7 @@ export async function createEditorManager({
       view.dispatch({
         effects: wrapCompartment.reconfigure(wordWrap ? EditorView.lineWrapping : [])
       });
-      stateCompartmentPrefs.set(view.state, { wordWrap, hardwareKeyboard });
+      stateCompartmentPrefs.set(view.state, { wordWrap, hardwareKeyboard, isLightTheme });
     }
     return wordWrap;
   }
@@ -1302,7 +1526,7 @@ export async function createEditorManager({
         view.dispatch({
           effects: contentAttrsCompartment.reconfigure(buildCmContentAttrsExtension(hardwareKeyboard))
         });
-        stateCompartmentPrefs.set(view.state, { wordWrap, hardwareKeyboard });
+        stateCompartmentPrefs.set(view.state, { wordWrap, hardwareKeyboard, isLightTheme });
       } catch (_) {}
       if (view.contentDOM) {
         applyHardwareKeyboardAttributes(hardwareKeyboard, view.contentDOM, !isSplitInstance);
@@ -1388,12 +1612,20 @@ export async function createEditorManager({
     getFontSize: () => fontSize,
     toggleMinimap: (force) => minimap?.toggle(force),
     isMinimapVisible: () => (minimap ? minimap.isVisible() : false),
+    setThemeMode,
+    isLightThemeMode: () => isLightTheme,
     setHardwareKeyboardMode,
     toggleHardwareKeyboardMode,
     isHardwareKeyboardMode: () => hardwareKeyboard,
     getActiveFileId: () => activeFileId,
     getValue: () => (view ? view.state.doc.toString() : ""),
     getCompletions: (prefix) => {
+      if (prefix === undefined && view) {
+        return resolveCmCompletions(view.state, view.state.selection.main.head, activeLang, {
+          limit: 8,
+          explicit: true
+        }).items;
+      }
       const query = prefix !== undefined
         ? prefix
         : (view ? extractPrefixWordFromDoc(view.state.doc, view.state.selection.main.head).word : "");

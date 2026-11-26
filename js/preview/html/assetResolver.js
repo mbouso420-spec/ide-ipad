@@ -73,8 +73,31 @@ export function buildWorkspaceAssetMap(allFiles) {
   return map;
 }
 
+function decodeHtmlEntitiesBasic(value) {
+  let out = String(value || "");
+  if (!out.includes("&")) return out;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next = out
+      .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+        const cp = Number.parseInt(hex, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&#(\d+);?/g, (_, dec) => {
+        const cp = Number.parseInt(dec, 10);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&quot;/gi, '"')
+      .replace(/&apos;/gi, "'")
+      .replace(/&amp;/gi, "&");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
 function decodePreviewPathRef(rawRef) {
-  const stripped = String(rawRef || "")
+  const decodedEntities = decodeHtmlEntitiesBasic(rawRef);
+  const stripped = String(decodedEntities || "")
     .trim()
     .split("?")[0]
     .split("#")[0]
@@ -89,18 +112,44 @@ function decodePreviewPathRef(rawRef) {
   }
 }
 
+function normalizeProtocolRelativeUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  if (/^\/\/[^/\s]/.test(trimmed)) {
+    return `https:${trimmed}`;
+  }
+  return null;
+}
+
 /**
  * Extrae todas las rutas relativas de hojas CSS, scripts JS, imágenes y recursos referenciados por el HTML.
  */
 export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
   if (!rawHtml || typeof rawHtml !== "string") return [];
-  const dir = getParentFolder(entryPath);
+  const origDir = getParentFolder(entryPath);
+  let dir = origDir;
+  const htmlWithoutComments = rawHtml.replace(/<!--[\s\S]*?-->/g, "");
+  const baseTagMatch = htmlWithoutComments.match(/<base\b([^>]*)>/i);
+  if (baseTagMatch) {
+    const baseHrefMatch = baseTagMatch[1].match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+    const rawBaseHref = baseHrefMatch ? (baseHrefMatch[1] ?? baseHrefMatch[2] ?? baseHrefMatch[3] ?? "") : "";
+    const trimmedBase = decodeHtmlEntitiesBasic(rawBaseHref).trim();
+    if (trimmedBase && !/^(?:https?:)?\/\//i.test(trimmedBase)) {
+      const cleanBase = trimmedBase.split("?")[0].split("#")[0];
+      dir =
+        cleanBase === "/"
+          ? ""
+          : cleanBase.startsWith("/")
+            ? normalizePath(cleanBase.replace(/^\/+/, ""))
+            : resolveRelativePath(origDir, cleanBase);
+    }
+  }
   const paths = new Set();
   const includeMedia = Boolean(options?.includeMedia);
 
   const addCandidateRef = (rawRef) => {
     if (!rawRef || typeof rawRef !== "string") return;
-    const rawTrimmed = rawRef.trim().split("?")[0].split("#")[0];
+    const entityDecoded = decodeHtmlEntitiesBasic(rawRef);
+    const rawTrimmed = entityDecoded.trim().split("?")[0].split("#")[0];
     if (!rawTrimmed || /^(https?:|data:|blob:|\/\/|#)/i.test(rawTrimmed)) return;
     const candidates = [rawTrimmed.replace(/\\/g, "/")];
     const decoded = decodePreviewPathRef(rawRef);
@@ -110,41 +159,55 @@ export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
     for (const clean of candidates) {
       const resolved = resolveRelativePath(dir, clean);
       if (resolved) paths.add(resolved);
+      if (origDir !== dir) {
+        const origResolved = resolveRelativePath(origDir, clean);
+        if (origResolved) paths.add(origResolved);
+      }
       const rootClean = normalizePath(clean);
-      if (rootClean) paths.add(rootClean);
+      if (rootClean) {
+        paths.add(rootClean);
+        paths.add(`public/${rootClean}`);
+        paths.add(`static/${rootClean}`);
+      }
     }
   };
 
   // 1. <link rel="stylesheet"> (o iconos favoritos si includeMedia es true)
   const linkRegex = /<link\b[^>]*>/gi;
   let match;
-  while ((match = linkRegex.exec(rawHtml)) !== null) {
-    const isStyle = /\brel=["']stylesheet["']/i.test(match[0]);
-    const isIcon = includeMedia && /\brel=["'](?:icon|shortcut\s+icon|apple-touch-icon)["']/i.test(match[0]);
+  while ((match = linkRegex.exec(htmlWithoutComments)) !== null) {
+    const isStyle = /\brel\s*=\s*(?:["'][^"']*\bstylesheet\b[^"']*["']|stylesheet(?=[\s/>]))/i.test(match[0]);
+    const isIcon =
+      includeMedia &&
+      /\brel\s*=\s*(?:["'](?:icon|shortcut\s+icon|apple-touch-icon(?:-precomposed)?|mask-icon)["']|icon(?=[\s/>]))/i.test(
+        match[0]
+      );
     if (isStyle || isIcon) {
-      const hrefMatch = match[0].match(/href=["']([^"']+)["']/i);
-      if (hrefMatch && hrefMatch[1]) addCandidateRef(hrefMatch[1]);
+      const hrefMatch = match[0].match(/\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/i);
+      const hrefVal = hrefMatch ? (hrefMatch[1] || hrefMatch[2] || hrefMatch[3]) : "";
+      if (hrefVal) addCandidateRef(hrefVal);
     }
   }
 
   // 2. <script src="...">
-  const scriptRegex = /<script\b[^>]*src=["']([^"']+)["'][^>]*>/gi;
-  while ((match = scriptRegex.exec(rawHtml)) !== null) {
-    if (match[1]) addCandidateRef(match[1]);
+  const scriptRegex = /<script\b[^>]*?[^-\w>]src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))[^>]*>/gi;
+  while ((match = scriptRegex.exec(htmlWithoutComments)) !== null) {
+    const srcVal = match[1] || match[2] || match[3];
+    if (srcVal) addCandidateRef(srcVal);
   }
 
   if (includeMedia) {
     // 3. <img src="...">, <source src="...">, <input src="...">, <video src="...">, <audio src="...">
     const mediaSrcRegex = /<(?:img|source|input|video|audio)\b[^>]*?[^-\w>]src\s*=\s*(?:(["'])([^"']+)\1|([^\s"'=<>`]+))[^>]*>/gi;
-    while ((match = mediaSrcRegex.exec(rawHtml)) !== null) {
+    while ((match = mediaSrcRegex.exec(htmlWithoutComments)) !== null) {
       const ref = match[2] || match[3];
       if (ref) addCandidateRef(ref);
     }
 
     // 4. srcset="..." en <img> y <source>
-    const srcsetRegex = /\bsrcset=["']([^"']+)["']/gi;
-    while ((match = srcsetRegex.exec(rawHtml)) !== null) {
-      const entries = match[1].split(",");
+    const srcsetRegex = /\bsrcset\s*=\s*(["'])([^"']+)\1/gi;
+    while ((match = srcsetRegex.exec(htmlWithoutComments)) !== null) {
+      const entries = match[2].split(",");
       for (const e of entries) {
         const url = e.trim().split(/\s+/)[0];
         if (url) addCandidateRef(url);
@@ -152,20 +215,23 @@ export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
     }
 
     // 5. <video poster="...">
-    const videoRegex = /<video\b[^>]*poster=["']([^"']+)["'][^>]*>/gi;
-    while ((match = videoRegex.exec(rawHtml)) !== null) {
-      if (match[1]) addCandidateRef(match[1]);
+    const videoRegex = /<video\b[^>]*\bposter\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))[^>]*>/gi;
+    while ((match = videoRegex.exec(htmlWithoutComments)) !== null) {
+      const posterVal = match[1] || match[2] || match[3];
+      if (posterVal) addCandidateRef(posterVal);
     }
 
     // 6. <image href="..." xlink:href="..."> en SVG
-    const svgImgRegex = /<image\b[^>]*\b(?:xlink:)?href=["']([^"']+)["'][^>]*>/gi;
-    while ((match = svgImgRegex.exec(rawHtml)) !== null) {
-      if (match[1]) addCandidateRef(match[1]);
+    const svgImgRegex = /<image\b[^>]*\b(?:xlink:)?href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))[^>]*>/gi;
+    while ((match = svgImgRegex.exec(htmlWithoutComments)) !== null) {
+      const hrefVal = match[1] || match[2] || match[3];
+      if (hrefVal) addCandidateRef(hrefVal);
     }
 
-    // 7. url(...) en estilos inline o bloques <style>
-    const urlRegex = /url\(\s*(?:["']([^"']+)["']|([^"')]+))\s*\)/gi;
-    while ((match = urlRegex.exec(rawHtml)) !== null) {
+    // 7. url(...) en estilos inline o bloques <style> (incluyendo entidades &quot; / &#39;)
+    const decodedForUrls = decodeHtmlEntitiesBasic(htmlWithoutComments);
+    const urlRegex = /url\s*\(\s*(?:["']([^"']+)["']|([^"')]+))\s*\)/gi;
+    while ((match = urlRegex.exec(decodedForUrls)) !== null) {
       const url = match[1] || match[2];
       if (url) addCandidateRef(url);
     }
@@ -367,6 +433,41 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
   };
 
   let lowerFileMap = null;
+  let uniquePathEntries = null;
+  const ensureLookupIndices = () => {
+    if (lowerFileMap) return;
+    lowerFileMap = new Map();
+    uniquePathEntries = [];
+    const seenPaths = new Set();
+    for (const [k, v] of safeFileMap.entries()) {
+      const lowerKey = normalizeLookupKey(k).toLowerCase();
+      if (lowerKey && !lowerFileMap.has(lowerKey)) {
+        lowerFileMap.set(lowerKey, v);
+      }
+      if (v && v.path) {
+        const normP = normalizePath(v.path);
+        if (normP && !seenPaths.has(normP)) {
+          seenPaths.add(normP);
+          uniquePathEntries.push({
+            normPath: normP,
+            lowerPath: normalizeLookupKey(normP).toLowerCase(),
+            entry: v
+          });
+        }
+      }
+    }
+  };
+
+  const isAllowedResolvedEntry = (entry) => {
+    if (!entry) return false;
+    const candPath = normalizePath(entry.path || "");
+    if (candPath && isStrictlySensitiveSecretPath(candPath)) return false;
+    if (!scopeDir || allowParentTraversal) return true;
+    const normScope = normalizeLookupKey(scopeDir).toLowerCase();
+    const normCand = normalizeLookupKey(candPath).toLowerCase();
+    return normCand === normScope || normCand.startsWith(`${normScope}/`);
+  };
+
   const lookupEntry = (key) => {
     if (!key) return null;
     const direct = safeFileMap.get(key);
@@ -376,15 +477,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
       const nfcDirect = safeFileMap.get(nfcKey);
       if (nfcDirect) return nfcDirect;
     }
-    if (!lowerFileMap) {
-      lowerFileMap = new Map();
-      for (const [k, v] of safeFileMap.entries()) {
-        const lowerKey = normalizeLookupKey(k).toLowerCase();
-        if (lowerKey && !lowerFileMap.has(lowerKey)) {
-          lowerFileMap.set(lowerKey, v);
-        }
-      }
-    }
+    ensureLookupIndices();
     return lowerFileMap.get(nfcKey.toLowerCase()) || null;
   };
 
@@ -413,17 +506,56 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     if (!asset && !cleanRef.startsWith("/") && !cleanRef.startsWith("../")) {
       const bareRef = cleanRef.startsWith("./") ? cleanRef.slice(2) : cleanRef;
       const candidate = bareRef ? lookupEntry(normalizePath(bareRef)) : null;
-      if (candidate) {
-        const candPath = normalizePath(candidate.path || "");
-        if (!scopeDir || allowParentTraversal || candPath.startsWith(`${scopeDir}/`)) {
-          asset = candidate;
+      if (candidate && isAllowedResolvedEntry(candidate)) {
+        asset = candidate;
+      }
+    }
+    // Fallback estándar para carpetas `public/` y `static/` (Vite, React, Next, Astro)
+    if (!asset && !cleanRef.startsWith("../")) {
+      const strippedLead = normalizePath(cleanRef.replace(/^(?:\.\/|\/)+/, ""));
+      if (strippedLead) {
+        const publicPrefixes = baseDir
+          ? [`${baseDir}/public/${strippedLead}`, `${baseDir}/static/${strippedLead}`, `public/${strippedLead}`, `static/${strippedLead}`]
+          : [`public/${strippedLead}`, `static/${strippedLead}`];
+        for (const pubCand of publicPrefixes) {
+          const hit = lookupEntry(normalizePath(pubCand));
+          if (hit && isAllowedResolvedEntry(hit)) {
+            asset = hit;
+            break;
+          }
         }
       }
+    }
+    // Fallback acotado por sufijo único para assets resueltos en subcarpetas (paridad con runtimeAssetsBridge)
+    if (!asset && !cleanRef.startsWith("../")) {
+      const strippedLead = normalizePath(cleanRef.replace(/^(?:\.\/|\/)+/, ""));
+      if (strippedLead) {
+        const wantedLower = normalizeLookupKey(strippedLead).toLowerCase();
+        const suffix = `/${wantedLower}`;
+        ensureLookupIndices();
+        const suffixMatches = [];
+        for (const item of uniquePathEntries) {
+          if ((item.lowerPath === wantedLower || item.lowerPath.endsWith(suffix)) && isAllowedResolvedEntry(item.entry)) {
+            suffixMatches.push(item);
+          }
+        }
+        if (suffixMatches.length === 1) {
+          asset = suffixMatches[0].entry;
+        }
+      }
+    }
+    if (asset && !isAllowedResolvedEntry(asset)) {
+      return null;
     }
     return asset || null;
   };
 
   let totalInlinedCssBytes = 0;
+  let totalInlinedCssMediaBytes = 0;
+  const inlinedCssMediaPaths = new Set();
+  const MAX_SINGLE_CSS_MEDIA_CHARS = 7 * 1024 * 1024; // ~5.2 MB raw en Base64 (alineado con MAX_IMPORT_FILE_BYTES)
+  const MAX_SINGLE_CSS_SVG_CHARS = 2 * 1024 * 1024;
+  const MAX_TOTAL_CSS_MEDIA_CHARS = 16 * 1024 * 1024;
 
   function resolveCssAssetMime(filePath) {
     const ext = getFileExtension(filePath || "");
@@ -436,14 +568,21 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
   }
 
   function buildEntryDataUrl(entry, refPath, mimeResolver = getImageMimeType, { enforceCssBudget = false } = {}) {
+    const entryNormPath = entry?.path ? normalizePath(entry.path) : "";
     const built = buildSafeImageDataUrl(entry, refPath, {
       mimeResolver,
       budgetCheck: enforceCssBudget
         ? (size, isSvg) => {
-            const singleCap = isSvg ? MAX_PREVIEW_ASSET_BYTES : MAX_PREVIEW_ASSET_BYTES * 2;
-            const totalCap = isSvg ? MAX_TOTAL_INLINED_CSS : MAX_TOTAL_INLINED_CSS * 2;
-            if (size > singleCap || totalInlinedCssBytes + size > totalCap) return false;
-            totalInlinedCssBytes += size;
+            const singleCap = isSvg ? MAX_SINGLE_CSS_SVG_CHARS : MAX_SINGLE_CSS_MEDIA_CHARS;
+            if (size > singleCap) return false;
+            if (entryNormPath && inlinedCssMediaPaths.has(entryNormPath)) {
+              return true;
+            }
+            if (totalInlinedCssMediaBytes + size > MAX_TOTAL_CSS_MEDIA_CHARS) return false;
+            totalInlinedCssMediaBytes += size;
+            if (entryNormPath) {
+              inlinedCssMediaPaths.add(entryNormPath);
+            }
             return true;
           }
         : null
@@ -453,12 +592,16 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
 
   function inlineCssUrls(cssText, cssDir) {
     return String(cssText || "").replace(
-      /(\/\*[\s\S]*?\*\/)|url\(\s*(?:(["'])([^"']+)\2|([^)"'\s]+))\s*\)/gi,
+      /(\/\*[\s\S]*?\*\/)|url\s*\(\s*(?:(["'])([^"']+)\2|([^)"'\s]+))\s*\)/gi,
       (fullMatch, commentBlock, _quote, quotedUrl, bareUrl) => {
         if (commentBlock) {
           return commentBlock;
         }
-        const rawUrl = (quotedUrl || bareUrl || "").trim();
+        const rawUrl = decodeHtmlEntitiesBasic(quotedUrl || bareUrl || "").trim();
+        const protoHttps = normalizeProtocolRelativeUrl(rawUrl);
+        if (protoHttps) {
+          return `url("${protoHttps}")`;
+        }
         const entry = resolveEntryFromDir(rawUrl, cssDir);
         const dataUrl = buildEntryDataUrl(entry, rawUrl, resolveCssAssetMime, { enforceCssBudget: true });
         if (dataUrl) {
@@ -555,10 +698,16 @@ const RUNTIME_DATA_EXT_MIMES = {
   csv: "text/csv; charset=utf-8",
   xml: "application/xml; charset=utf-8"
 };
+const RUNTIME_MEDIA_EXTENSIONS = new Set([
+  ...IMAGE_EXTENSIONS,
+  "mp4", "m4v", "webm", "mov", "avi", "mkv", "ogv",
+  "mp3", "wav", "ogg", "m4a", "flac",
+  "woff2", "woff", "ttf", "otf", "eot"
+]);
 const MAX_RUNTIME_ASSET_MAP_CHARS_DESKTOP = 32 * 1024 * 1024;
 const MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE = 8 * 1024 * 1024;
 
-export function isSensitivePreviewAssetPath(normPath) {
+function isStrictlySensitiveSecretPath(normPath) {
   const clean = String(normPath || "").trim().toLowerCase();
   if (!clean) return false;
   const segments = clean.split("/");
@@ -566,7 +715,20 @@ export function isSensitivePreviewAssetPath(normPath) {
   if (!base) return false;
   if (base === ".env" || base.startsWith(".env.")) return true;
   if (base.endsWith(".vault.json") || base.endsWith(".pem") || base.endsWith(".key")) return true;
-  if (base.includes("secret") || base.includes("credential")) return true;
+  return false;
+}
+
+export function isSensitivePreviewAssetPath(normPath) {
+  if (isStrictlySensitiveSecretPath(normPath)) return true;
+  const clean = String(normPath || "").trim().toLowerCase();
+  if (!clean) return false;
+  const segments = clean.split("/");
+  const base = segments[segments.length - 1] || "";
+  if (!base) return false;
+  if (base.includes("secret") || base.includes("credential")) {
+    const ext = getFileExtension(base);
+    if (!IMAGE_EXTENSIONS.has(ext)) return true;
+  }
   return false;
 }
 
@@ -590,46 +752,79 @@ export function buildRuntimeAssetsBridgeScript(
 ) {
   if (!fileMap || fileMap.size === 0) return "";
   const scopeDir = dir ? normalizePath(dir) : "";
+  const scopePrefix = scopeDir ? `${scopeDir}/` : "";
   const urlEntries = Object.create(null);
   const textEntries = Object.create(null);
   const maxCharsBudget =
     Number.isFinite(Number(options?.maxChars)) && Number(options.maxChars) > 0
       ? Number(options.maxChars)
       : getRuntimeAssetMapBudgetChars();
+  const prioritySet = new Set();
+  if (options?.priorityPaths) {
+    for (const p of options.priorityPaths) {
+      const cleanP = normalizePath(p);
+      if (cleanP) {
+        prioritySet.add(cleanP);
+        prioritySet.add(cleanP.toLowerCase());
+      }
+    }
+  }
   let totalChars = 0;
   let hasEntries = false;
+
+  const seenPaths = new Set();
+  const textCandidates = [];
+  const mediaCandidates = [];
 
   for (const [rawKey, entry] of fileMap.entries()) {
     if (!entry || !entry.path || entry.contentLoaded === false) continue;
     const normPath = normalizePath(entry.path || rawKey);
-    if (!normPath) continue;
+    if (!normPath || seenPaths.has(normPath)) continue;
+    seenPaths.add(normPath);
     if (isSensitivePreviewAssetPath(normPath)) continue;
-    if (!allowParentTraversal && scopeDir && normPath !== scopeDir && !normPath.startsWith(`${scopeDir}/`)) {
+    if (!allowParentTraversal && scopeDir && normPath !== scopeDir && !normPath.startsWith(scopePrefix)) {
       continue;
     }
     const ext = getFileExtension(normPath);
     if (Object.prototype.hasOwnProperty.call(RUNTIME_DATA_EXT_MIMES, ext) && typeof entry.content === "string") {
-      if (
-        !Object.prototype.hasOwnProperty.call(textEntries, normPath) &&
-        entry.content.length <= MAX_PREVIEW_ASSET_BYTES &&
-        totalChars + entry.content.length <= maxCharsBudget
-      ) {
-        textEntries[normPath] = { content: entry.content, mime: RUNTIME_DATA_EXT_MIMES[ext] };
-        totalChars += entry.content.length;
-        hasEntries = true;
-      }
+      textCandidates.push({ normPath, ext, entry });
       continue;
     }
-    if (IMAGE_EXTENSIONS.has(ext) || entry.isBinary) {
-      if (Object.prototype.hasOwnProperty.call(urlEntries, normPath)) {
-        continue;
-      }
-      const dataUrl = buildEntryDataUrl(entry, normPath, mimeResolver);
-      if (dataUrl && totalChars + dataUrl.length <= maxCharsBudget) {
-        urlEntries[normPath] = dataUrl;
-        totalChars += dataUrl.length;
-        hasEntries = true;
-      }
+    if (RUNTIME_MEDIA_EXTENSIONS.has(ext)) {
+      mediaCandidates.push({ normPath, ext, entry });
+    }
+  }
+
+  const scoreCandidate = (normPath) => {
+    const lower = normPath.toLowerCase();
+    if (prioritySet.has(normPath) || prioritySet.has(lower)) return 0;
+    if (!scopePrefix || normPath.startsWith(scopePrefix)) return 1;
+    if (/^(?:public|static|assets|img|images|media)\//i.test(normPath)) return 2;
+    return 3;
+  };
+
+  textCandidates.sort((a, b) => scoreCandidate(a.normPath) - scoreCandidate(b.normPath));
+  mediaCandidates.sort((a, b) => scoreCandidate(a.normPath) - scoreCandidate(b.normPath));
+
+  for (const { normPath, ext, entry } of textCandidates) {
+    if (
+      !Object.prototype.hasOwnProperty.call(textEntries, normPath) &&
+      entry.content.length <= MAX_PREVIEW_ASSET_BYTES &&
+      totalChars + entry.content.length <= maxCharsBudget
+    ) {
+      textEntries[normPath] = { content: entry.content, mime: RUNTIME_DATA_EXT_MIMES[ext] };
+      totalChars += entry.content.length;
+      hasEntries = true;
+    }
+  }
+
+  for (const { normPath, entry } of mediaCandidates) {
+    if (Object.prototype.hasOwnProperty.call(urlEntries, normPath)) continue;
+    const dataUrl = buildEntryDataUrl(entry, normPath, mimeResolver);
+    if (dataUrl && totalChars + dataUrl.length <= maxCharsBudget) {
+      urlEntries[normPath] = dataUrl;
+      totalChars += dataUrl.length;
+      hasEntries = true;
     }
   }
 
@@ -691,7 +886,7 @@ export function buildRuntimeAssetsBridgeScript(
 
   function inAllowedScope(lowerPath) {
     if (cfg.allowParent || !cfg.baseDir) return true;
-    var baseLow = cfg.baseDir.toLowerCase();
+    var baseLow = normNfc(cfg.baseDir).toLowerCase();
     return lowerPath === baseLow || lowerPath.indexOf(baseLow + "/") === 0;
   }
 
@@ -713,6 +908,10 @@ export function buildRuntimeAssetsBridgeScript(
         candidates.push(cleanNormPath(cfg.baseDir + "/" + rootPart));
       }
       candidates.push(rootPart);
+      if (rootPart) {
+        candidates.push("public/" + rootPart);
+        candidates.push("static/" + rootPart);
+      }
     } else {
       if (cfg.baseDir) {
         candidates.push(cleanNormPath(cfg.baseDir + "/" + clean));
@@ -723,11 +922,11 @@ export function buildRuntimeAssetsBridgeScript(
     for (var i = 0; i < candidates.length; i++) {
       var cand = candidates[i];
       if (!cand) continue;
-      if (!cfg.allowParent && cfg.baseDir && cand !== cfg.baseDir && cand.indexOf(cfg.baseDir + "/") !== 0) {
+      var nfcLower = normNfc(cand).toLowerCase();
+      if (!inAllowedScope(nfcLower)) {
         continue;
       }
       if (Object.prototype.hasOwnProperty.call(exactMap, cand)) return exactMap[cand];
-      var nfcLower = normNfc(cand).toLowerCase();
       if (Object.prototype.hasOwnProperty.call(idxInfo.lowerToKey, nfcLower)) {
         return exactMap[idxInfo.lowerToKey[nfcLower]];
       }
@@ -757,6 +956,12 @@ export function buildRuntimeAssetsBridgeScript(
   }
 
   function resolveUrl(rawRef) {
+    if (typeof rawRef === "string") {
+      var t = rawRef.trim();
+      if (/^\\/\\/[^\\/\\s]/.test(t)) {
+        return "https:" + t;
+      }
+    }
     return lookupFromMap(cfg.urls, urlIdx, rawRef, true);
   }
 
@@ -768,12 +973,21 @@ export function buildRuntimeAssetsBridgeScript(
     });
   }
 
+  function rewriteCssUrls(cssStr) {
+    if (!cssStr || typeof cssStr !== "string" || !/url\\s*\\(/i.test(cssStr)) return cssStr;
+    return cssStr.replace(/url\\s*\\(\\s*(?:(["'])([^"']+)\\1|([^)"'\\s]+))\\s*\\)/gi, function (fm, _q, qUrl, bUrl) {
+      var r = resolveUrl(qUrl || bUrl || "");
+      return r ? 'url("' + r + '")' : fm;
+    });
+  }
+
   if (urlIdx.keysLower.length > 0) {
     var origSetAttr = Element.prototype.setAttribute;
+    var origSetAttrNS = typeof Element.prototype.setAttributeNS === "function" ? Element.prototype.setAttributeNS : null;
 
     function patchElementMedia(el, attrName) {
       if (!el || el.nodeType !== 1 || !el.getAttribute) return;
-      var tag = el.tagName;
+      var tag = String(el.tagName || "").toUpperCase();
       var checkAll = !attrName;
       if ((checkAll || attrName === "src") && (tag === "IMG" || tag === "SOURCE" || tag === "VIDEO" || tag === "AUDIO" || tag === "INPUT")) {
         var curSrc = el.getAttribute("src");
@@ -802,13 +1016,38 @@ export function buildRuntimeAssetsBridgeScript(
           }
         }
       }
+      if ((checkAll || attrName === "href" || attrName === "xlink:href") && tag === "IMAGE") {
+        var curHref = el.getAttribute("href");
+        if (curHref) {
+          var resolvedHref = resolveUrl(curHref);
+          if (resolvedHref && curHref !== resolvedHref) {
+            origSetAttr.call(el, "href", resolvedHref);
+          }
+        }
+        var curXlink = el.getAttribute("xlink:href");
+        if (curXlink) {
+          var resolvedXlink = resolveUrl(curXlink);
+          if (resolvedXlink && curXlink !== resolvedXlink) {
+            origSetAttr.call(el, "href", resolvedXlink);
+            if (origSetAttrNS) {
+              try { origSetAttrNS.call(el, "http://www.w3.org/1999/xlink", "xlink:href", resolvedXlink); } catch (_) {}
+            }
+          }
+        }
+      }
+      if (checkAll && tag === "STYLE") {
+        var styleText = el.textContent;
+        if (styleText && /url\\s*\\(/i.test(styleText)) {
+          var nextStyleText = rewriteCssUrls(styleText);
+          if (nextStyleText !== styleText) {
+            el.textContent = nextStyleText;
+          }
+        }
+      }
       if (checkAll || attrName === "style") {
         var st = el.getAttribute("style");
-        if (st && st.indexOf("url(") !== -1) {
-          var nextSt = st.replace(/url\\(\\s*(?:["']([^"']+)["']|([^)"'\\s]+))\\s*\\)/gi, function (fm, qUrl, bUrl) {
-            var r = resolveUrl(qUrl || bUrl || "");
-            return r ? 'url("' + r + '")' : fm;
-          });
+        if (st && /url\\s*\\(/i.test(st)) {
+          var nextSt = rewriteCssUrls(st);
           if (nextSt !== st) origSetAttr.call(el, "style", nextSt);
         }
       }
@@ -818,24 +1057,42 @@ export function buildRuntimeAssetsBridgeScript(
       if (!root || root.nodeType !== 1) return;
       patchElementMedia(root, null);
       if (root.firstElementChild && typeof root.querySelectorAll === "function") {
-        var nodes = root.querySelectorAll("img[src],source[src],video[src],audio[src],input[type='image'][src],img[srcset],source[srcset],video[poster],[style*='url(']");
+        var nodes = root.querySelectorAll("img[src],source[src],video[src],audio[src],input[src],img[srcset],source[srcset],video[poster],image[href],style,[style]");
         for (var i = 0; i < nodes.length; i++) patchElementMedia(nodes[i], null);
       }
     }
 
     Element.prototype.setAttribute = function (name, value) {
       var lowerName = String(name || "").toLowerCase();
-      if (lowerName === "src" && (this.tagName === "IMG" || this.tagName === "SOURCE" || this.tagName === "VIDEO" || this.tagName === "AUDIO" || this.tagName === "INPUT")) {
+      var tagUpper = String(this.tagName || "").toUpperCase();
+      if (lowerName === "src" && (tagUpper === "IMG" || tagUpper === "SOURCE" || tagUpper === "VIDEO" || tagUpper === "AUDIO" || tagUpper === "INPUT")) {
         var r = resolveUrl(String(value));
         if (r) value = r;
-      } else if (lowerName === "srcset" && (this.tagName === "IMG" || this.tagName === "SOURCE")) {
+      } else if (lowerName === "srcset" && (tagUpper === "IMG" || tagUpper === "SOURCE")) {
         value = resolveSrcset(String(value));
-      } else if (lowerName === "poster" && this.tagName === "VIDEO") {
+      } else if (lowerName === "poster" && tagUpper === "VIDEO") {
         var rp = resolveUrl(String(value));
         if (rp) value = rp;
+      } else if (lowerName === "style") {
+        value = rewriteCssUrls(String(value));
+      } else if ((lowerName === "href" || lowerName === "xlink:href") && tagUpper === "IMAGE") {
+        var rh = resolveUrl(String(value));
+        if (rh) value = rh;
       }
       return origSetAttr.call(this, name, value);
     };
+
+    if (origSetAttrNS) {
+      Element.prototype.setAttributeNS = function (ns, name, value) {
+        var lowerName = String(name || "").toLowerCase();
+        var tagUpper = String(this.tagName || "").toUpperCase();
+        if ((lowerName === "href" || lowerName === "xlink:href") && tagUpper === "IMAGE") {
+          var rns = resolveUrl(String(value));
+          if (rns) value = rns;
+        }
+        return origSetAttrNS.call(this, ns, name, value);
+      };
+    }
 
     function wrapUrlProp(proto, prop, resolverFn) {
       try {
@@ -867,6 +1124,25 @@ export function buildRuntimeAssetsBridgeScript(
     if (typeof HTMLVideoElement !== "undefined") {
       wrapUrlProp(HTMLVideoElement.prototype, "poster", resolveUrl);
     }
+    if (typeof HTMLInputElement !== "undefined") {
+      wrapUrlProp(HTMLInputElement.prototype, "src", resolveUrl);
+    }
+    if (typeof CSSStyleDeclaration !== "undefined" && CSSStyleDeclaration.prototype) {
+      try {
+        var origSetProp = CSSStyleDeclaration.prototype.setProperty;
+        if (typeof origSetProp === "function") {
+          CSSStyleDeclaration.prototype.setProperty = function (prop, value, priority) {
+            if (typeof value === "string" && /url\\s*\\(/i.test(value)) {
+              value = rewriteCssUrls(value);
+            }
+            return origSetProp.call(this, prop, value, priority);
+          };
+        }
+      } catch (_) {}
+      ["cssText", "backgroundImage", "background", "listStyleImage", "maskImage", "webkitMaskImage", "borderImageSource"].forEach(function (styleProp) {
+        wrapUrlProp(CSSStyleDeclaration.prototype, styleProp, rewriteCssUrls);
+      });
+    }
 
     try {
       var innerDesc = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
@@ -880,6 +1156,35 @@ export function buildRuntimeAssetsBridgeScript(
             scanSubtree(this);
           }
         });
+      }
+    } catch (_) {}
+
+    try {
+      var outerDesc = Object.getOwnPropertyDescriptor(Element.prototype, "outerHTML");
+      if (outerDesc && outerDesc.configurable && typeof outerDesc.set === "function") {
+        Object.defineProperty(Element.prototype, "outerHTML", {
+          configurable: true,
+          enumerable: outerDesc.enumerable,
+          get: outerDesc.get,
+          set: function (htmlStr) {
+            var parent = this.parentElement;
+            outerDesc.set.call(this, htmlStr);
+            if (parent) scanSubtree(parent);
+          }
+        });
+      }
+    } catch (_) {}
+
+    try {
+      var origInsertAdj = Element.prototype.insertAdjacentHTML;
+      if (typeof origInsertAdj === "function") {
+        Element.prototype.insertAdjacentHTML = function (position, text) {
+          var res = origInsertAdj.call(this, position, text);
+          var posLow = String(position || "").toLowerCase();
+          var targetRoot = (posLow === "beforebegin" || posLow === "afterend") ? (this.parentElement || this) : this;
+          scanSubtree(targetRoot);
+          return res;
+        };
       }
     } catch (_) {}
 
@@ -1005,22 +1310,25 @@ export function buildRuntimeAssetsBridgeScript(
  * Extrae posibles rutas locales a imágenes, media o datos JSON referenciadas dentro de archivos JS/TS/JSON
  * para asegurar su descarga bajo demanda en proyectos lazy de GitHub antes de construir la vista previa.
  */
-export function extractTextAssetPaths(entryPath, rawText, allFiles = []) {
+export function extractTextAssetPaths(entryPath, rawText, allFiles = [], options = {}) {
   if (!rawText || typeof rawText !== "string") return [];
   const dir = getParentFolder(entryPath);
+  const htmlBaseDir = typeof options?.htmlBaseDir === "string" ? normalizePath(options.htmlBaseDir) : "";
   const paths = new Set();
+  const normNfc = (s) => (typeof String(s || "").normalize === "function" ? String(s || "").normalize("NFC") : String(s || ""));
 
   const knownByBase = new Map();
   if (Array.isArray(allFiles)) {
     for (const f of allFiles) {
       if (!f || !f.path) continue;
       const clean = normalizePath(f.path);
-      const base = clean.split("/").pop()?.toLowerCase();
+      const base = normNfc(clean.split("/").pop() || "").toLowerCase();
       if (!base) continue;
+      const entry = { clean, lower: normNfc(clean).toLowerCase() };
       if (!knownByBase.has(base)) {
-        knownByBase.set(base, [clean]);
+        knownByBase.set(base, [entry]);
       } else {
-        knownByBase.get(base).push(clean);
+        knownByBase.get(base).push(entry);
       }
     }
   }
@@ -1041,15 +1349,33 @@ export function extractTextAssetPaths(entryPath, rawText, allFiles = []) {
     for (const clean of candidates) {
       const resolved = resolveRelativePath(dir, clean);
       if (resolved) paths.add(resolved);
+      if (htmlBaseDir && htmlBaseDir !== dir) {
+        const htmlResolved = resolveRelativePath(htmlBaseDir, clean);
+        if (htmlResolved) paths.add(htmlResolved);
+      }
       const rootClean = normalizePath(clean);
-      if (rootClean) paths.add(rootClean);
-      const baseName = rootClean.split("/").pop()?.toLowerCase();
+      if (rootClean) {
+        paths.add(rootClean);
+        paths.add(`public/${rootClean}`);
+        paths.add(`static/${rootClean}`);
+      }
+      const rootLower = normNfc(rootClean).toLowerCase();
+      const baseName = rootLower.split("/").pop();
       const sameBase = baseName ? knownByBase.get(baseName) : null;
-      if (sameBase && sameBase.length > 0 && sameBase.length <= 4) {
-        for (const candidatePath of sameBase) {
-          if (candidatePath.endsWith(`/${rootClean}`) || candidatePath === rootClean) {
-            paths.add(candidatePath);
+      if (sameBase && sameBase.length > 0) {
+        const suffixMatches = [];
+        for (const cand of sameBase) {
+          if (cand.lower === rootLower || cand.lower.endsWith(`/${rootLower}`)) {
+            suffixMatches.push(cand.clean);
           }
+        }
+        if (suffixMatches.length > 0) {
+          suffixMatches.sort((a, b) => a.length - b.length);
+          for (const matchedPath of suffixMatches.slice(0, 16)) {
+            paths.add(matchedPath);
+          }
+        } else if (sameBase.length === 1) {
+          paths.add(sameBase[0].clean);
         }
       }
     }

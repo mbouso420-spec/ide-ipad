@@ -634,9 +634,6 @@ export function initChatController({
     switchProvider(providerId) {
       settingsPanel.switchProvider(providerId);
     },
-    syncThinkingSpeed(speed) {
-      syncThinkingSpeedUi(speed);
-    },
     destroy() {
       destroyed = true;
       for (const stream of activeStreams.values()) {
@@ -645,6 +642,7 @@ export function initChatController({
         stream.controller.abort();
       }
       activeStreams.clear();
+      messageView.destroy?.();
       settingsPanel.destroy();
       promptContext.destroy();
       listenerAbort?.abort();

@@ -332,6 +332,15 @@
             </button>
             <button
               type="button"
+              id="btn-quick-theme"
+              class="btn-status-action"
+              title="Alternar tema claro/oscuro"
+              aria-label="Alternar tema claro/oscuro"
+            >
+              <span data-icon="sparkles"></span>
+            </button>
+            <button
+              type="button"
               id="btn-open-settings"
               class="btn-status-action"
               aria-label="Configuración y atajos de teclado"
@@ -1038,6 +1047,7 @@
                   <option value="solarized-light">Solarized Light (Papel Cálido)</option>
                 </optgroup>
               </select>
+              <div id="settings-theme-grid" class="theme-swatch-grid"></div>
             </div>
 
             <div class="setting-toggles-list">
@@ -1087,6 +1097,17 @@
                 <span id="models-tokens-pct" class="models-tokens-badge badge-neutral">Sin API key configurada</span>
               </div>
             </div>
+
+            <div class="models-sim-controls">
+              <button
+                type="button"
+                id="btn-models-sim-toggle"
+                class="btn btn-ghost btn-sm"
+                aria-pressed="false"
+                title="Previsualizar estados de cuota y restablecimiento sin API key"
+              >Simular cuota</button>
+            </div>
+            <div id="models-sim-bar" class="models-sim-bar" hidden></div>
 
             <!-- Medidor de compatibilidad invisible para tests -->
             <div class="models-meter-compat" hidden aria-hidden="true">

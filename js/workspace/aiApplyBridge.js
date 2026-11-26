@@ -15,7 +15,7 @@ import { isBinaryFile } from "../storage/fileImport.js";
  * @param {string} rawLang
  * @returns {string}
  */
-export function inferFallbackFilename(rawLang) {
+function inferFallbackFilename(rawLang) {
   const clean = String(rawLang || "").trim().toLowerCase();
   switch (clean) {
     case "py":

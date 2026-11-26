@@ -598,7 +598,7 @@ ${buildLoopGuardRuntime()}
     var d = ev.data;
     if (!d || d.source !== "studio-ide-repl") return;
     if (ev.source !== window.parent) return;
-    if (bridgeNonce && d.nonce !== bridgeNonce) return;
+    if (!bridgeNonce || typeof d.nonce !== "string" || d.nonce !== bridgeNonce) return;
     if (d.action === "dispose") return;
     if (d.action !== "eval") return;
     var rawCode = String(d.code || "").trim();

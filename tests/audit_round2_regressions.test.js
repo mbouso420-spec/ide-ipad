@@ -1379,13 +1379,14 @@ describe("Ronda 2 — Parte 3: Editor, UI, CSS, A11y y PWA", () => {
     const tokensCss = fs.readFileSync(path.join(ROOT_DIR, "css/tokens.css"), "utf8");
     const definedVars = new Set([...tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
 
+    const dynamicInlineVars = new Set(["--progress-val", "--quota-val", "--swatch-color"]);
     const cssFiles = ["base.css", "layout.css", "editor.css", "chat.css", "workspace.css", "app.css"];
     for (const file of cssFiles) {
       const content = fs.readFileSync(path.join(ROOT_DIR, "css", file), "utf8");
       const localVars = new Set([...content.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
       const refs = [...content.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((m) => m[1]);
       for (const ref of refs) {
-        if (ref === "--progress-val") continue;
+        if (dynamicInlineVars.has(ref)) continue;
         assert.ok(definedVars.has(ref) || localVars.has(ref), `Variable CSS indefinida ${ref} en css/${file}`);
       }
     }
@@ -1458,7 +1459,7 @@ describe("Ronda 2 — Parte 3: Editor, UI, CSS, A11y y PWA", () => {
     assert.ok(/role="tabpanel"[^>]*aria-labelledby="settings-tab-appearance"/i.test(html));
 
     const sw = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-    assert.ok(sw.includes('SHELL_CACHE = "studio-ide-shell-v34"'));
+    assert.ok(sw.includes('SHELL_CACHE = "studio-ide-shell-v35"'));
     assert.ok(sw.includes('RUNTIME_CACHE = "studio-ide-runtime-v2"'));
     assert.ok(sw.includes('response.type !== "opaque"'));
     assert.ok(sw.includes("ignoreSearch: true"));

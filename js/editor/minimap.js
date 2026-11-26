@@ -134,8 +134,62 @@ export function createMinimapController({
     window.addEventListener("pointercancel", handlePointerUp);
   };
 
+  const isLightThemeActive = () => {
+    if (typeof document === "undefined") return false;
+    const theme = document.documentElement?.dataset?.theme || "";
+    return theme === "studio-light" || theme === "solarized-light";
+  };
+
+  const resolveMinimapInkStyle = () => {
+    const isLight = isLightThemeActive();
+    if (typeof document !== "undefined" && typeof getComputedStyle === "function" && document.documentElement) {
+      try {
+        const token = getComputedStyle(document.documentElement).getPropertyValue("--color-muted")?.trim();
+        if (token) {
+          return { fillStyle: token, alpha: isLight ? 0.56 : 0.42 };
+        }
+      } catch (_) {
+        /* entorno sin getComputedStyle completo */
+      }
+    }
+    return {
+      fillStyle: isLight ? "rgba(45, 55, 72, 0.55)" : "rgba(180, 190, 210, 0.4)",
+      alpha: 1
+    };
+  };
+
+  const handleThemeChanged = () => {
+    if (!isVisible) return;
+    if (isDocumentHidden()) {
+      pendingRenderWhileHidden = true;
+      return;
+    }
+    requestRender();
+  };
+
   const handleVisibilityChange = () => {
-    if (isDocumentHidden() || !isVisible) return;
+    if (isDocumentHidden()) {
+      if (renderDebounceTimer !== null) {
+        clearTimeout(renderDebounceTimer);
+        renderDebounceTimer = null;
+        pendingRenderWhileHidden = true;
+      }
+      if (animFrameId) {
+        safeCancelAnim(animFrameId);
+        animFrameId = null;
+        pendingRenderWhileHidden = true;
+      }
+      if (sliderRaf) {
+        safeCancelAnim(sliderRaf);
+        sliderRaf = null;
+        pendingSliderWhileHidden = true;
+      }
+      resizeObserver?.disconnect();
+      return;
+    }
+    if (!isVisible) return;
+    hasMeasuredStyle = false;
+    observeResizeTargets();
     if (pendingRenderWhileHidden) {
       pendingRenderWhileHidden = false;
       pendingSliderWhileHidden = false;
@@ -189,13 +243,16 @@ export function createMinimapController({
           requestRender();
         }
       });
-      if (isVisible) {
+      if (isVisible && !isDocumentHidden()) {
         observeResizeTargets();
       }
     }
 
     if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
       document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("studio-theme-changed", handleThemeChanged);
     }
 
     setupEvents();
@@ -331,7 +388,10 @@ export function createMinimapController({
       const effectiveHeight = Math.min(height, totalLines * (lineHeight + 3));
       const maxChars = 80;
       const barHeight = Math.max(0.8, lineHeight - 0.5);
-      ctx.fillStyle = "rgba(180, 190, 210, 0.4)";
+      const ink = resolveMinimapInkStyle();
+      const prevAlpha = typeof ctx.globalAlpha === "number" ? ctx.globalAlpha : 1;
+      ctx.fillStyle = ink.fillStyle;
+      if (ink.alpha !== 1) ctx.globalAlpha = ink.alpha;
 
       for (const sample of sampled?.samples || []) {
         const line = sample?.text || "";
@@ -343,6 +403,7 @@ export function createMinimapController({
         const lineWidth = Math.max(2, Math.min(width - startX - 2, textLen * 0.8));
         ctx.fillRect(startX, y, lineWidth, barHeight);
       }
+      if (ink.alpha !== 1) ctx.globalAlpha = prevAlpha;
       if (sliderRaf) {
         safeCancelAnim(sliderRaf);
         sliderRaf = null;
@@ -365,7 +426,10 @@ export function createMinimapController({
     const maxChars = 80;
     const barHeight = Math.max(0.8, lineHeight - 0.5);
 
-    ctx.fillStyle = "rgba(180, 190, 210, 0.4)";
+    const ink = resolveMinimapInkStyle();
+    const prevAlpha = typeof ctx.globalAlpha === "number" ? ctx.globalAlpha : 1;
+    ctx.fillStyle = ink.fillStyle;
+    if (ink.alpha !== 1) ctx.globalAlpha = ink.alpha;
 
     const step = totalLines > height * 2 ? Math.max(1, Math.floor(totalLines / height)) : 1;
 
@@ -381,6 +445,7 @@ export function createMinimapController({
 
       ctx.fillRect(startX, y, lineWidth, barHeight);
     }
+    if (ink.alpha !== 1) ctx.globalAlpha = prevAlpha;
 
     if (sliderRaf) {
       safeCancelAnim(sliderRaf);
@@ -500,6 +565,9 @@ export function createMinimapController({
     if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     }
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("studio-theme-changed", handleThemeChanged);
+    }
     containerEl?.removeEventListener("pointerdown", handlePointerDown);
     containerEl?.removeEventListener("lostpointercapture", handlePointerUp);
     window.removeEventListener("pointermove", handlePointerMove);
@@ -512,6 +580,7 @@ export function createMinimapController({
 
   return {
     render: requestRender,
+    refreshTheme: handleThemeChanged,
     updateSlider,
     toggle,
     isVisible: () => isVisible,

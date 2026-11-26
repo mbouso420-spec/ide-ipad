@@ -280,7 +280,7 @@ function sanitizeSvgStyleBlock(css, { forStyleTag = false } = {}) {
     }
   }
   if (forStyleTag) {
-    safe = safe.replace(/&/g, "&amp;").replace(/</g, "");
+    safe = safe.replace(/\]\]>/g, "").replace(/&/g, "&amp;").replace(/</g, "");
   }
   return safe;
 }
@@ -529,7 +529,11 @@ export function sanitizeSvgMarkup(svgMarkup) {
       if (parsed.tagLocal === "style" && !parsed.isClose && !parsed.isSelfClosing) {
         const restAfterStyle = input.slice(j);
         const closeStyleMatch = /<\/(?:[a-z0-9_-]+:)?style\s*>/i.exec(restAfterStyle);
-        const cssBody = closeStyleMatch ? restAfterStyle.slice(0, closeStyleMatch.index) : restAfterStyle;
+        const rawCssBody = closeStyleMatch ? restAfterStyle.slice(0, closeStyleMatch.index) : restAfterStyle;
+        const cssBody = rawCssBody
+          .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1")
+          .replace(/<!\[CDATA\[/gi, "")
+          .replace(/\]\]>/g, "");
         out.push(parsed.html, sanitizeSvgStyleBlock(cssBody, { forStyleTag: true }), `</${parsed.tagName}>`);
         i = closeStyleMatch ? j + closeStyleMatch.index + closeStyleMatch[0].length : len;
         continue;
@@ -594,22 +598,42 @@ export function buildSafeImageDataUrl(
   const targetPath = String(rawTargetPath).split(/[?#]/)[0];
   const ext = getFileExtension(targetPath);
   const resolvedMime = mimeResolver(targetPath);
-  const rawB64 =
+  const rawB64Candidate =
     typeof entry.base64 === "string" && entry.base64.length > 0
       ? entry.base64
       : entry.isBinary && typeof entry.content === "string" && entry.content.length > 0
         ? entry.content
         : null;
-  const compactB64 = typeof rawB64 === "string" ? rawB64.replace(/\s+/g, "") : "";
-  const safeB64 = compactB64 && PREVIEW_BASE64_RE.test(compactB64) ? compactB64 : null;
+  let extractedB64 = rawB64Candidate;
+  let dataUrlMimeOverride = null;
+  if (typeof extractedB64 === "string") {
+    const trimmedB64 = extractedB64.trim();
+    const dataPrefixMatch = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(trimmedB64);
+    if (dataPrefixMatch) {
+      dataUrlMimeOverride = dataPrefixMatch[1].toLowerCase();
+      extractedB64 = dataPrefixMatch[2];
+    }
+  }
+  const compactB64 = typeof extractedB64 === "string" ? extractedB64.replace(/\s+/g, "") : "";
+  let stdB64 = null;
+  if (compactB64 && PREVIEW_BASE64_RE.test(compactB64)) {
+    const normalized = compactB64.replace(/-/g, "+").replace(/_/g, "/");
+    const rem = normalized.length % 4;
+    if (rem === 0) {
+      stdB64 = normalized;
+    } else if (rem === 2) {
+      stdB64 = `${normalized}==`;
+    } else if (rem === 3) {
+      stdB64 = `${normalized}=`;
+    }
+  }
 
-  if (ext === "svg" || resolvedMime === "image/svg+xml") {
+  if (ext === "svg" || resolvedMime === "image/svg+xml" || dataUrlMimeOverride === "image/svg+xml") {
     let svgText = typeof entry.content === "string" && entry.content.trim().length > 0 && !entry.isBinary
       ? entry.content
       : "";
-    if (!svgText && safeB64) {
+    if (!svgText && stdB64) {
       try {
-        const stdB64 = safeB64.replace(/-/g, "+").replace(/_/g, "/");
         svgText = new TextDecoder("utf-8", { fatal: false }).decode(base64ToBytes(stdB64));
       } catch {
         svgText = "";
@@ -633,13 +657,13 @@ export function buildSafeImageDataUrl(
     }
   }
 
-  if (safeB64) {
-    if (typeof budgetCheck === "function" && !budgetCheck(safeB64.length, false)) return null;
-    const mime = mimeResolver(targetPath);
+  if (stdB64) {
+    if (typeof budgetCheck === "function" && !budgetCheck(stdB64.length, false)) return null;
+    const mime = dataUrlMimeOverride || mimeResolver(targetPath);
     return {
-      src: `data:${mime};base64,${safeB64}`,
+      src: `data:${mime};base64,${stdB64}`,
       isSvg: false,
-      byteLength: Math.floor((safeB64.length * 3) / 4)
+      byteLength: Math.floor((stdB64.length * 3) / 4)
     };
   }
   return null;

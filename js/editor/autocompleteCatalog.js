@@ -595,16 +595,355 @@ export function clearDocumentIdentifierCache() {
 }
 
 /**
+ * Extensiones reconocidas para autocompletado de rutas de imágenes y assets del proyecto.
+ */
+export const ASSET_IMAGE_EXTENSIONS = new Set([
+  "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif"
+]);
+
+const ASSET_MEDIA_EXTENSIONS = new Set([
+  ...ASSET_IMAGE_EXTENSIONS,
+  "mp4", "webm", "ogg", "mp3", "wav", "woff", "woff2", "ttf", "otf"
+]);
+
+const ASSET_SCRIPT_EXTENSIONS = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx"]);
+
+function normalizeSlashPath(rawPath) {
+  return String(rawPath || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .replace(/\/+/g, "/");
+}
+
+function getPathExtension(filePath) {
+  const clean = normalizeSlashPath(filePath).split(/[?#]/)[0].toLowerCase();
+  const dot = clean.lastIndexOf(".");
+  const slash = clean.lastIndexOf("/");
+  if (dot <= slash || dot === clean.length - 1) return "";
+  return clean.slice(dot + 1);
+}
+
+/**
+ * Calcula una ruta relativa limpia desde `fromFilePath` hasta `targetFilePath` (incluyendo `../` si hace falta).
+ * @param {string} fromFilePath
+ * @param {string} targetFilePath
+ * @returns {string}
+ */
+export function computeRelativeAssetPath(fromFilePath, targetFilePath) {
+  const target = normalizeSlashPath(targetFilePath);
+  if (!target) return "";
+  const fromNorm = normalizeSlashPath(fromFilePath);
+  const fromParts = fromNorm ? fromNorm.split("/") : [];
+  if (fromParts.length > 0) fromParts.pop(); // quitar nombre de archivo activo
+  const targetParts = target.split("/");
+
+  let common = 0;
+  while (common < fromParts.length && common < targetParts.length - 1 && fromParts[common] === targetParts[common]) {
+    common += 1;
+  }
+
+  const upCount = fromParts.length - common;
+  const ups = upCount > 0 ? Array(upCount).fill("..") : [];
+  const rest = targetParts.slice(common);
+  return [...ups, ...rest].join("/");
+}
+
+/**
+ * Detecta si el cursor está dentro de una referencia de ruta de imagen o asset en HTML, CSS o Markdown
+ * (`<img src="...">`, `<source srcset="...">`, `<link href="...">`, `<script src="...">`, `url(...)`, `![](...)`).
+ *
+ * @param {string} docText
+ * @param {number} cursorOffset
+ * @param {string} [lang=""]
+ * @returns {{ kind: "image" | "media" | "css" | "script" | "asset", query: string, from: number, to: number, quote: string } | null}
+ */
+export function extractAssetPathContext(docText, cursorOffset, lang = "") {
+  const safeDoc = String(docText ?? "");
+  const pos = Math.min(Math.max(0, Number(cursorOffset) || 0), safeDoc.length);
+  const winStart = Math.max(0, pos - 240);
+  const before = safeDoc.slice(winStart, pos);
+  const lowerLang = String(lang || "").toLowerCase();
+
+  const isExternal = (q) => /^(?:https?:|data:|blob:|mailto:|tel:|javascript:|\/\/|#)/i.test(q.trim());
+
+  // 1. CSS url(...) — válido en .css y dentro de <style> / style="" en HTML
+  if (!lowerLang || lowerLang === "css" || lowerLang === "html" || lowerLang === "htm") {
+    const cssUrlMatch = before.match(/url\(\s*(["']?)([^"'()\r\n]*)$/i);
+    if (cssUrlMatch) {
+      const quote = cssUrlMatch[1] || "";
+      const query = cssUrlMatch[2] || "";
+      if (!isExternal(query)) {
+        return {
+          kind: "image",
+          query,
+          from: pos - query.length,
+          to: pos,
+          quote
+        };
+      }
+      return null;
+    }
+  }
+
+  // 2. Markdown ![alt](ruta...)
+  if (lowerLang === "markdown" || lowerLang === "md") {
+    const mdImgMatch = before.match(/!\[[^\]\r\n]*\]\(([^)\r\n\s]*)$/);
+    if (mdImgMatch) {
+      const query = mdImgMatch[1] || "";
+      if (!isExternal(query)) {
+        return {
+          kind: "image",
+          query,
+          from: pos - query.length,
+          to: pos,
+          quote: ""
+        };
+      }
+      return null;
+    }
+  }
+
+  // 3. Etiquetas HTML abiertas: <img src=", <source srcset=", <link href=", <script src=", <video poster=", <image href="
+  if (!lowerLang || lowerLang === "html" || lowerLang === "htm") {
+    const lastLt = before.lastIndexOf("<");
+    const lastGt = before.lastIndexOf(">");
+    if (lastLt !== -1 && lastLt > lastGt) {
+      const tagFragment = before.slice(lastLt);
+      const tagNameMatch = tagFragment.match(/^<([a-zA-Z][a-zA-Z0-9:-]*)\b/);
+      if (!tagNameMatch) return null;
+      const tagName = tagNameMatch[1].toLowerCase();
+
+      const attrMatch = tagFragment.match(/\b(srcset|src|href|xlink:href|poster)\s*=\s*(["'])([^"'\r\n]*)$/i);
+      if (!attrMatch) return null;
+
+      const attrName = attrMatch[1].toLowerCase();
+      const quote = attrMatch[2];
+      let query = attrMatch[3] || "";
+
+      if (attrName === "srcset") {
+        // En srcset="a.png 1x, b..." completar el segmento tras la última coma
+        const lastComma = query.lastIndexOf(",");
+        if (lastComma !== -1) {
+          query = query.slice(lastComma + 1);
+        }
+        const leadingWs = query.match(/^\s*/)?.[0]?.length || 0;
+        query = query.slice(leadingWs);
+        // Si ya hay espacio (descriptor 1x / 2x), no estamos editando la URL
+        if (/\s/.test(query)) return null;
+      }
+
+      if (isExternal(query)) return null;
+
+      let kind = null;
+      if (tagName === "img" && (attrName === "src" || attrName === "srcset")) {
+        kind = "image";
+      } else if (tagName === "source" && (attrName === "srcset" || attrName === "src")) {
+        kind = "image";
+      } else if (tagName === "input" && attrName === "src") {
+        kind = "image";
+      } else if (tagName === "image" && (attrName === "href" || attrName === "xlink:href")) {
+        kind = "image";
+      } else if (tagName === "video" && attrName === "poster") {
+        kind = "image";
+      } else if ((tagName === "video" || tagName === "audio") && attrName === "src") {
+        kind = "media";
+      } else if (tagName === "script" && attrName === "src") {
+        kind = "script";
+      } else if (tagName === "link" && attrName === "href") {
+        if (/\brel\s*=\s*["'][^"']*stylesheet/i.test(tagFragment)) {
+          kind = "css";
+        } else if (/\brel\s*=\s*["'][^"']*icon/i.test(tagFragment)) {
+          kind = "image";
+        } else {
+          kind = "asset";
+        }
+      }
+
+      if (kind) {
+        return {
+          kind,
+          query,
+          from: pos - query.length,
+          to: pos,
+          quote
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Sugiere rutas relativas de imágenes y assets del proyecto para el contexto de cursor detectado.
+ *
+ * @param {Iterable<string>} projectPaths
+ * @param {string} activeFilePath
+ * @param {{ kind: string, query: string }} pathContext
+ * @param {number} [limit=12]
+ * @returns {Array<{ label: string, apply: string, detail: string, type: string, score: number }>}
+ */
+export function getAssetPathCompletions(projectPaths, activeFilePath, pathContext, limit = 12) {
+  if (!projectPaths || !pathContext) return [];
+  const kind = pathContext.kind || "image";
+  const rawQuery = String(pathContext.query || "").trim();
+  const useDotSlash = rawQuery.startsWith("./");
+  const useRootSlash = rawQuery.startsWith("/");
+  const cleanQuery = rawQuery.replace(/^\.\//, "").replace(/^\/+/, "").toLowerCase();
+  const normalizedActive = normalizeSlashPath(activeFilePath);
+
+  const matchesKind = (ext) => {
+    if (!ext) return false;
+    if (kind === "image") return ASSET_IMAGE_EXTENSIONS.has(ext);
+    if (kind === "media") return ASSET_MEDIA_EXTENSIONS.has(ext);
+    if (kind === "css") return ext === "css";
+    if (kind === "script") return ASSET_SCRIPT_EXTENSIONS.has(ext);
+    return ext === "css" || ASSET_IMAGE_EXTENSIONS.has(ext) || ext === "json";
+  };
+
+  const detailForExt = (ext) => {
+    if (ASSET_IMAGE_EXTENSIONS.has(ext)) return `imagen .${ext} · proyecto`;
+    if (ext === "css") return "hoja CSS · proyecto";
+    if (ASSET_SCRIPT_EXTENSIONS.has(ext)) return `script .${ext} · proyecto`;
+    return `asset .${ext} · proyecto`;
+  };
+
+  const seen = new Set();
+  const scored = [];
+
+  for (const rawPath of projectPaths) {
+    const norm = normalizeSlashPath(rawPath);
+    if (!norm || norm === normalizedActive || seen.has(norm)) continue;
+    const ext = getPathExtension(norm);
+    if (!matchesKind(ext)) continue;
+    seen.add(norm);
+
+    const rel = computeRelativeAssetPath(normalizedActive, norm);
+    let candidate = rel;
+    if (useRootSlash) {
+      candidate = `/${norm}`;
+    } else if (useDotSlash && !rel.startsWith("../")) {
+      candidate = `./${rel}`;
+    }
+
+    const candCompare = candidate.replace(/^\.\//, "").replace(/^\/+/, "").toLowerCase();
+    const baseName = norm.split("/").pop().toLowerCase();
+
+    let score = 0;
+    if (!cleanQuery) {
+      score = rel.startsWith("../") ? 72 : 85;
+    } else if (candCompare === cleanQuery) {
+      continue;
+    } else if (candCompare.startsWith(cleanQuery)) {
+      score = 100 - Math.min(20, candCompare.length - cleanQuery.length);
+    } else if (baseName.startsWith(cleanQuery)) {
+      score = 92 - Math.min(20, baseName.length - cleanQuery.length);
+    } else if (candCompare.includes(cleanQuery)) {
+      score = 78 - Math.min(18, candCompare.indexOf(cleanQuery));
+    } else if (norm.toLowerCase().includes(cleanQuery)) {
+      score = 72;
+    } else {
+      continue;
+    }
+
+    scored.push({
+      label: candidate,
+      apply: candidate,
+      detail: detailForExt(ext),
+      type: "constant",
+      score
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.label.length - b.label.length || a.label.localeCompare(b.label));
+  return scored.slice(0, Math.max(1, limit));
+}
+
+/**
+ * Obtiene sugerencias de autocompletado unificadas: primero rutas de imágenes/assets del proyecto
+ * cuando el cursor está dentro de `src=""`, `srcset=""`, `href=""` o `url(...)`, y luego vocabulario
+ * del lenguaje e identificadores del documento.
+ *
+ * @param {{
+ *   lang: string,
+ *   docText: string,
+ *   cursorOffset: number,
+ *   docWords?: string | Iterable<string>,
+ *   projectPaths?: Iterable<string> | null,
+ *   activeFilePath?: string,
+ *   limit?: number,
+ *   explicit?: boolean
+ * }} params
+ */
+export function getEditorCompletions({
+  lang,
+  docText,
+  cursorOffset,
+  docWords = null,
+  projectPaths = null,
+  activeFilePath = "",
+  limit = 8,
+  explicit = false
+}) {
+  const assetCtx = extractAssetPathContext(docText, cursorOffset, lang);
+  if (assetCtx && projectPaths) {
+    const items = getAssetPathCompletions(projectPaths, activeFilePath, assetCtx, limit);
+    if (items.length > 0) {
+      return {
+        from: assetCtx.from,
+        to: assetCtx.to,
+        word: assetCtx.query,
+        isAssetPath: true,
+        items
+      };
+    }
+  }
+
+  const wordRange = extractWordBeforeCursor(docText, cursorOffset);
+  if (!wordRange.word || (wordRange.word.length < 2 && !explicit)) {
+    return {
+      from: wordRange.from,
+      to: wordRange.to,
+      word: wordRange.word,
+      isAssetPath: false,
+      items: []
+    };
+  }
+  const items = getLanguageCompletions(lang, wordRange.word, docWords ?? docText, limit);
+  return {
+    from: wordRange.from,
+    to: wordRange.to,
+    word: wordRange.word,
+    isAssetPath: false,
+    items
+  };
+}
+
+/**
  * Obtiene la lista ordenada de sugerencias de autocompletado para el lenguaje activo y el documento actual.
  * En C++ incluye tanto el vocabulario de C++ como las funciones estándar de C (`printf`, `scanf`, etc.).
+ * Si se pasa `options.projectPaths` junto a `options.assetContext`, prioriza rutas de assets del proyecto.
  *
  * @param {string} lang
  * @param {string} query
  * @param {string | Iterable<string>} [docTextOrWords=""]
  * @param {number} [limit=8]
+ * @param {{ projectPaths?: Iterable<string> | null, activeFilePath?: string, assetContext?: { kind: string, query: string } | null } | null} [options=null]
  * @returns {Array<{ label: string, apply: string, detail: string, type: string, score: number }>}
  */
-export function getLanguageCompletions(lang, query, docTextOrWords = "", limit = 8) {
+export function getLanguageCompletions(lang, query, docTextOrWords = "", limit = 8, options = null) {
+  if (options?.projectPaths && options?.assetContext) {
+    const assetItems = getAssetPathCompletions(
+      options.projectPaths,
+      options.activeFilePath || "",
+      options.assetContext,
+      limit
+    );
+    if (assetItems.length > 0) {
+      return assetItems;
+    }
+  }
   const cleanQuery = String(query || "").trim();
   if (cleanQuery.length < 2) return [];
   const normalizedQuery = cleanQuery.toLowerCase();

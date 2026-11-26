@@ -467,8 +467,10 @@
   -webkit-overflow-scrolling: touch;
 }
 
-.editor-autocomplete-bar[hidden] {
-  display: none !important;
+.editor-mount.is-image-drag-over {
+  outline: 2px dashed var(--color-accent);
+  outline-offset: -4px;
+  background: var(--color-accent-soft);
 }
 
 .editor-autocomplete-hint {
@@ -562,7 +564,7 @@
 
 /* Marcador de error de compilación en línea de CodeMirror 6 */
 .cm-error-line {
-  background-color: oklch(62% 0.18 25 / 0.28) !important;
+  background-color: var(--color-error-soft) !important;
   border-left: 4px solid var(--color-error, #ef4444) !important;
   position: relative;
 }
@@ -574,29 +576,29 @@
   top: 50%;
   transform: translateY(-50%);
   font-size: var(--text-xs, 11px);
-  color: oklch(92% 0.08 25);
-  background: oklch(22% 0.05 25 / 0.95);
+  color: var(--color-error);
+  background: var(--color-paper);
   padding: 2px 8px;
   border-radius: var(--radius-control, 4px);
-  border: 1px solid oklch(62% 0.18 25 / 0.45);
+  border: 1px solid var(--color-error);
   pointer-events: none;
   white-space: nowrap;
   max-width: 50vw;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.92;
+  opacity: 0.95;
   z-index: 10;
 }
 
 .cm-error-line.cm-warning-line {
-  background-color: oklch(72% 0.14 80 / 0.16) !important;
+  background-color: var(--color-warning-soft, oklch(72% 0.14 80 / 0.16)) !important;
   border-left-color: var(--color-warning, #f59e0b) !important;
 }
 
 .cm-error-line.cm-warning-line::after {
-  color: oklch(92% 0.09 80);
-  background: oklch(24% 0.04 80 / 0.95);
-  border-color: oklch(72% 0.14 80 / 0.45);
+  color: var(--color-warning);
+  background: var(--color-paper);
+  border-color: var(--color-warning);
 }
 
 .editor-fallback-surface.has-error {
@@ -821,10 +823,6 @@
   color: var(--color-ink);
   flex-shrink: 0;
   contain: layout style;
-}
-
-.diagnostics-panel[hidden] {
-  display: none !important;
 }
 
 .diagnostics-panel-header {

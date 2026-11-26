@@ -476,6 +476,143 @@ function readTagAttrQuoteAware(tagSource, targetName) {
   return null;
 }
 
+function replaceTagAttrsQuoteAware(tagSource, targetAttrSet, transformFn) {
+  const len = tagSource.length;
+  let i = 1;
+  while (i < len && !/[\s/>]/.test(tagSource[i])) i += 1;
+  const chunks = [];
+  let lastCopied = 0;
+  let changed = false;
+
+  while (i < len) {
+    while (i < len && (tagSource[i] === "/" || /\s/.test(tagSource[i]))) i += 1;
+    if (i >= len || tagSource[i] === ">") break;
+    const nameStart = i;
+    while (i < len && !/[\s=/>"']/.test(tagSource[i])) i += 1;
+    const rawName = tagSource.slice(nameStart, i);
+    const nameLower = rawName.toLowerCase();
+    if (!nameLower) {
+      i += 1;
+      continue;
+    }
+    while (i < len && /\s/.test(tagSource[i])) i += 1;
+    let hasValue = false;
+    let val = "";
+    let quote = "";
+    const attrEndBeforeVal = i;
+    if (i < len && tagSource[i] === "=") {
+      hasValue = true;
+      i += 1;
+      while (i < len && /\s/.test(tagSource[i])) i += 1;
+      if (i < len && (tagSource[i] === '"' || tagSource[i] === "'")) {
+        quote = tagSource[i];
+        i += 1;
+        const valStart = i;
+        while (i < len && tagSource[i] !== quote) i += 1;
+        val = tagSource.slice(valStart, i);
+        if (i < len && tagSource[i] === quote) i += 1;
+      } else {
+        const valStart = i;
+        while (i < len && !/[\s>]/.test(tagSource[i])) {
+          if (tagSource[i] === "/" && i + 1 < len && tagSource[i + 1] === ">") break;
+          i += 1;
+        }
+        val = tagSource.slice(valStart, i);
+      }
+    }
+    const attrEnd = hasValue ? i : attrEndBeforeVal;
+    if (hasValue && targetAttrSet.has(nameLower)) {
+      const replacement = transformFn(nameLower, val, quote, rawName);
+      if (replacement !== null && replacement !== undefined) {
+        const outName = typeof replacement === "object" && replacement.name ? replacement.name : rawName;
+        const outVal = typeof replacement === "object" ? replacement.value : replacement;
+        const outQuote = typeof replacement === "object" && replacement.quote ? replacement.quote : (quote || '"');
+        if (outVal !== val || outName !== rawName) {
+          chunks.push(tagSource.slice(lastCopied, nameStart), `${outName}=${outQuote}${outVal}${outQuote}`);
+          lastCopied = attrEnd;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  if (!changed) return tagSource;
+  chunks.push(tagSource.slice(lastCopied));
+  return chunks.join("");
+}
+
+function replaceHtmlOpenTags(src, tagNamesSet, replacer) {
+  const input = String(src || "");
+  const out = [];
+  let cursor = 0;
+  const len = input.length;
+
+  while (cursor < len) {
+    const lt = input.indexOf("<", cursor);
+    if (lt === -1) {
+      out.push(input.slice(cursor));
+      break;
+    }
+    if (lt > cursor) {
+      out.push(input.slice(cursor, lt));
+    }
+    const nextCh = input[lt + 1] || "";
+    if (!/[a-zA-Z]/.test(nextCh)) {
+      out.push("<");
+      cursor = lt + 1;
+      continue;
+    }
+    let nameEnd = lt + 2;
+    while (nameEnd < len && /[a-zA-Z0-9:-]/.test(input[nameEnd])) nameEnd += 1;
+    const tagLower = input.slice(lt + 1, nameEnd).toLowerCase();
+    const afterName = input[nameEnd] || "";
+    if (!tagNamesSet.has(tagLower) || (afterName && !/[\s/>]/.test(afterName))) {
+      out.push(input.slice(lt, nameEnd));
+      cursor = nameEnd;
+      continue;
+    }
+    const tagEnd = scanScriptOpenTagEnd(input, nameEnd);
+    if (tagEnd === -1) {
+      out.push(input.slice(lt));
+      break;
+    }
+    const fullTag = input.slice(lt, tagEnd + 1);
+    out.push(replacer(fullTag, tagLower));
+    cursor = tagEnd + 1;
+  }
+
+  return out.join("");
+}
+
+function injectAfterHeadOpen(src, snippet) {
+  const input = String(src || "");
+  const len = input.length;
+  let cursor = 0;
+
+  while (cursor < len) {
+    const lt = input.indexOf("<", cursor);
+    if (lt === -1) break;
+    const sliceLower = input.slice(lt, lt + 9).toLowerCase();
+    if (/^<style(?=[\s/>])/.test(sliceLower)) {
+      const styleOpenEnd = scanScriptOpenTagEnd(input, lt + 6);
+      if (styleOpenEnd === -1) break;
+      const closeMatch = /<\/style(?:\s[^>]*)?>/i.exec(input.slice(styleOpenEnd + 1));
+      cursor = closeMatch ? styleOpenEnd + 1 + closeMatch.index + closeMatch[0].length : len;
+      continue;
+    }
+    if (/^<head(?=[\s/>])/.test(sliceLower)) {
+      const headOpenEnd = scanScriptOpenTagEnd(input, lt + 5);
+      if (headOpenEnd !== -1) {
+        return `${input.slice(0, headOpenEnd + 1)}\n${snippet}${input.slice(headOpenEnd + 1)}`;
+      }
+      break;
+    }
+    cursor = lt + 1;
+  }
+
+  return `${snippet}\n${input}`;
+}
+
 /**
  * Escáner respetuoso con comillas y entidades HTML para neutralizar `<meta http-equiv="refresh">`
  * (incluso ofuscados con entidades numéricas o `>` dentro de atributos) y etiquetas `<base>`.
@@ -612,10 +749,15 @@ export function bundleHtmlWithFolderAssets(
     return `<style${attrs}>${safeCss}</style>`;
   });
 
-  html = html.replace(/<link\b[^>]*rel=["']stylesheet["'][^>]*>/gi, (tag) => {
-    const hrefMatch = tag.match(/href=["']([^"']+)["']/i);
-    if (!hrefMatch) return tag;
-    const asset = resolveAsset(hrefMatch[1]);
+  const linkTagSet = new Set(["link"]);
+  html = replaceHtmlOpenTags(html, linkTagSet, (tag) => {
+    const rawRel = readTagAttrQuoteAware(tag, "rel");
+    if (rawRel === null) return tag;
+    const relTokens = decodeHtmlAttrEntities(rawRel).trim().toLowerCase().split(/\s+/);
+    if (!relTokens.includes("stylesheet")) return tag;
+    const rawHref = readTagAttrQuoteAware(tag, "href");
+    if (!rawHref) return tag;
+    const asset = resolveAsset(decodeHtmlAttrEntities(rawHref));
     if (!asset) return tag;
     if (ensureCssFile && normalizePath(asset.path) === normalizePath(ensureCssFile.path)) {
       inlinedActiveCss = true;
@@ -631,7 +773,7 @@ export function bundleHtmlWithFolderAssets(
 
     addInlinedCssBytes(asset.content.length);
     const safeCss = escapeCloseStyle(inlineCssImports(asset.content, asset.path));
-    const mediaVal = readHtmlAttr(tag, "media");
+    const mediaVal = readTagAttrQuoteAware(tag, "media");
     const mediaAttr = mediaVal && mediaVal.trim() ? ` media="${escapeAttr(mediaVal.trim())}"` : "";
     return `<style${mediaAttr} data-source="${escapeAttr(asset.path)}">\n${safeCss}\n</style>`;
   });
@@ -641,34 +783,26 @@ export function bundleHtmlWithFolderAssets(
     const cssContent = typeof ensureCssFile.content === "string" ? ensureCssFile.content : "";
     if (cssContent.length > MAX_PREVIEW_ASSET_BYTES) {
       const warnTag = `<!-- [Studio IDE]: stylesheet "${escapeAttr(cssPath)}" omitido: excede el límite de tamaño individual (${cssContent.length} bytes > ${MAX_PREVIEW_ASSET_BYTES} bytes) -->`;
-      if (/<head\b[^>]*>/i.test(html)) {
-        html = html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${warnTag}`);
-      } else {
-        html = `${warnTag}\n${html}`;
-      }
+      html = injectAfterHeadOpen(html, warnTag);
     } else if (getTotalInlinedCssBytes() + cssContent.length > MAX_TOTAL_INLINED_CSS) {
       const warnTag = `<!-- [Studio IDE]: stylesheet "${escapeAttr(cssPath)}" omitido: presupuesto total de CSS superado -->`;
-      if (/<head\b[^>]*>/i.test(html)) {
-        html = html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${warnTag}`);
-      } else {
-        html = `${warnTag}\n${html}`;
-      }
+      html = injectAfterHeadOpen(html, warnTag);
     } else {
       addInlinedCssBytes(cssContent.length);
       const safeExtraCss = escapeCloseStyle(inlineCssImports(cssContent, cssPath));
       const styleTag = `<style data-source="${escapeAttr(cssPath)}">\n${safeExtraCss}\n</style>`;
-      if (/<head\b[^>]*>/i.test(html)) {
-        html = html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${styleTag}`);
-      } else {
-        html = `${styleTag}\n${html}`;
-      }
+      html = injectAfterHeadOpen(html, styleTag);
     }
   }
 
   function resolveEntryToDataUrl(rawUrl, baseDir = dir) {
     if (!rawUrl || typeof rawUrl !== "string") return null;
-    const cleanUrl = rawUrl.trim();
-    if (!cleanUrl || /^(https?:|data:|blob:|#|\/\/)/i.test(cleanUrl)) return null;
+    const cleanUrl = decodeHtmlAttrEntities(rawUrl).trim();
+    if (!cleanUrl) return null;
+    if (/^\/\/[^/\s]/.test(cleanUrl)) {
+      return `https:${cleanUrl}`;
+    }
+    if (/^(https?:|data:|blob:|#|\/\/)/i.test(cleanUrl)) return null;
     const entry = resolveEntryFromDir(cleanUrl, baseDir);
     return buildEntryDataUrl(entry, cleanUrl, getMediaMimeType);
   }
@@ -684,70 +818,71 @@ export function bundleHtmlWithFolderAssets(
     });
   }
 
-  html = html.replace(/<img\b([^>]*?[^-\w>])src\s*=\s*(?:(["'])([^"']+)\2|([^\s"'=<>`]+))([^>]*)>/gi, (fullTag, beforeSrc, quote, quotedSrc, bareSrc, afterSrc) => {
-    const rawSrc = quotedSrc || bareSrc || "";
-    const dataUrl = resolveEntryToDataUrl(rawSrc);
-    if (dataUrl) {
-      const outQuote = quote || '"';
-      return `<img${beforeSrc}src=${outQuote}${dataUrl}${outQuote}${afterSrc}>`;
+  const mediaTagSet = new Set(["img", "source", "video", "audio", "link", "input", "image"]);
+  const imgSrcAttrs = new Set(["src", "srcset"]);
+  const videoAttrs = new Set(["src", "poster"]);
+  const mediaSrcOnlyAttrs = new Set(["src"]);
+  const linkHrefAttrs = new Set(["href"]);
+  const svgImageHrefAttrs = new Set(["href", "xlink:href"]);
+
+  html = replaceHtmlOpenTags(html, mediaTagSet, (fullTag, tagLower) => {
+    if (tagLower === "img" || tagLower === "source") {
+      return replaceTagAttrsQuoteAware(fullTag, imgSrcAttrs, (attrName, val) => {
+        if (attrName === "src") {
+          const dataUrl = resolveEntryToDataUrl(val);
+          return dataUrl ? { value: dataUrl } : null;
+        }
+        const inlined = inlineSrcsetString(val);
+        return inlined !== val ? { value: inlined } : null;
+      });
+    }
+    if (tagLower === "video") {
+      return replaceTagAttrsQuoteAware(fullTag, videoAttrs, (_attrName, val) => {
+        const dataUrl = resolveEntryToDataUrl(val);
+        return dataUrl ? { value: dataUrl } : null;
+      });
+    }
+    if (tagLower === "audio") {
+      return replaceTagAttrsQuoteAware(fullTag, mediaSrcOnlyAttrs, (_attrName, val) => {
+        const dataUrl = resolveEntryToDataUrl(val);
+        return dataUrl ? { value: dataUrl } : null;
+      });
+    }
+    if (tagLower === "input") {
+      const rawType = readTagAttrQuoteAware(fullTag, "type");
+      if (!rawType || decodeHtmlAttrEntities(rawType).trim().toLowerCase() !== "image") {
+        return fullTag;
+      }
+      return replaceTagAttrsQuoteAware(fullTag, mediaSrcOnlyAttrs, (_attrName, val) => {
+        const dataUrl = resolveEntryToDataUrl(val);
+        return dataUrl ? { value: dataUrl } : null;
+      });
+    }
+    if (tagLower === "link") {
+      const rawRel = readTagAttrQuoteAware(fullTag, "rel");
+      if (!rawRel) return fullTag;
+      const normRel = decodeHtmlAttrEntities(rawRel).trim().toLowerCase().replace(/\s+/g, " ");
+      if (!/^(?:shortcut icon|icon|apple-touch-icon(?:-precomposed)?|mask-icon)$/.test(normRel)) {
+        return fullTag;
+      }
+      return replaceTagAttrsQuoteAware(fullTag, linkHrefAttrs, (_attrName, val) => {
+        const dataUrl = resolveEntryToDataUrl(val);
+        return dataUrl ? { value: dataUrl } : null;
+      });
+    }
+    if (tagLower === "image") {
+      return replaceTagAttrsQuoteAware(fullTag, svgImageHrefAttrs, (_attrName, val) => {
+        const dataUrl = resolveEntryToDataUrl(val);
+        return dataUrl ? { name: "href", value: dataUrl } : null;
+      });
     }
     return fullTag;
   });
 
-  html = html.replace(/\bsrcset=(["'])([^"']+)\1/gi, (fullAttr, quote, rawSrcset) => {
-    const inlined = inlineSrcsetString(rawSrcset);
-    return `srcset=${quote}${inlined}${quote}`;
-  });
-
-  html = html.replace(/<(source|video|audio)\b([^>]*?[^-\w>])src\s*=\s*(?:(["'])([^"']+)\3|([^\s"'=<>`]+))([^>]*)>/gi, (fullTag, tagName, beforeSrc, quote, quotedSrc, bareSrc, afterSrc) => {
-    const rawSrc = quotedSrc || bareSrc || "";
-    const dataUrl = resolveEntryToDataUrl(rawSrc);
-    if (dataUrl) {
-      const outQuote = quote || '"';
-      return `<${tagName}${beforeSrc}src=${outQuote}${dataUrl}${outQuote}${afterSrc}>`;
-    }
-    return fullTag;
-  });
-
-  html = html.replace(/<link\b([^>]*?)\bhref=(["'])([^"']+)\2([^>]*)>/gi, (fullTag, beforeHref, quote, rawHref, afterHref) => {
-    if (!/\brel=(["'])(?:shortcut\s+icon|icon|apple-touch-icon)\1/i.test(fullTag)) {
-      return fullTag;
-    }
-    const dataUrl = resolveEntryToDataUrl(rawHref);
-    if (dataUrl) {
-      return `<link${beforeHref}href=${quote}${dataUrl}${quote}${afterHref}>`;
-    }
-    return fullTag;
-  });
-
-  html = html.replace(/<video\b([^>]*?)\bposter=(["'])([^"']+)\2([^>]*)>/gi, (fullTag, beforePoster, quote, rawPoster, afterPoster) => {
-    const dataUrl = resolveEntryToDataUrl(rawPoster);
-    if (dataUrl) {
-      return `<video${beforePoster}poster=${quote}${dataUrl}${quote}${afterPoster}>`;
-    }
-    return fullTag;
-  });
-
-  html = html.replace(/<input\b([^>]*?)\bsrc=(["'])([^"']+)\2([^>]*)>/gi, (fullTag, beforeSrc, quote, rawSrc, afterSrc) => {
-    if (!/\btype=(["'])image\1/i.test(fullTag)) return fullTag;
-    const dataUrl = resolveEntryToDataUrl(rawSrc);
-    if (dataUrl) {
-      return `<input${beforeSrc}src=${quote}${dataUrl}${quote}${afterSrc}>`;
-    }
-    return fullTag;
-  });
-
-  html = html.replace(/<image\b([^>]*?)\b(?:xlink:)?href=(["'])([^"']+)\2([^>]*)>/gi, (fullTag, beforeHref, quote, rawHref, afterHref) => {
-    const dataUrl = resolveEntryToDataUrl(rawHref);
-    if (dataUrl) {
-      return `<image${beforeHref}href=${quote}${dataUrl}${quote}${afterHref}>`;
-    }
-    return fullTag;
-  });
-
-  html = html.replace(/\bstyle=(["'])([\s\S]*?)\1/gi, (fullAttr, quote, styleBody) => {
-    if (!styleBody || !styleBody.includes("url(")) return fullAttr;
-    const inlined = inlineCssUrls(styleBody, dir);
+  html = html.replace(/\bstyle\s*=\s*(["'])([\s\S]*?)\1/gi, (fullAttr, quote, styleBody) => {
+    if (!styleBody || !/url\s*\(/i.test(styleBody)) return fullAttr;
+    const decodedStyle = decodeHtmlAttrEntities(styleBody);
+    const inlined = inlineCssUrls(decodedStyle, dir);
     const safeInlined = quote === '"' ? inlined.replace(/"/g, "'") : inlined.replace(/'/g, '"');
     return `style=${quote}${safeInlined}${quote}`;
   });
@@ -957,24 +1092,44 @@ export function bundleHtmlWithFolderAssets(
 
   const bridgeNonce = typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "";
   const bridge = buildConsoleBridgeScript(false, { bridgeNonce });
+  let runtimePriorityPaths = null;
+  if (processedScripts.length > 0 || ensureJsFile || hasInlineHandlers) {
+    const allFileValues = fileMap instanceof Map ? Array.from(fileMap.values()) : [];
+    runtimePriorityPaths = new Set();
+    for (const s of processedScripts) {
+      if (s && s.includes(".")) {
+        for (const p of extractTextAssetPaths(entryPath, s, allFileValues, { htmlBaseDir: dir })) {
+          runtimePriorityPaths.add(p);
+        }
+      }
+    }
+    if (ensureJsFile && typeof ensureJsFile.content === "string") {
+      for (const p of extractTextAssetPaths(ensureJsFile.path || entryPath, ensureJsFile.content, allFileValues, { htmlBaseDir: dir })) {
+        runtimePriorityPaths.add(p);
+      }
+    }
+  }
+  const runtimeBridgeOptions = {};
+  if (options?.maxRuntimeAssetChars) {
+    runtimeBridgeOptions.maxChars = options.maxRuntimeAssetChars;
+  }
+  if (runtimePriorityPaths && runtimePriorityPaths.size > 0) {
+    runtimeBridgeOptions.priorityPaths = runtimePriorityPaths;
+  }
   const runtimeAssetsBridge = (processedScripts.length > 0 || ensureJsFile || hasInlineHandlers)
     ? buildRuntimeAssetsBridgeScript(
-        scopeDir,
+        dir,
         fileMap,
         allowParentTraversal,
         buildEntryDataUrl,
         getMediaMimeType,
-        options?.maxRuntimeAssetChars ? { maxChars: options.maxRuntimeAssetChars } : undefined
+        runtimeBridgeOptions
       )
     : "";
   const combinedHeadBridge = runtimeAssetsBridge
     ? `${HTML_PREVIEW_CSP_META}\n${bridge}\n${runtimeAssetsBridge}`
     : `${HTML_PREVIEW_CSP_META}\n${bridge}`;
-  if (/<head\b[^>]*>/i.test(html)) {
-    html = html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${combinedHeadBridge}`);
-  } else {
-    html = `${combinedHeadBridge}\n${html}`;
-  }
+  html = injectAfterHeadOpen(html, combinedHeadBridge);
 
   if (htmlComments.length > 0) {
     const cmtRe = new RegExp(`${commentMaskPrefix}(\\d+)__`, "g");

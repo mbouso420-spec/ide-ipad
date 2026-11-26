@@ -20,7 +20,7 @@ import { downloadBlob } from "../utils/dom.js";
  * @param {string} path
  * @returns {string}
  */
-export function defaultStarterTemplate(path) {
+function defaultStarterTemplate(path) {
   const meta = inferFileMeta(path);
   switch (meta.lang) {
     case "cpp":

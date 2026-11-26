@@ -341,17 +341,87 @@ export function createGithubLazySync({
     });
 
     if (needed.length > 0) {
-      // Priorizar archivos en la misma carpeta y acotar precarga para no saturar batería/red en repos masivos.
+      // Priorizar referencias directas del archivo activo, misma carpeta e imágenes para evitar que código no relacionado
+      // desplace imágenes visibles en la vista previa.
       if (needed.length > MAX_PREVIEW_PRELOAD_FILES) {
-        needed.sort((a, b) => {
-          const aSame = folderPrefix && a.path.startsWith(folderPrefix) ? 0 : 1;
-          const bSame = folderPrefix && b.path.startsWith(folderPrefix) ? 0 : 1;
-          if (aSame !== bSame) return aSame - bSame;
-          const aScript = isWebScriptOrMarkupFile(a) ? 0 : 1;
-          const bScript = isWebScriptOrMarkupFile(b) ? 0 : 1;
-          return aScript - bScript;
-        });
-        needed.length = MAX_PREVIEW_PRELOAD_FILES;
+        const directRefLower = new Set();
+        const directRefBasenames = new Set();
+        const activeText = typeof activeFile.content === "string" ? activeFile.content : "";
+        if (activeText) {
+          const refRe =
+            /(?:(?:src|href|poster)\s*=\s*["']([^"'?#]+)|url\(\s*["']?([^"')?#]+)|["'`]([^"'`\r\n]{1,260}\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|css|js|mjs|ts|tsx|jsx|json))(?:[?#][^"'`\r\n]*)?["'`])/gi;
+          let m;
+          while ((m = refRe.exec(activeText)) !== null) {
+            const rawRef = (m[1] || m[2] || m[3] || "").trim().replace(/\\/g, "/");
+            if (!rawRef || /^(?:https?:|data:|blob:|#|\/\/)/i.test(rawRef)) continue;
+            let clean = rawRef;
+            try {
+              clean = decodeURIComponent(clean);
+            } catch {
+              // conservar original si contiene % inválido
+            }
+            const stripped = clean.replace(/^\.?\//, "").toLowerCase();
+            if (stripped) {
+              directRefLower.add(stripped);
+              if (folderPrefix) {
+                directRefLower.add(`${folderPrefix.toLowerCase()}${stripped}`);
+              }
+              const base = stripped.split("/").pop();
+              if (base) directRefBasenames.add(base);
+            }
+          }
+        }
+
+        const isDirectlyReferenced = (f) => {
+          if (directRefLower.size === 0 && directRefBasenames.size === 0) return false;
+          const lowPath = String(f.path || "").toLowerCase();
+          if (directRefLower.has(lowPath)) return true;
+          const base = lowPath.split("/").pop();
+          return Boolean(base && directRefBasenames.has(base));
+        };
+
+        const directHits = [];
+        const sameFolderCode = [];
+        const sameFolderImages = [];
+        const otherImages = [];
+        const otherFiles = [];
+
+        for (const f of needed) {
+          if (isDirectlyReferenced(f)) {
+            directHits.push(f);
+          } else if (folderPrefix && f.path.startsWith(folderPrefix)) {
+            if (isImageFile(f)) sameFolderImages.push(f);
+            else sameFolderCode.push(f);
+          } else if (isImageFile(f)) {
+            otherImages.push(f);
+          } else {
+            otherFiles.push(f);
+          }
+        }
+
+        const selected = [];
+        const takeUpTo = (list, limit) => {
+          const room = Math.min(limit, MAX_PREVIEW_PRELOAD_FILES - selected.length);
+          for (let i = 0; i < list.length && i < room; i += 1) {
+            selected.push(list[i]);
+          }
+          return list.slice(Math.max(0, room));
+        };
+
+        // 1. Referencias directas primero (sin inanición)
+        takeUpTo(directHits, MAX_PREVIEW_PRELOAD_FILES);
+        // 2. Reservar cupo garantizado para imágenes de la misma carpeta y del proyecto
+        const remSameImgs = takeUpTo(sameFolderImages, Math.min(sameFolderImages.length, 24));
+        const remSameCode = takeUpTo(sameFolderCode, Math.min(sameFolderCode.length, 24));
+        const remOtherImgs = takeUpTo(otherImages, Math.min(otherImages.length, 24));
+        // 3. Completar con el remanente restante en orden de relevancia
+        takeUpTo(remSameCode, MAX_PREVIEW_PRELOAD_FILES);
+        takeUpTo(remSameImgs, MAX_PREVIEW_PRELOAD_FILES);
+        takeUpTo(remOtherImgs, MAX_PREVIEW_PRELOAD_FILES);
+        takeUpTo(otherFiles, MAX_PREVIEW_PRELOAD_FILES);
+
+        needed.length = 0;
+        needed.push(...selected);
       }
 
       previewPreloadController?.abort();

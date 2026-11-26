@@ -1,4 +1,8 @@
-export const THEME_STORAGE_KEY = "studio_theme";
+import { THEME_STORAGE_KEY, applyTheme, normalizeThemeId } from "../ui/themeManager.js";
+
+export { THEME_STORAGE_KEY };
+
+const SW_UPDATE_THROTTLE_MS = 60_000;
 
 /**
  * Aplica el tema visual guardado al cargar la aplicación y sincroniza el selector de ajustes.
@@ -9,10 +13,8 @@ export const THEME_STORAGE_KEY = "studio_theme";
  * }} config
  */
 export function initSavedTheme({ selectThemeEl, readStoredValue }) {
-  const savedTheme = readStoredValue(THEME_STORAGE_KEY, "default") || "default";
-  if (savedTheme !== "default") {
-    document.documentElement.dataset.theme = savedTheme;
-  }
+  const savedTheme = normalizeThemeId(readStoredValue?.(THEME_STORAGE_KEY, "default"));
+  applyTheme(savedTheme, { persist: false, broadcast: false });
   if (selectThemeEl) {
     selectThemeEl.value = savedTheme;
   }
@@ -112,7 +114,17 @@ export function registerPwaServiceWorker() {
       navigator.serviceWorker
         .register("./sw.js")
         .then((reg) => {
+          let lastUpdateCheckAt = Date.now();
           reg.update().catch(() => {});
+          if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+            document.addEventListener("visibilitychange", () => {
+              if (document.hidden) return;
+              const now = Date.now();
+              if (now - lastUpdateCheckAt < SW_UPDATE_THROTTLE_MS) return;
+              lastUpdateCheckAt = now;
+              reg.update().catch(() => {});
+            });
+          }
         })
         .catch(() => {
           // Silencioso en entornos sin soporte de SW

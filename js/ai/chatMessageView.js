@@ -30,8 +30,28 @@ export function createChatMessageView({
   passiveListenOpts
 }) {
   const streamDomState = new WeakMap();
+  const transientTimers = new Set();
   let autoScrollPinned = true;
   let lastHasSelection = null;
+  let destroyed = false;
+
+  function scheduleTransientReset(fn, delayMs) {
+    if (destroyed) return;
+    let timerId = 0;
+    timerId = window.setTimeout(() => {
+      transientTimers.delete(timerId);
+      if (destroyed) return;
+      fn();
+    }, delayMs);
+    transientTimers.add(timerId);
+  }
+
+  function clearTransientTimers() {
+    for (const id of transientTimers) {
+      window.clearTimeout(id);
+    }
+    transientTimers.clear();
+  }
 
   scrollBody?.addEventListener?.(
     "scroll",
@@ -85,14 +105,14 @@ export function createChatMessageView({
           if (applied === false || applied === 0) {
             btnApplyAll.disabled = false;
             btnApplyAll.innerHTML = `${icon("x")}<span>Sin cambios aplicados</span>`;
-            window.setTimeout(() => {
+            scheduleTransientReset(() => {
               if (!btnApplyAll.isConnected) return;
               btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
             }, 1500);
           } else {
             const countLabel = typeof applied === "number" ? applied : multiFiles.length;
             btnApplyAll.innerHTML = `${icon("check")}<span>¡${countLabel} archivo(s) aplicados!</span>`;
-            window.setTimeout(() => {
+            scheduleTransientReset(() => {
               if (!btnApplyAll.isConnected) return;
               btnApplyAll.disabled = false;
               btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
@@ -101,7 +121,7 @@ export function createChatMessageView({
         } catch {
           btnApplyAll.disabled = false;
           btnApplyAll.innerHTML = `${icon("x")}<span>Error al aplicar</span>`;
-          window.setTimeout(() => {
+          scheduleTransientReset(() => {
             if (!btnApplyAll.isConnected) return;
             btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
           }, 1500);
@@ -177,7 +197,7 @@ export function createChatMessageView({
         btnInsert.innerHTML = inserted
           ? `${icon("check")}<span>Insertado</span>`
           : `${icon("x")}<span>Sin archivo abierto</span>`;
-        window.setTimeout(() => {
+        scheduleTransientReset(() => {
           if (!btnInsert.isConnected) return;
           btnInsert.innerHTML = `${icon("arrowDownLeft")}<span>En cursor</span>`;
         }, inserted ? 1300 : 2200);
@@ -205,7 +225,7 @@ export function createChatMessageView({
         btnReplace.innerHTML = applied
           ? `${icon("check")}<span>Reemplazado</span>`
           : `${icon("x")}<span>No aplicado</span>`;
-        window.setTimeout(() => {
+        scheduleTransientReset(() => {
           if (!btnReplace.isConnected) return;
           btnReplace.innerHTML = `${icon("replace")}<span>Reemplazar código</span>`;
         }, applied ? 1300 : 2000);
@@ -232,7 +252,7 @@ export function createChatMessageView({
           } catch {
             btnApplyAction.innerHTML = `${icon("x")}<span>Error</span>`;
           }
-          window.setTimeout(() => {
+          scheduleTransientReset(() => {
             if (!btnApplyAction.isConnected) return;
             btnApplyAction.disabled = false;
             btnApplyAction.innerHTML = `${icon("fileCheck")}<span>Aplicar a ${escapeHtml(baseName)}</span>`;
@@ -255,7 +275,7 @@ export function createChatMessageView({
       btnCopy.innerHTML = copied
         ? `${icon("check")}<span>Copiado</span>`
         : `${icon("x")}<span>Sin acceso</span>`;
-      window.setTimeout(() => {
+      scheduleTransientReset(() => {
         if (!btnCopy.isConnected) return;
         btnCopy.innerHTML = `${icon("copy")}<span>Copiar</span>`;
       }, 1400);
@@ -493,6 +513,7 @@ export function createChatMessageView({
 
   function renderConversation(conversation, isLiveStreamActive) {
     if (!streamContainer) return;
+    clearTransientTimers();
     streamContainer.innerHTML = "";
 
     if (conversation.length === 0) {
@@ -586,6 +607,10 @@ export function createChatMessageView({
     },
     resetSelectionCache() {
       lastHasSelection = null;
+    },
+    destroy() {
+      destroyed = true;
+      clearTransientTimers();
     }
   };
 }
