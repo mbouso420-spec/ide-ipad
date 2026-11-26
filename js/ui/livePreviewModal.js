@@ -257,11 +257,11 @@ export function initLivePreviewModal({
     }
   }, listenOpts);
 
-  const MAX_TRANSITIVE_DEPS = 250;
+  const MAX_TRANSITIVE_DEPS = 400;
   const MAX_PROJECT_IMAGE_PRELOADS_STATIC_DESKTOP = 24;
-  const MAX_PROJECT_IMAGE_PRELOADS_STATIC_MOBILE = 16;
-  const MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP = 48;
-  const MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_MOBILE = 24;
+  const MAX_PROJECT_IMAGE_PRELOADS_STATIC_MOBILE = 24;
+  const MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP = 96;
+  const MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_MOBILE = 64;
 
   function getProjectImagePreloadLimit(hasDynamicScripts = false) {
     const isTouchOrMobile = Boolean(
@@ -299,6 +299,7 @@ export function initLivePreviewModal({
   function buildFilesByNormPathMap(allFiles) {
     const exactMap = new Map();
     const lowerMap = new Map();
+    const allNormEntries = [];
     const shortNameEntries = [];
     const shortNameCounts = new Map();
     for (const f of allFiles || []) {
@@ -312,6 +313,7 @@ export function initLivePreviewModal({
         const lower = nfcNorm.toLowerCase();
         if (!lowerMap.has(lower)) {
           lowerMap.set(lower, f);
+          allNormEntries.push({ lower, file: f });
         }
         const baseName = f.shortName || norm.split("/").pop();
         if (baseName) {
@@ -332,7 +334,21 @@ export function initLivePreviewModal({
       get(normPath) {
         if (!normPath) return null;
         const nfc = normalizeLookupNfc(normPath);
-        return exactMap.get(normPath) || exactMap.get(nfc) || lowerMap.get(nfc.toLowerCase()) || null;
+        const direct = exactMap.get(normPath) || exactMap.get(nfc) || lowerMap.get(nfc.toLowerCase());
+        if (direct) return direct;
+        if (nfc.includes("/")) {
+          const withoutFirst = nfc.slice(nfc.indexOf("/") + 1);
+          if (withoutFirst) {
+            const ghHit = exactMap.get(withoutFirst) || lowerMap.get(withoutFirst.toLowerCase());
+            if (ghHit) return ghHit;
+          }
+        }
+        const wantedLower = nfc.toLowerCase();
+        const suffix = `/${wantedLower}`;
+        const matches = allNormEntries.filter(
+          (item) => item.lower === wantedLower || item.lower.endsWith(suffix)
+        );
+        return matches.length === 1 ? matches[0].file : null;
       }
     };
   }
@@ -387,6 +403,7 @@ export function initLivePreviewModal({
   async function loadTransitiveDependencies(seedFiles, allFiles, htmlBaseDir = "") {
     const filesByNormPath = buildFilesByNormPathMap(allFiles);
     const visited = new Set();
+    const checkedLookups = new Set();
     let wave = [];
 
     for (const f of seedFiles || []) {
@@ -400,10 +417,14 @@ export function initLivePreviewModal({
     while (wave.length > 0) {
       const unloaded = wave.filter(isFileContentUnloaded);
       if (unloaded.length > 0) {
-        if (typeof ensureFilesLoaded === "function") {
-          await ensureFilesLoaded(unloaded);
-        } else if (typeof ensureFileLoaded === "function") {
-          await Promise.all(unloaded.map((f) => ensureFileLoaded(f)));
+        try {
+          if (typeof ensureFilesLoaded === "function") {
+            await ensureFilesLoaded(unloaded);
+          } else if (typeof ensureFileLoaded === "function") {
+            await Promise.all(unloaded.map((f) => ensureFileLoaded(f)));
+          }
+        } catch (_) {
+          /* continuar con el resto de assets aunque falle alguna descarga transitoria */
         }
       }
 
@@ -413,12 +434,12 @@ export function initLivePreviewModal({
         const depPaths = collectDirectDependencies(loadedFile, allFiles, htmlBaseDir);
         for (const depPath of depPaths) {
           const norm = normalizePath(depPath);
-          if (visited.has(norm)) continue;
+          if (!norm || checkedLookups.has(norm)) continue;
+          checkedLookups.add(norm);
           const depFile = filesByNormPath.get(norm);
           if (!depFile) continue;
           const depNorm = normalizePath(depFile.path);
           if (visited.has(depNorm)) continue;
-          visited.add(norm);
           visited.add(depNorm);
           nextWave.push(depFile);
           if (visited.size >= MAX_TRANSITIVE_DEPS) break;

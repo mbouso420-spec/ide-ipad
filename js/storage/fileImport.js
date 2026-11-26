@@ -72,7 +72,7 @@ function hasDisguisedActiveMarkup(view) {
   return /<(?:script|svg|iframe)\b[^>]*>/i.test(head) && /<!doctype\s+html|<html\b/i.test(head);
 }
 export const BINARY_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "bmp", "tif", "tiff", "heic", "psd",
+  "png", "jpg", "jpeg", "jfif", "pjpeg", "pjp", "gif", "webp", "avif", "apng", "ico", "cur", "bmp", "tif", "tiff", "heic", "heif", "psd",
   "pdf", "zip", "tar", "gz", "tgz", "7z", "rar", "bz2", "xz",
   "woff", "woff2", "ttf", "otf", "eot",
   "mp3", "wav", "ogg", "m4a", "flac", "mp4", "webm", "mov", "avi", "mkv",
@@ -81,7 +81,7 @@ export const BINARY_EXTENSIONS = new Set([
 ]);
 
 export const IMAGE_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "bmp", "svg"
+  "png", "jpg", "jpeg", "jfif", "pjpeg", "pjp", "gif", "webp", "avif", "apng", "ico", "cur", "bmp", "heic", "heif", "tif", "tiff", "svg"
 ]);
 
 // SVG es texto XML editable (htmlBundler/CodeMirror lo requieren como texto), mientras avif/bmp sí son binarios soportados.
@@ -128,13 +128,22 @@ export function getImageMimeType(fileNameOrPath) {
   switch (ext) {
     case "png": return "image/png";
     case "jpg":
-    case "jpeg": return "image/jpeg";
+    case "jpeg":
+    case "jfif":
+    case "pjpeg":
+    case "pjp": return "image/jpeg";
     case "gif": return "image/gif";
     case "webp": return "image/webp";
+    case "apng": return "image/apng";
     case "svg": return "image/svg+xml";
-    case "ico": return "image/x-icon";
+    case "ico":
+    case "cur": return "image/x-icon";
     case "bmp": return "image/bmp";
     case "avif": return "image/avif";
+    case "heic":
+    case "heif": return "image/heic";
+    case "tif":
+    case "tiff": return "image/tiff";
     default: return "image/png";
   }
 }

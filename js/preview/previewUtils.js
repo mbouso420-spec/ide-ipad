@@ -643,14 +643,17 @@ export function buildSafeImageDataUrl(
     if (typeof budgetCheck === "function" && !budgetCheck(svgText.length, true)) return null;
     const sanitizedSvg = sanitizeSvgMarkup(svgText);
     if (!sanitizedSvg) return null;
+    const svgWithXmlns = /<svg\b[^>]*\bxmlns\s*=/i.test(sanitizedSvg)
+      ? sanitizedSvg
+      : sanitizedSvg.replace(/<svg(?=[\s/>])/i, '<svg xmlns="http://www.w3.org/2000/svg"');
     try {
-      const encodedSvg = safeEncodeURIComponent(sanitizedSvg)
+      const encodedSvg = safeEncodeURIComponent(svgWithXmlns)
         .replace(/'/g, "%27")
         .replace(/"/g, "%22");
       return {
         src: `data:image/svg+xml;charset=utf-8,${encodedSvg}`,
         isSvg: true,
-        byteLength: sanitizedSvg.length
+        byteLength: svgWithXmlns.length
       };
     } catch {
       return null;

@@ -17,6 +17,9 @@ import {
 import { buildConsoleBridgeScript } from "../js/preview/html/consoleBridge.js";
 import { buildMarkdownPreview } from "../js/preview/markdownPreview.js";
 import { initLivePreviewModal } from "../js/ui/livePreviewModal.js";
+import { isImageFile, getImageMimeType } from "../js/storage/fileImport.js";
+import { downloadBatchBlobs } from "../js/github/githubService.js";
+import { createGithubLazySync } from "../js/workspace/githubLazySync.js";
 
 const SAMPLE_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
 
@@ -508,5 +511,288 @@ describe("HTML Live Preview Images & AppSec Hardening", () => {
       window.addEventListener = origAdd;
       window.removeEventListener = origRemove;
     }
+  });
+
+  test("13. Extra iPad/Web image formats (.jfif, .heic, .tiff, .apng, .cur) and SVG missing xmlns auto-injection", () => {
+    assert.equal(isImageFile("foto.jfif"), true);
+    assert.equal(isImageFile("foto.HEIC"), true);
+    assert.equal(isImageFile("scan.tiff"), true);
+    assert.equal(isImageFile("anim.apng"), true);
+    assert.equal(isImageFile("cursor.cur"), true);
+    assert.equal(getImageMimeType("foto.jfif"), "image/jpeg");
+    assert.equal(getImageMimeType("foto.heic"), "image/heic");
+    assert.equal(getImageMimeType("scan.tiff"), "image/tiff");
+    assert.equal(getImageMimeType("anim.apng"), "image/apng");
+    assert.equal(getImageMimeType("cursor.cur"), "image/x-icon");
+
+    const builtSvg = buildSafeImageDataUrl(
+      { path: "icons/badge.svg", isBinary: false, content: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>' },
+      "icons/badge.svg"
+    );
+    assert.ok(builtSvg);
+    const decodedSvg = decodeURIComponent(builtSvg.src.split(",")[1]);
+    assert.match(decodedSvg, /<svg\s+xmlns="http:\/\/www\.w3\.org\/2000\/svg"/i);
+  });
+
+  test("14. Apostrophes, '>' in prior attr, spaces in srcset/unquoted url(), data-src, image-set(), GH Pages prefix & ../ fallback", () => {
+    const fileMap = buildWorkspaceAssetMap([
+      { path: "img/men's.png", isBinary: true, base64: SAMPLE_PNG_B64, content: "" },
+      { path: "img/mi foto.png", isBinary: true, base64: SAMPLE_PNG_B64, content: "" },
+      { path: "img/lazy banner.webp", isBinary: true, base64: SAMPLE_PNG_B64, content: "" },
+      { path: "img/set-1x.png", isBinary: true, base64: SAMPLE_PNG_B64, content: "" },
+      { path: "img/set-2x.png", isBinary: true, base64: SAMPLE_PNG_B64, content: "" },
+      { path: "img/banner.png", isBinary: true, base64: SAMPLE_PNG_B64, content: "" },
+      { path: "img/parent-pic.png", isBinary: true, base64: SAMPLE_PNG_B64, content: "" }
+    ]);
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    .unquoted-space { background-image: url(img/mi foto.png); }
+    .retina-set { background-image: image-set("img/set-1x.png" 1x, "img/set-2x.png" 2x); }
+  </style>
+</head>
+<body>
+  <img alt="a > b" src="img/men's.png">
+  <img srcset="img/mi foto.png 2x">
+  <img src="/mi-repo/img/banner.png">
+  <img src="../img/parent-pic.png">
+  <img data-src="img/lazy banner.webp">
+  <script>console.log("ok");</script>
+</body>
+</html>`;
+
+    const extracted = extractReferencedAssetPaths("index.html", html, { includeMedia: true });
+    assert.ok(extracted.includes("img/men's.png"));
+    assert.ok(extracted.includes("img/mi foto.png"));
+    assert.ok(extracted.includes("img/lazy banner.webp"));
+    assert.ok(extracted.includes("img/set-1x.png"));
+    assert.ok(extracted.includes("img/set-2x.png"));
+    assert.ok(extracted.includes("img/banner.png"));
+
+    const out = bundleHtmlWithFolderAssets("index.html", html, fileMap, null, (c) => c, null, true);
+    assert.ok(out.includes('.unquoted-space { background-image: url("data:image/png;base64,'));
+    assert.ok(out.includes('image-set("data:image/png;base64,'));
+    assert.ok(out.includes('alt="a > b" src="data:image/png;base64,'));
+    assert.ok(out.includes(`srcset="data:image/png;base64,${SAMPLE_PNG_B64} 2x"`));
+    const pngCount = (out.match(/\bsrc="data:image\/png;base64,/g) || []).length;
+    assert.equal(pngCount, 3, "men's.png, /mi-repo/img/banner.png and ../img/parent-pic.png must all inline");
+  });
+
+  test("15. Runtime bridge deprioritizes already statically inlined images & prioritizes JSON-referenced images under tight budget", () => {
+    const bigStaticB64 = "A".repeat(400);
+    const dynamicB64 = "B".repeat(300);
+    const jsonReferencedB64 = "C".repeat(300);
+    const fileMap = buildWorkspaceAssetMap([
+      { path: "img/static-hero.png", isBinary: true, base64: bigStaticB64, content: "" },
+      { path: "img/gallery-1.png", isBinary: true, base64: dynamicB64, content: "" },
+      { path: "extra/catalog.png", isBinary: true, base64: jsonReferencedB64, content: "" },
+      { path: "data/catalog.json", content: JSON.stringify([{ image: "extra/catalog.png" }]) }
+    ]);
+
+    const out = bundleHtmlWithFolderAssets(
+      "index.html",
+      `<html><body><img src="img/static-hero.png"><div id="app"></div><script>fetch("data/catalog.json");</script></body></html>`,
+      fileMap,
+      null,
+      (c) => c,
+      null,
+      true,
+      { maxRuntimeAssetChars: 950 }
+    );
+    const scriptMatches = extractInlineScripts(out);
+    const runtimeScript = scriptMatches.find((s) => s.includes('"urls":'));
+    assert.ok(runtimeScript, "Runtime bridge script must be present");
+    assert.ok(runtimeScript.includes('"extra/catalog.png"'), "JSON-referenced image must get top runtime priority");
+    assert.ok(runtimeScript.includes('"img/gallery-1.png"'), "Non-static image must not be starved by static hero");
+    assert.ok(!runtimeScript.includes('"img/static-hero.png"'), "Already statically inlined hero must yield budget");
+  });
+
+  test("16. livePreviewModal loads unique-suffix lazy images, githubLazySync heals empty binary & survives QuotaExceededError", async () => {
+    const origAdd = window.addEventListener;
+    const origRemove = window.removeEventListener;
+    window.addEventListener = () => {};
+    window.removeEventListener = () => {};
+
+    document.body.children = [];
+    const dialog = document.createElement("dialog");
+    dialog.id = "preview-dialog";
+    dialog.open = false;
+    dialog.showModal = function () { this.open = true; };
+    dialog.close = function () { this.open = false; };
+    const iframe = document.createElement("iframe");
+    iframe.id = "preview-iframe";
+    iframe.contentWindow = { postMessage() {} };
+    const consoleList = document.createElement("div");
+    consoleList.id = "preview-console-list";
+    dialog.append(iframe, consoleList);
+    document.body.appendChild(dialog);
+
+    const uniqueSuffixImg = { path: "public/gallery/hero.png", shortName: "hero.png", isBinary: true, contentLoaded: false, blobSha: "sha-uniq" };
+    const siblingImg = { path: "archive/hero.png", shortName: "hero.png", isBinary: true, contentLoaded: false, blobSha: "sha-arch" };
+    const preloadedPaths = [];
+
+    const modal = initLivePreviewModal({
+      bindOpenButton: false,
+      generateBridgeNonce: () => "nonce-suffix",
+      ensureFilesLoaded: async (list) => {
+        for (const f of list) {
+          preloadedPaths.push(f.path);
+          f.contentLoaded = true;
+          f.base64 = SAMPLE_PNG_B64;
+        }
+      },
+      getWorkspaceSnapshot: () => ({
+        projectId: "proj-uniq",
+        activeFileId: "index.html",
+        files: [
+          { path: "index.html", shortName: "index.html", content: '<html><body><img src="/gallery/hero.png"></body></html>' },
+          uniqueSuffixImg,
+          siblingImg
+        ]
+      })
+    });
+
+    try {
+      await modal.openPreview();
+      assert.ok(preloadedPaths.includes("public/gallery/hero.png"), "Unique suffix lazy image must be downloaded");
+      assert.ok(iframe.srcdoc.includes(`src="data:image/png;base64,${SAMPLE_PNG_B64}"`));
+    } finally {
+      modal.destroy();
+      window.addEventListener = origAdd;
+      window.removeEventListener = origRemove;
+    }
+
+    // githubLazySync: heals binary with contentLoaded:true but base64:null + survives QuotaExceededError in cacheBatchFn
+    const brokenCachedImg = {
+      id: "img/broken.png",
+      path: "img/broken.png",
+      shortName: "broken.png",
+      isBinary: true,
+      contentLoaded: true,
+      base64: null,
+      blobSha: "sha-broken"
+    };
+    let projectsList = [{ id: "gh-1", kind: "github", github: { owner: "o", repo: "r", branch: "main" } }];
+    let filesList = [brokenCachedImg];
+    const lazySync = createGithubLazySync({
+      getActiveProject: () => projectsList[0],
+      setProjects: (p) => { projectsList = p; },
+      getTreeEntries: () => [],
+      setTreeEntries: () => {},
+      getFilesOnly: () => filesList,
+      setFilesOnly: (f) => { filesList = f; },
+      getOpenTabIds: () => [],
+      setOpenTabIds: () => {},
+      getActiveFileId: () => null,
+      setActiveFileId: () => {},
+      persistTabsState: async () => {},
+      renderWorkspaceView: () => {},
+      renderTabs: () => {},
+      explorer: { setOfflineRepoState() {}, setAutosaveStatus() {}, renderTree() {}, renderProjects() {} },
+      editor: { dropFileState() {} },
+      getSplitController: () => null,
+      cacheAndSyncGithubFileFn: async () => ({ deleted: false }),
+      cacheBatchFn: async () => {
+        const quotaErr = new Error("QuotaExceededError");
+        quotaErr.name = "QuotaExceededError";
+        throw quotaErr;
+      },
+      getGithubToken: () => "",
+      fetchSingleRepoBlob: async () => ({ isBinary: true, base64: SAMPLE_PNG_B64, content: "" }),
+      downloadBatchBlobs: async ({ items }) => items.map((it) => ({
+        path: it.path,
+        blobSha: it.blobSha,
+        isBinary: true,
+        base64: SAMPLE_PNG_B64,
+        content: ""
+      })),
+      markProjectOfflineCached: async () => {},
+      listProjects: async () => projectsList
+    });
+
+    await lazySync.ensureFilesLoaded([brokenCachedImg]);
+    assert.equal(brokenCachedImg.base64, SAMPLE_PNG_B64, "Heals missing base64 and keeps payload in memory despite IndexedDB quota failure");
+    assert.equal(brokenCachedImg.contentLoaded, true);
+  });
+
+  test("17. downloadBatchBlobs retries transient 503 failures and rejects corrupt binary Base64", async () => {
+    const origFetch = globalThis.fetch;
+    let attempts = 0;
+    try {
+      globalThis.fetch = async (url) => {
+        const str = String(url);
+        if (str.endsWith("/sha-flaky")) {
+          attempts += 1;
+          if (attempts < 3) {
+            return new Response(JSON.stringify({ message: "Service Unavailable" }), { status: 503 });
+          }
+          return new Response(JSON.stringify({ encoding: "base64", content: SAMPLE_PNG_B64 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ encoding: "base64", content: "not!valid!base64" }), { status: 200 });
+      };
+
+      const progress = [];
+      const okRes = await downloadBatchBlobs({
+        token: "",
+        owner: "o",
+        repo: "r",
+        items: [{ path: "img/flaky.png", blobSha: "sha-flaky", isBinary: true }],
+        retryDelayMs: 0,
+        throwOnFailure: true,
+        onProgress: (d, t) => progress.push([d, t])
+      });
+      assert.equal(attempts, 3);
+      assert.equal(okRes.length, 1);
+      assert.equal(okRes[0].base64, SAMPLE_PNG_B64);
+      assert.deepEqual(progress, [[0, 1], [1, 1]]);
+
+      await assert.rejects(
+        downloadBatchBlobs({
+          token: "",
+          owner: "o",
+          repo: "r",
+          items: [{ path: "img/bad.png", blobSha: "sha-corrupt", isBinary: true }],
+          retryDelayMs: 0,
+          throwOnFailure: true
+        }),
+        /Base64/
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test("18. consoleBridge capture-phase listener logs deduplicated warnings when <img> fails to load", () => {
+    const bridgeHtml = buildConsoleBridgeScript(false, { bridgeNonce: "nonce-img-err" });
+    const [scriptCode] = extractInlineScripts(bridgeHtml);
+    const posted = [];
+    const errorListeners = [];
+    const sandbox = {
+      Date, Error, Math, Number, String, Array, Object, JSON, RegExp,
+      parent: { postMessage(msg) { posted.push(msg); } },
+      console: { log() {}, warn() {}, error() {} },
+      setInterval: () => 1, clearInterval() {}, clearTimeout() {},
+      location: { hash: "", assign() {}, replace() {} },
+      history: { pushState() {}, replaceState() {} },
+      document: { hidden: false, cookie: "", getElementById: () => null, addEventListener() {} },
+      addEventListener(type, fn, capture) {
+        if (type === "error") errorListeners.push({ fn, capture });
+      }
+    };
+    sandbox.window = sandbox;
+    sandbox.self = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(scriptCode, sandbox);
+
+    const imgCapture = errorListeners.find((l) => l.capture === true);
+    assert.ok(imgCapture, "Capture error listener for <img> must be registered");
+
+    const brokenImgEl = { tagName: "IMG", getAttribute: () => "img/missing.png", src: "img/missing.png" };
+    imgCapture.fn({ target: brokenImgEl });
+    imgCapture.fn({ target: brokenImgEl }); // deduplicated
+    assert.equal(posted.filter((m) => m.level === "warn").length, 1);
+    assert.match(posted[0].text, /No se pudo cargar la imagen local.*img\/missing\.png/);
   });
 });

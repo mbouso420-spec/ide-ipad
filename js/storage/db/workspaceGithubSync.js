@@ -106,7 +106,7 @@ export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha,
           const now = Date.now();
           const reusableByPath = new Map();
           for (const old of oldEntries) {
-            if (!old.isFolder && !old.deleted && old.contentLoaded !== false && old.blobSha) {
+            if (!old.isFolder && !old.deleted && old.contentLoaded !== false && (!old.isBinary || Boolean(old.base64)) && old.blobSha) {
               reusableByPath.set(old.path, old);
             }
           }
@@ -224,9 +224,10 @@ export async function cacheSingleGithubFileContent(projectId, path, contentOrBlo
             projReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error verificando proyecto en caché."));
             return;
           }
+          const alreadyHasPayload = existing.contentLoaded !== false && (!existing.isBinary || Boolean(existing.base64));
           if (
             existing.deleted ||
-            existing.contentLoaded !== false ||
+            alreadyHasPayload ||
             (blobSha && existing.blobSha && existing.blobSha !== blobSha)
           ) {
             resultRecord = existing;
@@ -326,9 +327,10 @@ export async function cacheBatchGithubFileContents(projectId, items) {
               missingItems.push({ idx, cleanPath, contentOrBlob, blobSha });
               return;
             }
+            const alreadyHasPayload = existing.contentLoaded !== false && (!existing.isBinary || Boolean(existing.base64));
             if (
               existing.deleted ||
-              existing.contentLoaded !== false ||
+              alreadyHasPayload ||
               (blobSha && existing.blobSha && existing.blobSha !== blobSha)
             ) {
               savedResults[idx] = existing;

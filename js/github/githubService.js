@@ -857,6 +857,16 @@ function isFatalBatchBlobError(err) {
   );
 }
 
+function isRetryableBatchBlobError(err) {
+  if (!err || isFatalBatchBlobError(err)) return false;
+  if (err.status === 400 || err.status === 404 || err.status === 422) return false;
+  if (err.isNetworkFailure || err.name === "TimeoutError") return true;
+  if (err.status === 408 || err.status === 429 || (err.status >= 500 && err.status < 600)) return true;
+  if (err.retryAfterSeconds > 0) return true;
+  const lower = String(err.message || "").toLowerCase();
+  return err.status === 403 && isGithubRateLimitMessage(lower);
+}
+
 /**
  * Descarga en lote una lista de archivos pendientes para dejar el repositorio disponible sin internet.
  */
@@ -867,13 +877,37 @@ export async function downloadBatchBlobs({
   items,
   onProgress,
   signal = null,
-  throwOnFailure = false
+  throwOnFailure = false,
+  retryDelayMs = null
 }) {
   const client = await createGithubClient(token, { requireToken: false });
   const results = [];
   let completed = 0;
   const total = items.length;
   onProgress?.(0, total);
+
+  const waitRetry = (ms) =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(createAbortError("Descarga cancelada."));
+        return;
+      }
+      let onAbort = null;
+      const timer = setTimeout(() => {
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+        }
+        resolve();
+      }, ms);
+      if (typeof timer?.unref === "function") timer.unref();
+      if (signal) {
+        onAbort = () => {
+          clearTimeout(timer);
+          reject(createAbortError("Descarga cancelada."));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    });
 
   const CONCURRENCY = 6;
   for (let i = 0; i < items.length; i += CONCURRENCY) {
@@ -883,26 +917,48 @@ export async function downloadBatchBlobs({
     const batch = items.slice(i, i + CONCURRENCY);
     const settled = await Promise.allSettled(
       batch.map(async (item) => {
-        if (signal?.aborted) {
-          throw createAbortError("Descarga cancelada.");
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          if (signal?.aborted) {
+            throw createAbortError("Descarga cancelada.");
+          }
+          try {
+            const blob = await client.request("GET /repos/{owner}/{repo}/git/blobs/{file_sha}", {
+              owner,
+              repo,
+              file_sha: item.blobSha,
+              signal
+            });
+            const parsed = parseGithubBlobPayload(blob, { path: item.path, isBinary: item.isBinary });
+            completed += 1;
+            onProgress?.(completed, total);
+            return {
+              path: item.path,
+              blobSha: item.blobSha,
+              mode: item.mode || null,
+              isBinary: parsed.isBinary,
+              base64: parsed.base64,
+              content: parsed.content
+            };
+          } catch (err) {
+            lastErr = err;
+            if (attempt < 2 && isRetryableBatchBlobError(err) && !signal?.aborted) {
+              const defaultDelay = attempt === 0 ? 250 : 600;
+              const waitMs =
+                typeof retryDelayMs === "number"
+                  ? retryDelayMs
+                  : err.retryAfterSeconds > 0
+                    ? Math.min(Number(err.retryAfterSeconds) * 1000, 1500)
+                    : defaultDelay;
+              if (waitMs > 0) {
+                await waitRetry(waitMs);
+              }
+              continue;
+            }
+            throw err;
+          }
         }
-        const blob = await client.request("GET /repos/{owner}/{repo}/git/blobs/{file_sha}", {
-          owner,
-          repo,
-          file_sha: item.blobSha,
-          signal
-        });
-        const parsed = parseGithubBlobPayload(blob, { path: item.path, isBinary: item.isBinary });
-        completed += 1;
-        onProgress?.(completed, total);
-        return {
-          path: item.path,
-          blobSha: item.blobSha,
-          mode: item.mode || null,
-          isBinary: parsed.isBinary,
-          base64: parsed.base64,
-          content: parsed.content
-        };
+        throw lastErr;
       })
     );
     let fatalError = null;
@@ -1275,9 +1331,19 @@ function parseGithubBlobPayload(blob, { path = "", isBinary = false } = {}) {
   }
 
   const cleanBase64 = String(blob.content || "").replace(/\s+/g, "");
+  if (markedBinary) {
+    if (cleanBase64 && (cleanBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleanBase64))) {
+      throw new Error("La cadena Base64 está corrupta o tiene un formato inválido.");
+    }
+    return {
+      isBinary: true,
+      base64: cleanBase64,
+      content: ""
+    };
+  }
   // Modo estricto: propaga error explícito ante Base64 corrupto en lugar de degradar a "".
   const bytes = base64ToBytes(cleanBase64, { strict: true });
-  if (markedBinary || hasNullBytes(bytes)) {
+  if (hasNullBytes(bytes)) {
     return {
       isBinary: true,
       base64: cleanBase64,

@@ -488,6 +488,29 @@ ${buildLoopGuardRuntime()}
     var fromLoopGuard = /Bucle detenido en la línea/.test(e.message || "");
     send("error", [e.message + (e.lineno && !fromLoopGuard ? " (línea " + e.lineno + ")" : "")]);
   });
+  var reportedImgErrors = Object.create(null);
+  var reportedImgCount = 0;
+  window.addEventListener("error", function (e) {
+    try {
+      if (!e || !e.target || e.target === window) return;
+      var tag = String(e.target.tagName || "").toUpperCase();
+      if (tag !== "IMG") return;
+      var rawSrc = (typeof e.target.getAttribute === "function" ? e.target.getAttribute("src") : "") || e.target.src || "";
+      var key = String(rawSrc || "(sin src)").slice(0, 120);
+      if (reportedImgErrors[key] || reportedImgCount >= 20) return;
+      reportedImgErrors[key] = true;
+      reportedImgCount += 1;
+      if (key.indexOf("data:") === 0) {
+        send("warn", ["[Vista previa] No se pudo decodificar la imagen embebida (" + key.slice(0, 40) + "…)."]);
+      } else if (/^http:\\/\\//i.test(key)) {
+        send("warn", ["[Vista previa] Imagen HTTP bloqueada por seguridad (usá HTTPS): " + key]);
+      } else if (/^https:\\/\\//i.test(key)) {
+        send("warn", ["[Vista previa] No se pudo cargar la imagen externa: " + key]);
+      } else {
+        send("warn", ['[Vista previa] No se pudo cargar la imagen local: "' + key + '" (verificá que exista en el repositorio y pese ≤ 5 MB).']);
+      }
+    } catch (_) {}
+  }, true);
   window.addEventListener("unhandledrejection", function (e) {
     var stErr = document.getElementById("__js_status");
     if (stErr) {

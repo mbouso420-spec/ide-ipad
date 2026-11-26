@@ -53,7 +53,9 @@ import {
   createProjectAssetHelpers,
   getMediaMimeType,
   buildRuntimeAssetsBridgeScript,
-  extractTextAssetPaths
+  extractTextAssetPaths,
+  parseSrcsetAttribute,
+  isSensitivePreviewAssetPath
 } from "./html/assetResolver.js";
 import {
   getSavedPreviewHtml,
@@ -706,6 +708,7 @@ export function bundleHtmlWithFolderAssets(
   }
   const dir = assetBaseDir;
 
+  const staticallyInlinedPaths = new Set();
   const {
     resolveEntryFromDir,
     buildEntryDataUrl,
@@ -713,7 +716,13 @@ export function bundleHtmlWithFolderAssets(
     inlineCssImports,
     getTotalInlinedCssBytes,
     addInlinedCssBytes
-  } = createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversal);
+  } = createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversal, {
+    onAssetInlined: (entry) => {
+      if (entry?.path) {
+        staticallyInlinedPaths.add(normalizePath(entry.path));
+      }
+    }
+  });
 
   const resolveRawEntry = (rawHref) => resolveEntryFromDir(rawHref, dir);
 
@@ -809,13 +818,7 @@ export function bundleHtmlWithFolderAssets(
 
   function inlineSrcsetString(rawSrcset, baseDir = dir) {
     if (!rawSrcset || typeof rawSrcset !== "string") return rawSrcset;
-    return rawSrcset.replace(/(data:[^\s,]+,[^\s,]*|[^\s,]+)(\s+[^\s,]+)?/gi, (match, url, descriptor) => {
-      const dataUrl = resolveEntryToDataUrl(url, baseDir);
-      if (dataUrl) {
-        return descriptor ? `${dataUrl}${descriptor}` : dataUrl;
-      }
-      return match;
-    });
+    return parseSrcsetAttribute(rawSrcset, (url) => resolveEntryToDataUrl(url, baseDir));
   }
 
   const mediaTagSet = new Set(["img", "source", "video", "audio", "link", "input", "image"]);
@@ -1108,6 +1111,22 @@ export function bundleHtmlWithFolderAssets(
         runtimePriorityPaths.add(p);
       }
     }
+    const seenJsonPaths = new Set();
+    for (const f of allFileValues) {
+      if (!f || !f.path || f.contentLoaded === false || typeof f.content !== "string") continue;
+      const normJ = normalizePath(f.path);
+      if (!normJ || seenJsonPaths.has(normJ)) continue;
+      seenJsonPaths.add(normJ);
+      if (getFileExtension(normJ) !== "json" || f.content.length > MAX_PREVIEW_ASSET_BYTES || isSensitivePreviewAssetPath(normJ)) {
+        continue;
+      }
+      if (!allowParentTraversal && scopeDir && normJ !== scopeDir && !normJ.startsWith(`${scopeDir}/`)) {
+        continue;
+      }
+      for (const p of extractTextAssetPaths(normJ, f.content, allFileValues, { htmlBaseDir: dir })) {
+        runtimePriorityPaths.add(p);
+      }
+    }
   }
   const runtimeBridgeOptions = {};
   if (options?.maxRuntimeAssetChars) {
@@ -1115,6 +1134,9 @@ export function bundleHtmlWithFolderAssets(
   }
   if (runtimePriorityPaths && runtimePriorityPaths.size > 0) {
     runtimeBridgeOptions.priorityPaths = runtimePriorityPaths;
+  }
+  if (staticallyInlinedPaths.size > 0) {
+    runtimeBridgeOptions.staticallyInlinedPaths = staticallyInlinedPaths;
   }
   const runtimeAssetsBridge = (processedScripts.length > 0 || ensureJsFile || hasInlineHandlers)
     ? buildRuntimeAssetsBridgeScript(

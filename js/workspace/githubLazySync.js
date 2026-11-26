@@ -50,7 +50,14 @@ export function createGithubLazySync({
 }) {
   const inFlightFileFetches = new Map();
   let previewPreloadController = null;
-  const MAX_PREVIEW_PRELOAD_FILES = 60;
+  const MAX_PREVIEW_PRELOAD_FILES = 100;
+
+  function isFileMissingRemotePayload(f) {
+    if (!f || !f.blobSha) return false;
+    if (f.contentLoaded === false) return true;
+    if (f.isBinary && !f.base64) return true;
+    return false;
+  }
 
   function isWebScriptOrMarkupFile(file) {
     if (!file) return false;
@@ -73,7 +80,7 @@ export function createGithubLazySync({
       explorer.setOfflineRepoState({ visible: false });
       return;
     }
-    const pendingCount = getFilesOnly().filter((f) => f.contentLoaded === false && f.blobSha).length;
+    const pendingCount = getFilesOnly().filter((f) => isFileMissingRemotePayload(f)).length;
     explorer.setOfflineRepoState({
       visible: true,
       isOfflineReady: pendingCount === 0,
@@ -123,7 +130,7 @@ export function createGithubLazySync({
     }
 
     const currentFiles = getFilesOnly();
-    if (currentFiles.length > 0 && currentFiles.every((f) => f.contentLoaded !== false)) {
+    if (currentFiles.length > 0 && currentFiles.every((f) => !isFileMissingRemotePayload(f))) {
       await markProjectOfflineCached(activeProject.id, true);
       if (getActiveProject()?.id !== sourceProjectId) return;
       activeProject.offlineCached = true;
@@ -139,7 +146,7 @@ export function createGithubLazySync({
     const activeProject = getActiveProject();
     if (
       !fileObj ||
-      fileObj.contentLoaded !== false ||
+      !isFileMissingRemotePayload(fileObj) ||
       !activeProject ||
       activeProject.kind !== "github" ||
       !activeProject.github ||
@@ -189,9 +196,7 @@ export function createGithubLazySync({
 
   async function ensureFilesLoaded(fileList, onProgress, { signal = null } = {}) {
     const activeProject = getActiveProject();
-    const candidates = (Array.isArray(fileList) ? fileList : []).filter(
-      (f) => f && f.contentLoaded === false && f.blobSha
-    );
+    const candidates = (Array.isArray(fileList) ? fileList : []).filter((f) => isFileMissingRemotePayload(f));
     if (candidates.length === 0 || !activeProject || activeProject.kind !== "github" || !activeProject.github) {
       return;
     }
@@ -239,12 +244,18 @@ export function createGithubLazySync({
             batchItem: { path: fileObj.path, payload: hit, blobSha: hit.blobSha || fileObj.blobSha }
           });
         }
-        const savedList = await cacheBatchFn(
-          sourceProjectId,
-          matchedEntries.map((m) => m.batchItem)
-        );
+        let savedList = null;
+        try {
+          savedList = await cacheBatchFn(
+            sourceProjectId,
+            matchedEntries.map((m) => m.batchItem)
+          );
+        } catch {
+          // Resiliencia ante QuotaExceededError o abort en iPad Safari: hidratar en memoria para la vista previa
+          savedList = null;
+        }
         matchedEntries.forEach((m, idx) => {
-          const { deleted } = applyCachedBlobRecordToFile(m.fileObj, savedList?.[idx], m.hit);
+          const { deleted } = applyCachedBlobRecordToFile(m.fileObj, savedList?.[idx] || null, m.hit);
           if (deleted) hasDeleted = true;
           syncedFiles.push(m.fileObj);
         });
@@ -252,14 +263,18 @@ export function createGithubLazySync({
         for (const fileObj of unloaded) {
           const hit = byPath.get(fileObj.path);
           if (!hit) continue;
-          const { deleted } = await cacheAndSyncGithubFileFn({
-            projectId: sourceProjectId,
-            fileObj,
-            remotePayload: hit,
-            blobSha: hit.blobSha || fileObj.blobSha
-          });
-          if (deleted) {
-            hasDeleted = true;
+          try {
+            const { deleted } = await cacheAndSyncGithubFileFn({
+              projectId: sourceProjectId,
+              fileObj,
+              remotePayload: hit,
+              blobSha: hit.blobSha || fileObj.blobSha
+            });
+            if (deleted) {
+              hasDeleted = true;
+            }
+          } catch {
+            applyCachedBlobRecordToFile(fileObj, null, hit);
           }
           syncedFiles.push(fileObj);
         }
@@ -294,7 +309,7 @@ export function createGithubLazySync({
     if (!activeIsImage && !PREVIEWABLE_LANGS.has(activeFile.lang) && !isWebScriptOrMarkupFile(activeFile)) return;
 
     if (activeIsImage || activeFile.lang === "markdown") {
-      if (activeFile.contentLoaded === false && activeFile.blobSha) {
+      if (isFileMissingRemotePayload(activeFile)) {
         try {
           await ensureFileContentLoaded(activeFile);
         } catch {
@@ -311,7 +326,7 @@ export function createGithubLazySync({
     const isWeb = isWebScriptOrMarkupFile(activeFile) || activeIsImage;
 
     const needed = getFilesOnly().filter((f) => {
-      if (f.contentLoaded !== false || !f.blobSha) return false;
+      if (!isFileMissingRemotePayload(f)) return false;
       if (!isWeb && activeFile.lang !== "markdown" && folderPrefix && !f.path.startsWith(folderPrefix)) return false;
       if (activeFile.lang === "markdown") {
         return isImageFile(f);
@@ -349,11 +364,11 @@ export function createGithubLazySync({
         const activeText = typeof activeFile.content === "string" ? activeFile.content : "";
         if (activeText) {
           const refRe =
-            /(?:(?:src|href|poster)\s*=\s*["']([^"'?#]+)|url\(\s*["']?([^"')?#]+)|["'`]([^"'`\r\n]{1,260}\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|css|js|mjs|ts|tsx|jsx|json))(?:[?#][^"'`\r\n]*)?["'`])/gi;
+            /(?:(?:src|srcset|href|poster|data-src|data-srcset|data-lazy-src|data-original|data-bg)\s*=\s*["']([^"'?#]+)|url\(\s*["']?([^"')?#]+)|["'`]([^"'`\r\n]{1,260}\.(?:png|jpe?g|jfif|pjpeg|pjp|gif|webp|avif|apng|svg|ico|cur|bmp|heic|heif|tiff?|css|js|mjs|ts|tsx|jsx|json))(?:[?#][^"'`\r\n]*)?["'`])/gi;
           let m;
-          while ((m = refRe.exec(activeText)) !== null) {
-            const rawRef = (m[1] || m[2] || m[3] || "").trim().replace(/\\/g, "/");
-            if (!rawRef || /^(?:https?:|data:|blob:|#|\/\/)/i.test(rawRef)) continue;
+          const addRefCandidate = (rawSegment) => {
+            const rawRef = String(rawSegment || "").trim().replace(/\\/g, "/");
+            if (!rawRef || /^(?:https?:|data:|blob:|#|\/\/)/i.test(rawRef)) return;
             let clean = rawRef;
             try {
               clean = decodeURIComponent(clean);
@@ -368,6 +383,16 @@ export function createGithubLazySync({
               }
               const base = stripped.split("/").pop();
               if (base) directRefBasenames.add(base);
+            }
+          };
+          while ((m = refRe.exec(activeText)) !== null) {
+            const rawAttrOrUrl = m[1] || m[2] || m[3] || "";
+            if (rawAttrOrUrl.includes(",")) {
+              for (const part of rawAttrOrUrl.split(",")) {
+                addRefCandidate(part.trim().replace(/\s+(?:\d+(?:\.\d+)?[wx])$/i, ""));
+              }
+            } else {
+              addRefCandidate(rawAttrOrUrl);
             }
           }
         }

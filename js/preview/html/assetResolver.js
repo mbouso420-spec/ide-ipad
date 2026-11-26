@@ -121,6 +121,136 @@ function normalizeProtocolRelativeUrl(rawUrl) {
 }
 
 /**
+ * Divide un atributo `srcset` de forma segura (respetando comas dentro de URIs `data:` y espacios en nombres)
+ * devolviendo los URLs extraídos o reescribiéndolos mediante `transformUrl`.
+ */
+export function parseSrcsetAttribute(rawSrcset, transformUrl = null) {
+  if (!rawSrcset || typeof rawSrcset !== "string") {
+    return typeof transformUrl === "function" ? rawSrcset : [];
+  }
+  const parts = [];
+  let cur = "";
+  for (let i = 0; i < rawSrcset.length; i += 1) {
+    const ch = rawSrcset[i];
+    if (ch === ",") {
+      const trimmed = cur.trim();
+      if (/^data:[^\s,]*$/i.test(trimmed)) {
+        cur += ch;
+        continue;
+      }
+      parts.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur) parts.push(cur);
+
+  if (typeof transformUrl !== "function") {
+    const urls = [];
+    for (const rawPart of parts) {
+      const trimmed = rawPart.trim();
+      if (!trimmed) continue;
+      const descMatch = /^(.*?)(\s+\d+(?:\.\d+)?[wx])$/i.exec(trimmed);
+      const urlPart = (descMatch ? descMatch[1] : trimmed).trim();
+      if (urlPart) urls.push(urlPart);
+    }
+    return urls;
+  }
+
+  return parts
+    .map((rawPart) => {
+      const trimmed = rawPart.trim();
+      if (!trimmed) return rawPart;
+      const descMatch = /^(.*?)(\s+\d+(?:\.\d+)?[wx])$/i.exec(trimmed);
+      const urlPart = (descMatch ? descMatch[1] : trimmed).trim();
+      const descPart = descMatch ? descMatch[2] : "";
+      const nextUrl = transformUrl(urlPart);
+      if (!nextUrl) return rawPart;
+      const leadWs = rawPart.slice(0, rawPart.length - rawPart.trimStart().length);
+      return `${leadWs}${nextUrl}${descPart}`;
+    })
+    .join(",");
+}
+
+function scanHtmlOpenTags(src, onTag) {
+  const input = String(src || "");
+  const len = input.length;
+  let i = 0;
+  while (i < len) {
+    const lt = input.indexOf("<", i);
+    if (lt === -1) break;
+    const nextCh = input[lt + 1] || "";
+    if (!/[a-zA-Z]/.test(nextCh)) {
+      i = lt + 1;
+      continue;
+    }
+    let nameEnd = lt + 2;
+    while (nameEnd < len && /[a-zA-Z0-9:-]/.test(input[nameEnd])) nameEnd += 1;
+    const tagLower = input.slice(lt + 1, nameEnd).toLowerCase();
+    let p = nameEnd;
+    let quote = null;
+    while (p < len) {
+      const ch = input[p];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === ">") {
+        break;
+      }
+      p += 1;
+    }
+    if (p >= len) break;
+    onTag(tagLower, input.slice(lt, p + 1));
+    i = p + 1;
+  }
+}
+
+function readOpenTagAttr(tagSource, targetName) {
+  const wanted = String(targetName || "").toLowerCase();
+  const len = tagSource.length;
+  let i = 1;
+  while (i < len && !/[\s/>]/.test(tagSource[i])) i += 1;
+  while (i < len) {
+    while (i < len && (tagSource[i] === "/" || /\s/.test(tagSource[i]))) i += 1;
+    if (i >= len || tagSource[i] === ">") break;
+    const nameStart = i;
+    while (i < len && !/[\s=/>"']/.test(tagSource[i])) i += 1;
+    const name = tagSource.slice(nameStart, i).toLowerCase();
+    if (!name) {
+      i += 1;
+      continue;
+    }
+    while (i < len && /\s/.test(tagSource[i])) i += 1;
+    let val = null;
+    if (i < len && tagSource[i] === "=") {
+      i += 1;
+      while (i < len && /\s/.test(tagSource[i])) i += 1;
+      if (i < len && (tagSource[i] === '"' || tagSource[i] === "'")) {
+        const q = tagSource[i];
+        i += 1;
+        const valStart = i;
+        while (i < len && tagSource[i] !== q) i += 1;
+        val = tagSource.slice(valStart, i);
+        if (i < len && tagSource[i] === q) i += 1;
+      } else {
+        const valStart = i;
+        while (i < len && !/[\s>]/.test(tagSource[i])) {
+          if (tagSource[i] === "/" && i + 1 < len && tagSource[i + 1] === ">") break;
+          i += 1;
+        }
+        val = tagSource.slice(valStart, i);
+      }
+    }
+    if (name === wanted) {
+      return val;
+    }
+  }
+  return null;
+}
+
+/**
  * Extrae todas las rutas relativas de hojas CSS, scripts JS, imágenes y recursos referenciados por el HTML.
  */
 export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
@@ -168,72 +298,95 @@ export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
         paths.add(rootClean);
         paths.add(`public/${rootClean}`);
         paths.add(`static/${rootClean}`);
+        if (rootClean.includes("/")) {
+          const withoutFirstSeg = rootClean.slice(rootClean.indexOf("/") + 1);
+          if (withoutFirstSeg) {
+            paths.add(withoutFirstSeg);
+            paths.add(`public/${withoutFirstSeg}`);
+            paths.add(`static/${withoutFirstSeg}`);
+          }
+        }
       }
     }
   };
 
-  // 1. <link rel="stylesheet"> (o iconos favoritos si includeMedia es true)
-  const linkRegex = /<link\b[^>]*>/gi;
-  let match;
-  while ((match = linkRegex.exec(htmlWithoutComments)) !== null) {
-    const isStyle = /\brel\s*=\s*(?:["'][^"']*\bstylesheet\b[^"']*["']|stylesheet(?=[\s/>]))/i.test(match[0]);
-    const isIcon =
-      includeMedia &&
-      /\brel\s*=\s*(?:["'](?:icon|shortcut\s+icon|apple-touch-icon(?:-precomposed)?|mask-icon)["']|icon(?=[\s/>]))/i.test(
-        match[0]
-      );
-    if (isStyle || isIcon) {
-      const hrefMatch = match[0].match(/\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/i);
-      const hrefVal = hrefMatch ? (hrefMatch[1] || hrefMatch[2] || hrefMatch[3]) : "";
-      if (hrefVal) addCandidateRef(hrefVal);
-    }
-  }
-
-  // 2. <script src="...">
-  const scriptRegex = /<script\b[^>]*?[^-\w>]src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))[^>]*>/gi;
-  while ((match = scriptRegex.exec(htmlWithoutComments)) !== null) {
-    const srcVal = match[1] || match[2] || match[3];
-    if (srcVal) addCandidateRef(srcVal);
-  }
-
-  if (includeMedia) {
-    // 3. <img src="...">, <source src="...">, <input src="...">, <video src="...">, <audio src="...">
-    const mediaSrcRegex = /<(?:img|source|input|video|audio)\b[^>]*?[^-\w>]src\s*=\s*(?:(["'])([^"']+)\1|([^\s"'=<>`]+))[^>]*>/gi;
-    while ((match = mediaSrcRegex.exec(htmlWithoutComments)) !== null) {
-      const ref = match[2] || match[3];
-      if (ref) addCandidateRef(ref);
+  scanHtmlOpenTags(htmlWithoutComments, (tagLower, fullTag) => {
+    if (tagLower === "link") {
+      const rawRel = readOpenTagAttr(fullTag, "rel");
+      if (!rawRel) return;
+      const normRel = decodeHtmlEntitiesBasic(rawRel).trim().toLowerCase();
+      const relTokens = normRel.split(/\s+/);
+      const isStyle = relTokens.includes("stylesheet");
+      const isIcon =
+        includeMedia &&
+        /^(?:icon|shortcut\s+icon|apple-touch-icon(?:-precomposed)?|mask-icon)$/.test(relTokens.join(" "));
+      if (isStyle || isIcon) {
+        const hrefVal = readOpenTagAttr(fullTag, "href");
+        if (hrefVal) addCandidateRef(hrefVal);
+      }
+      return;
     }
 
-    // 4. srcset="..." en <img> y <source>
-    const srcsetRegex = /\bsrcset\s*=\s*(["'])([^"']+)\1/gi;
-    while ((match = srcsetRegex.exec(htmlWithoutComments)) !== null) {
-      const entries = match[2].split(",");
-      for (const e of entries) {
-        const url = e.trim().split(/\s+/)[0];
-        if (url) addCandidateRef(url);
+    if (tagLower === "script") {
+      const srcVal = readOpenTagAttr(fullTag, "src");
+      if (srcVal) addCandidateRef(srcVal);
+      return;
+    }
+
+    if (!includeMedia) return;
+
+    if (tagLower === "img" || tagLower === "source" || tagLower === "input" || tagLower === "video" || tagLower === "audio") {
+      const srcVal = readOpenTagAttr(fullTag, "src");
+      if (srcVal) addCandidateRef(srcVal);
+    }
+    if (tagLower === "img" || tagLower === "source") {
+      const srcsetVal = readOpenTagAttr(fullTag, "srcset");
+      if (srcsetVal) {
+        for (const u of parseSrcsetAttribute(srcsetVal)) {
+          addCandidateRef(u);
+        }
       }
     }
-
-    // 5. <video poster="...">
-    const videoRegex = /<video\b[^>]*\bposter\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))[^>]*>/gi;
-    while ((match = videoRegex.exec(htmlWithoutComments)) !== null) {
-      const posterVal = match[1] || match[2] || match[3];
+    if (tagLower === "video") {
+      const posterVal = readOpenTagAttr(fullTag, "poster");
       if (posterVal) addCandidateRef(posterVal);
     }
-
-    // 6. <image href="..." xlink:href="..."> en SVG
-    const svgImgRegex = /<image\b[^>]*\b(?:xlink:)?href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))[^>]*>/gi;
-    while ((match = svgImgRegex.exec(htmlWithoutComments)) !== null) {
-      const hrefVal = match[1] || match[2] || match[3];
+    if (tagLower === "image") {
+      const hrefVal = readOpenTagAttr(fullTag, "href");
       if (hrefVal) addCandidateRef(hrefVal);
+      const xlinkVal = readOpenTagAttr(fullTag, "xlink:href");
+      if (xlinkVal) addCandidateRef(xlinkVal);
     }
+    for (const lazyAttr of ["data-src", "data-lazy-src", "data-original", "data-bg"]) {
+      const lazyVal = readOpenTagAttr(fullTag, lazyAttr);
+      if (lazyVal) addCandidateRef(lazyVal);
+    }
+    const dataSrcsetVal = readOpenTagAttr(fullTag, "data-srcset");
+    if (dataSrcsetVal) {
+      for (const u of parseSrcsetAttribute(dataSrcsetVal)) {
+        addCandidateRef(u);
+      }
+    }
+  });
 
-    // 7. url(...) en estilos inline o bloques <style> (incluyendo entidades &quot; / &#39;)
+  if (includeMedia) {
+    // url(...) y image-set(...) en estilos inline o bloques <style> (incluyendo entidades &quot; / &#39;)
     const decodedForUrls = decodeHtmlEntitiesBasic(htmlWithoutComments);
-    const urlRegex = /url\s*\(\s*(?:["']([^"']+)["']|([^"')]+))\s*\)/gi;
+    const urlRegex = /url\s*\(\s*(?:"([^"]+)"|'([^']+)'|([^)"']+?))\s*\)/gi;
+    let match;
     while ((match = urlRegex.exec(decodedForUrls)) !== null) {
-      const url = match[1] || match[2];
+      const url = match[1] || match[2] || match[3];
       if (url) addCandidateRef(url);
+    }
+    const imageSetRegex = /(?:-webkit-)?image-set\s*\(([\s\S]*?)\)/gi;
+    while ((match = imageSetRegex.exec(decodedForUrls)) !== null) {
+      const inner = match[1] || "";
+      const strRe = /(?:"([^"]+)"|'([^']+)')/g;
+      let sm;
+      while ((sm = strRe.exec(inner)) !== null) {
+        const url = sm[1] || sm[2];
+        if (url) addCandidateRef(url);
+      }
     }
   }
 
@@ -365,10 +518,20 @@ export function extractCssImportPaths(cssPath, cssContent, options = {}) {
     addCssCandidate(importUrl);
   }
   if (options?.includeMedia) {
-    const urlRegex = /(\/\*[\s\S]*?\*\/)|url\(\s*(?:["']([^"']+)["']|([^"')]+))\s*\)/gi;
+    const urlRegex = /(\/\*[\s\S]*?\*\/)|url\(\s*(?:"([^"]+)"|'([^']+)'|([^)"']+?))\s*\)/gi;
     while ((match = urlRegex.exec(cssContent)) !== null) {
       if (match[1]) continue;
-      addCssCandidate(match[2] || match[3]);
+      addCssCandidate(match[2] || match[3] || match[4]);
+    }
+    const imageSetRegex = /(\/\*[\s\S]*?\*\/)|(?:-webkit-)?image-set\s*\(([\s\S]*?)\)/gi;
+    while ((match = imageSetRegex.exec(cssContent)) !== null) {
+      if (match[1]) continue;
+      const inner = match[2] || "";
+      const strRe = /(?:"([^"]+)"|'([^']+)')/g;
+      let sm;
+      while ((sm = strRe.exec(inner)) !== null) {
+        addCssCandidate(sm[1] || sm[2]);
+      }
     }
   }
   return Array.from(paths);
@@ -405,8 +568,9 @@ export function getMediaMimeType(filePath) {
   }
 }
 
-export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversal = false) {
+export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversal = false, options = {}) {
   const safeFileMap = fileMap instanceof Map ? fileMap : new Map();
+  const onAssetInlined = typeof options?.onAssetInlined === "function" ? options.onAssetInlined : null;
   const scopeDepth = scopeDir ? scopeDir.split("/").filter(Boolean).length : 0;
 
   const escapesDirectoryScope = (rawRef, baseDir = scopeDir) => {
@@ -481,11 +645,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     return lowerFileMap.get(nfcKey.toLowerCase()) || null;
   };
 
-  const resolveEntryFromDir = (rawHref, baseDir) => {
-    if (!rawHref || /^(https?:|data:|blob:|#|\/\/)/i.test(rawHref.trim())) {
-      return null;
-    }
-    const cleanRef = decodePreviewPathRef(rawHref);
+  const resolveEntryFromCleanRef = (cleanRef, baseDir) => {
     if (!cleanRef) {
       return null;
     }
@@ -503,16 +663,19 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     if (!asset && cleanRef.startsWith("/") && baseDir && (allowParentTraversal || !scopeDir)) {
       asset = lookupEntry(resolveRelativePath(baseDir, cleanRef.replace(/^\/+/, "")));
     }
-    if (!asset && !cleanRef.startsWith("/") && !cleanRef.startsWith("../")) {
+    if (!asset && !cleanRef.startsWith("/") && (allowParentTraversal || !cleanRef.startsWith("../"))) {
       const bareRef = cleanRef.startsWith("./") ? cleanRef.slice(2) : cleanRef;
-      const candidate = bareRef ? lookupEntry(normalizePath(bareRef)) : null;
+      const strippedRel = allowParentTraversal ? bareRef.replace(/^(?:\.\.\/)+/, "") : bareRef;
+      const candidate = strippedRel ? lookupEntry(normalizePath(strippedRel)) : null;
       if (candidate && isAllowedResolvedEntry(candidate)) {
         asset = candidate;
       }
     }
+    const strippedLead = normalizePath(
+      allowParentTraversal ? cleanRef.replace(/^(?:\.\.\/|\.\/|\/)+/, "") : cleanRef.replace(/^(?:\.\/|\/)+/, "")
+    );
     // Fallback estándar para carpetas `public/` y `static/` (Vite, React, Next, Astro)
-    if (!asset && !cleanRef.startsWith("../")) {
-      const strippedLead = normalizePath(cleanRef.replace(/^(?:\.\/|\/)+/, ""));
+    if (!asset && (allowParentTraversal || !cleanRef.startsWith("../"))) {
       if (strippedLead) {
         const publicPrefixes = baseDir
           ? [`${baseDir}/public/${strippedLead}`, `${baseDir}/static/${strippedLead}`, `public/${strippedLead}`, `static/${strippedLead}`]
@@ -526,9 +689,21 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
         }
       }
     }
+    // Fallback para rutas de GitHub Pages tipo "/mi-repo/assets/foto.png"
+    if (!asset && cleanRef.startsWith("/") && strippedLead.includes("/")) {
+      const withoutFirstSeg = strippedLead.slice(strippedLead.indexOf("/") + 1);
+      if (withoutFirstSeg) {
+        for (const ghCand of [withoutFirstSeg, `public/${withoutFirstSeg}`, `static/${withoutFirstSeg}`]) {
+          const hit = lookupEntry(normalizePath(ghCand));
+          if (hit && isAllowedResolvedEntry(hit)) {
+            asset = hit;
+            break;
+          }
+        }
+      }
+    }
     // Fallback acotado por sufijo único para assets resueltos en subcarpetas (paridad con runtimeAssetsBridge)
-    if (!asset && !cleanRef.startsWith("../")) {
-      const strippedLead = normalizePath(cleanRef.replace(/^(?:\.\/|\/)+/, ""));
+    if (!asset && (allowParentTraversal || !cleanRef.startsWith("../"))) {
       if (strippedLead) {
         const wantedLower = normalizeLookupKey(strippedLead).toLowerCase();
         const suffix = `/${wantedLower}`;
@@ -541,11 +716,48 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
         }
         if (suffixMatches.length === 1) {
           asset = suffixMatches[0].entry;
+        } else if (suffixMatches.length > 1 && baseDir) {
+          const baseLow = `${normalizeLookupKey(baseDir).toLowerCase()}/`;
+          const scopedMatches = suffixMatches.filter((m) => m.lowerPath.startsWith(baseLow));
+          if (scopedMatches.length === 1) {
+            asset = scopedMatches[0].entry;
+          }
+        }
+        if (!asset && strippedLead.includes("/")) {
+          const baseNameLower = normalizeLookupKey(strippedLead.split("/").pop() || "").toLowerCase();
+          if (baseNameLower) {
+            const baseSuffix = `/${baseNameLower}`;
+            const baseMatches = uniquePathEntries.filter(
+              (item) => (item.lowerPath === baseNameLower || item.lowerPath.endsWith(baseSuffix)) && isAllowedResolvedEntry(item.entry)
+            );
+            if (baseMatches.length === 1) {
+              asset = baseMatches[0].entry;
+            }
+          }
         }
       }
     }
     if (asset && !isAllowedResolvedEntry(asset)) {
       return null;
+    }
+    return asset || null;
+  };
+
+  const resolveEntryFromDir = (rawHref, baseDir) => {
+    if (!rawHref || /^(https?:|data:|blob:|#|\/\/)/i.test(rawHref.trim())) {
+      return null;
+    }
+    const cleanRef = decodePreviewPathRef(rawHref);
+    let asset = resolveEntryFromCleanRef(cleanRef, baseDir);
+    if (!asset) {
+      const rawTrimmed = String(decodeHtmlEntitiesBasic(rawHref) || "")
+        .trim()
+        .split("?")[0]
+        .split("#")[0]
+        .replace(/\\/g, "/");
+      if (rawTrimmed && rawTrimmed !== cleanRef) {
+        asset = resolveEntryFromCleanRef(rawTrimmed, baseDir);
+      }
     }
     return asset || null;
   };
@@ -587,17 +799,21 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
           }
         : null
     });
+    if (built?.src && entry && onAssetInlined) {
+      onAssetInlined(entry);
+    }
     return built ? built.src : null;
   }
 
   function inlineCssUrls(cssText, cssDir) {
-    return String(cssText || "").replace(
-      /(\/\*[\s\S]*?\*\/)|url\s*\(\s*(?:(["'])([^"']+)\2|([^)"'\s]+))\s*\)/gi,
-      (fullMatch, commentBlock, _quote, quotedUrl, bareUrl) => {
+    const withUrls = String(cssText || "").replace(
+      /(\/\*[\s\S]*?\*\/)|url\s*\(\s*(?:"([^"]+)"|'([^']+)'|([^)"']+?))\s*\)/gi,
+      (fullMatch, commentBlock, dqUrl, sqUrl, bareUrl) => {
         if (commentBlock) {
           return commentBlock;
         }
-        const rawUrl = decodeHtmlEntitiesBasic(quotedUrl || bareUrl || "").trim();
+        const rawUrl = decodeHtmlEntitiesBasic(dqUrl || sqUrl || bareUrl || "").trim();
+        if (!rawUrl) return fullMatch;
         const protoHttps = normalizeProtocolRelativeUrl(rawUrl);
         if (protoHttps) {
           return `url("${protoHttps}")`;
@@ -608,6 +824,25 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
           return `url("${dataUrl}")`;
         }
         return fullMatch;
+      }
+    );
+    return withUrls.replace(
+      /((?:-webkit-)?image-set\s*\()([\s\S]*?)(\))/gi,
+      (fullSet, openPart, bodyPart, closePart) => {
+        const rewrittenBody = bodyPart.replace(
+          /(url\s*\([\s\S]*?\))|(?:"([^"]+)"|'([^']+)')/gi,
+          (m, urlCall, dqUrl, sqUrl) => {
+            if (urlCall) return urlCall;
+            const rawUrl = decodeHtmlEntitiesBasic(dqUrl || sqUrl || "").trim();
+            if (!rawUrl) return m;
+            const protoHttps = normalizeProtocolRelativeUrl(rawUrl);
+            if (protoHttps) return `"${protoHttps}"`;
+            const entry = resolveEntryFromDir(rawUrl, cssDir);
+            const dataUrl = buildEntryDataUrl(entry, rawUrl, resolveCssAssetMime, { enforceCssBudget: true });
+            return dataUrl ? `"${dataUrl}"` : m;
+          }
+        );
+        return `${openPart}${rewrittenBody}${closePart}`;
       }
     );
   }
@@ -690,7 +925,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
 }
 
 const TEXT_REFERENCED_ASSET_RE =
-  /(["'`])([^"'`\r\n]{1,320}\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|json|mp4|webm|ogg|mp3|wav|m4a|flac|woff2?|ttf|otf)(?:[?#][^"'`\r\n]*)?)\1/gi;
+  /(["'`])([^"'`\r\n]{1,320}\.(?:png|jpe?g|jfif|pjpeg|pjp|gif|webp|avif|apng|svg|ico|cur|bmp|heic|heif|tiff?|json|mp4|webm|ogg|mp3|wav|m4a|flac|woff2?|ttf|otf)(?:[?#][^"'`\r\n]*)?)\1/gi;
 
 const RUNTIME_DATA_EXT_MIMES = {
   json: "application/json; charset=utf-8",
@@ -705,7 +940,7 @@ const RUNTIME_MEDIA_EXTENSIONS = new Set([
   "woff2", "woff", "ttf", "otf", "eot"
 ]);
 const MAX_RUNTIME_ASSET_MAP_CHARS_DESKTOP = 32 * 1024 * 1024;
-const MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE = 8 * 1024 * 1024;
+const MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE = 16 * 1024 * 1024;
 
 function isStrictlySensitiveSecretPath(normPath) {
   const clean = String(normPath || "").trim().toLowerCase();
@@ -769,6 +1004,16 @@ export function buildRuntimeAssetsBridgeScript(
       }
     }
   }
+  const staticallyInlinedSet = new Set();
+  if (options?.staticallyInlinedPaths) {
+    for (const p of options.staticallyInlinedPaths) {
+      const cleanP = normalizePath(p);
+      if (cleanP) {
+        staticallyInlinedSet.add(cleanP);
+        staticallyInlinedSet.add(cleanP.toLowerCase());
+      }
+    }
+  }
   let totalChars = 0;
   let hasEntries = false;
 
@@ -798,6 +1043,7 @@ export function buildRuntimeAssetsBridgeScript(
   const scoreCandidate = (normPath) => {
     const lower = normPath.toLowerCase();
     if (prioritySet.has(normPath) || prioritySet.has(lower)) return 0;
+    if (staticallyInlinedSet.has(normPath) || staticallyInlinedSet.has(lower)) return 4;
     if (!scopePrefix || normPath.startsWith(scopePrefix)) return 1;
     if (/^(?:public|static|assets|img|images|media)\//i.test(normPath)) return 2;
     return 3;
@@ -911,6 +1157,15 @@ export function buildRuntimeAssetsBridgeScript(
       if (rootPart) {
         candidates.push("public/" + rootPart);
         candidates.push("static/" + rootPart);
+        var firstSlash = rootPart.indexOf("/");
+        if (firstSlash !== -1) {
+          var withoutFirst = rootPart.slice(firstSlash + 1);
+          if (withoutFirst) {
+            candidates.push(withoutFirst);
+            candidates.push("public/" + withoutFirst);
+            candidates.push("static/" + withoutFirst);
+          }
+        }
       }
     } else {
       if (cfg.baseDir) {
@@ -967,16 +1222,40 @@ export function buildRuntimeAssetsBridgeScript(
 
   function resolveSrcset(rawSrcset) {
     if (!rawSrcset || typeof rawSrcset !== "string") return rawSrcset;
-    return rawSrcset.replace(/(data:[^\\s,]+,[^\\s,]*|[^\\s,]+)(\\s+[^\\s,]+)?/gi, function (m, u, desc) {
+    var parts = [];
+    var cur = "";
+    for (var i = 0; i < rawSrcset.length; i++) {
+      var ch = rawSrcset.charAt(i);
+      if (ch === ",") {
+        var tr = cur.trim();
+        if (/^data:[^\\s,]*$/i.test(tr)) {
+          cur += ch;
+          continue;
+        }
+        parts.push(cur);
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur) parts.push(cur);
+    return parts.map(function (rawPart) {
+      var trimmed = rawPart.trim();
+      if (!trimmed) return rawPart;
+      var dm = /^(.*?)(\\s+\\d+(?:\\.\\d+)?[wx])$/i.exec(trimmed);
+      var u = (dm ? dm[1] : trimmed).trim();
+      var desc = dm ? dm[2] : "";
       var resolved = resolveUrl(u);
-      return resolved ? (desc ? resolved + desc : resolved) : m;
-    });
+      if (!resolved) return rawPart;
+      var leadWs = rawPart.slice(0, rawPart.length - rawPart.trimStart().length);
+      return leadWs + resolved + desc;
+    }).join(",");
   }
 
   function rewriteCssUrls(cssStr) {
     if (!cssStr || typeof cssStr !== "string" || !/url\\s*\\(/i.test(cssStr)) return cssStr;
-    return cssStr.replace(/url\\s*\\(\\s*(?:(["'])([^"']+)\\1|([^)"'\\s]+))\\s*\\)/gi, function (fm, _q, qUrl, bUrl) {
-      var r = resolveUrl(qUrl || bUrl || "");
+    return cssStr.replace(/url\\s*\\(\\s*(?:"([^"]+)"|'([^']+)'|([^)"']+?))\\s*\\)/gi, function (fm, dq, sq, bUrl) {
+      var r = resolveUrl((dq || sq || bUrl || "").trim());
       return r ? 'url("' + r + '")' : fm;
     });
   }
@@ -1057,7 +1336,7 @@ export function buildRuntimeAssetsBridgeScript(
       if (!root || root.nodeType !== 1) return;
       patchElementMedia(root, null);
       if (root.firstElementChild && typeof root.querySelectorAll === "function") {
-        var nodes = root.querySelectorAll("img[src],source[src],video[src],audio[src],input[src],img[srcset],source[srcset],video[poster],image[href],style,[style]");
+        var nodes = root.querySelectorAll("img[src],source[src],video[src],audio[src],input[src],img[srcset],source[srcset],video[poster],image,style,[style]");
         for (var i = 0; i < nodes.length; i++) patchElementMedia(nodes[i], null);
       }
     }
@@ -1127,11 +1406,12 @@ export function buildRuntimeAssetsBridgeScript(
     if (typeof HTMLInputElement !== "undefined") {
       wrapUrlProp(HTMLInputElement.prototype, "src", resolveUrl);
     }
-    if (typeof CSSStyleDeclaration !== "undefined" && CSSStyleDeclaration.prototype) {
+    function patchStyleProto(proto) {
+      if (!proto) return;
       try {
-        var origSetProp = CSSStyleDeclaration.prototype.setProperty;
+        var origSetProp = proto.setProperty;
         if (typeof origSetProp === "function") {
-          CSSStyleDeclaration.prototype.setProperty = function (prop, value, priority) {
+          proto.setProperty = function (prop, value, priority) {
             if (typeof value === "string" && /url\\s*\\(/i.test(value)) {
               value = rewriteCssUrls(value);
             }
@@ -1140,8 +1420,14 @@ export function buildRuntimeAssetsBridgeScript(
         }
       } catch (_) {}
       ["cssText", "backgroundImage", "background", "listStyleImage", "maskImage", "webkitMaskImage", "borderImageSource"].forEach(function (styleProp) {
-        wrapUrlProp(CSSStyleDeclaration.prototype, styleProp, rewriteCssUrls);
+        wrapUrlProp(proto, styleProp, rewriteCssUrls);
       });
+    }
+    if (typeof CSSStyleDeclaration !== "undefined" && CSSStyleDeclaration.prototype) {
+      patchStyleProto(CSSStyleDeclaration.prototype);
+    }
+    if (typeof CSS2Properties !== "undefined" && CSS2Properties.prototype && CSS2Properties.prototype !== (typeof CSSStyleDeclaration !== "undefined" ? CSSStyleDeclaration.prototype : null)) {
+      patchStyleProto(CSS2Properties.prototype);
     }
 
     try {
