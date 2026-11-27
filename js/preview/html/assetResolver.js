@@ -1638,7 +1638,6 @@ export function buildRuntimeAssetsBridgeScript(
           stopObs();
         };
         window.addEventListener("pagehide", disposeObs);
-        window.addEventListener("unload", disposeObs);
       } catch (_) {}
     }
     if (canResolveFromParent && typeof document !== "undefined") {

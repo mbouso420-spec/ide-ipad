@@ -170,7 +170,6 @@ export function buildLoopGuardRuntime(limitMs = LOOP_GUARD_LIMIT_MS) {
       }
     });
     window.addEventListener("pagehide", stopGuardTimer);
-    window.addEventListener("unload", stopGuardTimer);
   }
   var isGuardTimerId = function (id) {
     if (guardTimerId === null || guardTimerId === undefined) return false;

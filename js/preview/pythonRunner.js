@@ -951,7 +951,6 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
         }
       }
       window.addEventListener("pagehide", disposePythonRunner);
-      window.addEventListener("unload", disposePythonRunner);
 
       executePass();
     })();

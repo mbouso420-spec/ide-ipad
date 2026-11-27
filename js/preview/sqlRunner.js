@@ -1287,7 +1287,6 @@ function getSqlPreviewParts() {
       });
 
       window.addEventListener("pagehide", disposeDb);
-      window.addEventListener("unload", disposeDb);
 
       initDatabase();
     })();
