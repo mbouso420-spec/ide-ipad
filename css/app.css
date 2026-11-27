@@ -963,6 +963,22 @@
   font-weight: 600;
 }
 
+.models-quota-usage {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.models-provider-context-line {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  margin-top: 2px;
+}
+
 .models-provider-quota[data-quota-state="reset"] .models-quota-reset {
   color: var(--color-success);
 }

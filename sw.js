@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v38";
+const SHELL_CACHE = "studio-ide-shell-v39";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -41,6 +41,7 @@ const APP_SHELL_URLS = [
   "./js/ai/chatSettingsPanel.js",
   "./js/ai/markdownRenderer.js",
   "./js/ai/mentionPopover.js",
+  "./js/ai/projectContextGraph.js",
   "./js/ai/providers.js",
   "./js/app.js",
   "./js/editor/autocompleteCatalog.js",

@@ -7,9 +7,12 @@ import {
   evaluateQuotaRecord,
   fetchLiveFreeModels,
   formatQuotaResetLabel,
+  getNextOfficialQuotaResetAt,
+  getProviderLocalUsage,
   getProviderQuotaStatus,
   hasStoredCredentials,
   parseRateLimitResetDurationMs,
+  recordProviderLocalUsage,
   recordProviderRateLimitFromResponse,
   saveApiKey,
   setKeyStorageMode,
@@ -443,6 +446,142 @@ describe("Cuota en vivo, saneamiento AppSec y Modo Simulación", () => {
     } finally {
       globalThis.setInterval = origSetInterval;
       globalThis.clearInterval = origClearInterval;
+    }
+  });
+
+  test("getNextOfficialQuotaResetAt calcula reinicios UTC exactos (Gemini PST/PDT, OpenRouter UTC, Mistral mensual, Groq 24h) y formatQuotaResetLabel soporta varios días", () => {
+    // 1. Gemini en invierno PT (PST = UTC-8): 2026-11-26 15:00 UTC => medianoche PT es 2026-11-27 08:00 UTC
+    const winterNow = Date.UTC(2026, 10, 26, 15, 0, 0);
+    const gemWinter = getNextOfficialQuotaResetAt("gemini", winterNow);
+    assert.equal(gemWinter.resetKind, "daily");
+    assert.equal(gemWinter.periodKey, "2026-11-26");
+    assert.equal(gemWinter.resetAt, Date.UTC(2026, 10, 27, 8, 0, 0));
+
+    // 2. Gemini en verano PT (PDT = UTC-7): 2026-07-15 15:00 UTC => medianoche PT es 2026-07-16 07:00 UTC
+    const summerNow = Date.UTC(2026, 6, 15, 15, 0, 0);
+    const gemSummer = getNextOfficialQuotaResetAt("gemini", summerNow);
+    assert.equal(gemSummer.periodKey, "2026-07-15");
+    assert.equal(gemSummer.resetAt, Date.UTC(2026, 6, 16, 7, 0, 0));
+
+    // 3. OpenRouter: 00:00 UTC del día siguiente
+    const orSched = getNextOfficialQuotaResetAt("openrouter", winterNow);
+    assert.equal(orSched.resetAt, Date.UTC(2026, 10, 27, 0, 0, 0));
+    assert.equal(orSched.periodKey, "2026-11-26");
+
+    // 4. Mistral: 1° del mes siguiente 00:00 UTC
+    const misSched = getNextOfficialQuotaResetAt("mistral", winterNow);
+    assert.equal(misSched.resetKind, "monthly");
+    assert.equal(misSched.periodKey, "2026-11");
+    assert.equal(misSched.resetAt, Date.UTC(2026, 11, 1, 0, 0, 0));
+
+    // 5. Groq: ventana móvil de 24 h sin reloj fijo previo
+    const groqSched = getNextOfficialQuotaResetAt("groq", winterNow);
+    assert.equal(groqSched.resetKind, "rolling24h");
+    assert.equal(groqSched.resetAt, null);
+
+    // 6. formatQuotaResetLabel para múltiples días (3 d 4 h) sin "76 h"
+    const multiDayLabel = formatQuotaResetLabel(winterNow + (3 * 24 + 4) * 3_600_000, winterNow);
+    assert.ok(multiDayLabel.includes("(en 3 d 4 h)"), `esperado 3 d 4 h: ${multiDayLabel}`);
+  });
+
+  test("recordProviderLocalUsage y getProviderLocalUsage acumulan, respetan sessionStorage y se reinician solos al vencer el período", () => {
+    const t0 = Date.UTC(2026, 10, 26, 20, 0, 0);
+    recordProviderLocalUsage("gemini", { promptTokens: 120, completionTokens: 80, totalTokens: 200 }, t0);
+    recordProviderLocalUsage("gemini", { totalTokens: 350 }, t0 + 5_000);
+
+    const active = getProviderLocalUsage("gemini", t0 + 10_000);
+    assert.equal(active.requests, 2);
+    assert.equal(active.tokens, 550);
+    assert.equal(active.periodLabel, "hoy");
+
+    // Cruzar medianoche PT (2026-11-27 08:05 UTC) reinicia automáticamente a 0
+    const afterPtMidnight = Date.UTC(2026, 10, 27, 8, 5, 0);
+    const rolled = getProviderLocalUsage("gemini", afterPtMidnight);
+    assert.equal(rolled.requests, 0);
+    assert.equal(rolled.tokens, 0);
+    assert.equal(localStorage.getItem("ide.ai.localUsage.gemini"), null);
+
+    // Modo sessionStorage aísla uso local y rechaza payload envenenado
+    setKeyStorageMode("session");
+    localStorage.setItem("ide.ai.localUsage.groq", JSON.stringify([1, 2, 3]));
+    recordProviderLocalUsage("groq", { estimatedChars: 400 }, t0);
+    assert.equal(localStorage.getItem("ide.ai.localUsage.groq"), null);
+    assert.ok(sessionStorage.getItem("ide.ai.localUsage.groq"));
+    const groqUsage = getProviderLocalUsage("groq", t0 + 1_000);
+    assert.equal(groqUsage.requests, 1);
+    assert.equal(groqUsage.tokens, 100);
+    // Tras 24 h expira solo
+    assert.equal(getProviderLocalUsage("groq", t0 + 24 * 3_600_000 + 1_000).requests, 0);
+  });
+
+  test("streamAiCompletion captura usageMetadata real de Gemini y x_groq.usage de Groq, y SettingsModal muestra uso local + reinicio sin barra engañosa de contexto", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes("generativelanguage.googleapis.com") && s.includes("streamGenerateContent")) {
+        return new Response(
+          "data: " +
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: "Hola!" }] } }],
+              usageMetadata: { promptTokenCount: 45, candidatesTokenCount: 15, totalTokenCount: 60 }
+            }) +
+            "\n\n",
+          { status: 200, headers: { "Content-Type": "text/event-stream" } }
+        );
+      }
+      if (s.includes("api.groq.com/openai/v1/chat/completions")) {
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"Ok"}}]}\n\n' +
+            'data: {"choices":[],"x_groq":{"usage":{"prompt_tokens":30,"completion_tokens":10,"total_tokens":40}}}\n\n' +
+            "data: [DONE]\n\n",
+          { status: 200, headers: { "Content-Type": "text/event-stream" } }
+        );
+      }
+      return new Response(JSON.stringify({ models: [], data: [] }), { status: 200 });
+    };
+
+    try {
+      saveApiKey("gemini", TEST_GEMINI_KEY);
+      saveApiKey("groq", TEST_GROQ_KEY);
+
+      await streamAiCompletion({
+        providerId: "gemini",
+        model: "gemini-2.5-flash",
+        apiKey: TEST_GEMINI_KEY,
+        systemPrompt: "sys",
+        history: [{ role: "user", content: "hola" }],
+        onChunk() {}
+      });
+      await streamAiCompletion({
+        providerId: "groq",
+        model: "llama-3.3-70b-versatile",
+        apiKey: TEST_GROQ_KEY,
+        systemPrompt: "sys",
+        history: [{ role: "user", content: "hola" }],
+        onChunk() {}
+      });
+
+      assert.equal(getProviderLocalUsage("gemini").tokens, 60);
+      assert.equal(getProviderLocalUsage("groq").tokens, 40);
+
+      const dom = buildSettingsDom({ openModelsTab: true });
+      const modal = initSettingsModal({
+        editor: null,
+        getContextSnapshot: () => ({ activeFile: { content: "int main() { return 0; }" }, otherOpenFiles: [] })
+      });
+      modal.open();
+
+      const html = dom.modelsList.innerHTML;
+      assert.ok(html.includes("Uso en este dispositivo (hoy): 1 consulta · 60 tokens"));
+      assert.ok(html.includes("Uso en este dispositivo (últimas 24 h): 1 consulta · 40 tokens"));
+      assert.ok(html.includes("Se restablece"));
+      assert.equal(html.includes("models-provider-meter"), false, "No debe mostrar barra verde engañosa de ventana de contexto");
+      assert.equal(html.includes("tokens libres"), false, "No debe mostrar 'tokens libres' engañoso en tarjetas");
+      assert.ok(html.includes("Archivos abiertos:"));
+      modal.close();
+      modal.destroy();
+    } finally {
+      globalThis.fetch = origFetch;
     }
   });
 });

@@ -32,6 +32,8 @@ import {
   getSavedProviderId,
   getModelContextWindow,
   getProviderQuotaStatus,
+  getProviderLocalUsage,
+  formatQuotaResetLabel,
   evaluateQuotaRecord,
   validateApiKey,
   fetchLiveFreeModels
@@ -272,6 +274,7 @@ export function initSettingsModal({
   const verifyControllers = new Map();
   const verifyFeedbackByProvider = new Map();
   const lastRenderedQuotaStates = new Map();
+  const lastRenderedUsageRequests = new Map();
   let quotaCountdownTimer = 0;
   let simulationPreset = null;
   let simulationRecords = null;
@@ -468,17 +471,26 @@ export function initSettingsModal({
       const key = getApiKey(p.id);
       const hasKey = Boolean(key && key.trim());
       const quota = getEffectiveQuotaStatus(p.id, hasKey, nowMs);
+      const localUsage = !simulationPreset && hasKey ? getProviderLocalUsage(p.id, nowMs) : null;
       const prevState = lastRenderedQuotaStates.get(p.id) || "unconfigured";
       const nextState = quota ? quota.state : "unconfigured";
-      if (nextState !== prevState) {
+      const prevReqs = lastRenderedUsageRequests.get(p.id) || 0;
+      const nextReqs = localUsage ? localUsage.requests : 0;
+      if (nextState !== prevState || (prevReqs > 0 && nextReqs === 0)) {
         stateTransitioned = true;
         break;
       }
-      if (quota?.resetAt && quota.resetAt > nowMs) {
+      const effectiveResetAt =
+        quota?.resetAt ||
+        (!simulationPreset && hasKey
+          ? quota?.scheduledResetAt || (localUsage?.periodResetAt > nowMs ? localUsage.periodResetAt : null)
+          : null);
+      if (effectiveResetAt && effectiveResetAt > nowMs) {
         anyActiveCountdown = true;
         const resetEl = modelsListEl?.querySelector?.(`[data-quota-reset-el="${p.id}"]`);
-        if (resetEl && quota.resetLabel) {
-          resetEl.textContent = quota.resetLabel;
+        const nextLabel = quota?.resetAt ? quota.resetLabel : formatQuotaResetLabel(effectiveResetAt, nowMs);
+        if (resetEl && nextLabel) {
+          resetEl.textContent = nextLabel;
         }
       }
     }
@@ -700,7 +712,7 @@ export function initSettingsModal({
           pctEl.textContent = `Límite temporal alcanzado (${provider.name.split(" ")[0]})`;
           pctEl.className = "models-tokens-badge badge-limited";
         } else {
-          pctEl.textContent = `${availablePct}% disponible (${connectedProviders.length}/${allProviders.length} conectados · ${provider.name.split(" ")[0]})`;
+          pctEl.textContent = `${connectedProviders.length}/${allProviders.length} conectados · ${provider.name.split(" ")[0]}`;
           pctEl.className = "models-tokens-badge";
         }
       }
@@ -718,10 +730,10 @@ export function initSettingsModal({
         trackEl.setAttribute("aria-valuenow", String(availablePct));
       }
       if (detailEl) {
-        detailEl.textContent = `~${usedTokens.toLocaleString()} / ${maxModelTokens.toLocaleString()} tokens en uso`;
+        detailEl.textContent = `~${usedTokens.toLocaleString()} / ${maxModelTokens.toLocaleString()} tokens en contexto`;
       }
       if (remainingEl) {
-        remainingEl.textContent = `${remainingTokens.toLocaleString()} tokens libres en ${provider.name.split(" ")[0]}`;
+        remainingEl.textContent = `${remainingTokens.toLocaleString()} tokens de contexto libres en ${provider.name.split(" ")[0]}`;
       }
     }
 
@@ -729,18 +741,24 @@ export function initSettingsModal({
     renderActiveModelsList(usedTokens);
   }
 
-  function formatQuotaSummary(quota) {
+  function formatQuotaSummary(quota, localUsage = null, isSimulated = false, nowMs = Date.now()) {
     if (!quota) {
       return { state: "ready", main: "Cuota lista", reset: "", pct: 100, showBar: false };
     }
     const safePct = Number.isFinite(quota.availablePct)
       ? Math.max(0, Math.min(100, Math.round(quota.availablePct)))
       : 100;
+    const dynamicResetFallback =
+      quota.scheduledResetLabel ||
+      (localUsage?.periodResetAt && localUsage.periodResetAt > nowMs
+        ? formatQuotaResetLabel(localUsage.periodResetAt, nowMs)
+        : quota.resetCadence);
+
     if (quota.state === "limited") {
       return {
         state: "limited",
         main: "Límite temporal alcanzado (0% disponible)",
-        reset: quota.resetLabel || quota.resetCadence,
+        reset: quota.resetLabel || dynamicResetFallback,
         pct: 0,
         showBar: true
       };
@@ -758,7 +776,7 @@ export function initSettingsModal({
       return {
         state: quota.state,
         main: detail,
-        reset: quota.resetLabel || quota.resetCadence,
+        reset: quota.resetLabel || dynamicResetFallback,
         pct: safePct,
         showBar: true
       };
@@ -767,7 +785,7 @@ export function initSettingsModal({
       return {
         state: "reset",
         main: "Cuota restablecida · 100% disponible",
-        reset: quota.resetCadence,
+        reset: isSimulated ? quota.resetCadence : dynamicResetFallback,
         pct: 100,
         showBar: true
       };
@@ -780,15 +798,34 @@ export function initSettingsModal({
       return {
         state: "active",
         main: `Cuota OpenRouter: ${parts.join(" · ")}`,
-        reset: orUsage.limitReset ? `Restablecimiento: ${orUsage.limitReset}` : quota.resetCadence,
+        reset: isSimulated
+          ? orUsage.limitReset
+            ? `Restablecimiento: ${orUsage.limitReset}`
+            : quota.resetCadence
+          : quota.scheduledResetLabel || (orUsage.limitReset ? `Restablecimiento: ${orUsage.limitReset}` : quota.resetCadence),
         pct: safePct,
         showBar: false
       };
     }
+    if (isSimulated) {
+      return {
+        state: "ready",
+        main: "Cuota API disponible (sin límite activo)",
+        reset: quota.resetCadence,
+        pct: 100,
+        showBar: false
+      };
+    }
+    const readyLabels = {
+      gemini: "Cuota API activa (Google no expone saldo por API)",
+      groq: "Cuota API activa (saldo en vivo al enviar un mensaje)",
+      openrouter: "Cuota API activa (modelos :free)",
+      mistral: "Cuota API activa (saldo en vivo al enviar un mensaje)"
+    };
     return {
       state: "ready",
-      main: "Cuota API disponible (sin límite activo)",
-      reset: quota.resetCadence,
+      main: readyLabels[quota.providerId] || "Cuota API disponible (sin límite activo)",
+      reset: dynamicResetFallback,
       pct: 100,
       showBar: false
     };
@@ -803,6 +840,7 @@ export function initSettingsModal({
     const providers = Object.values(AI_PROVIDERS || {});
     let hasActiveCountdown = false;
     lastRenderedQuotaStates.clear();
+    lastRenderedUsageRequests.clear();
 
     modelsListEl.innerHTML = providers
       .map((p) => {
@@ -817,32 +855,24 @@ export function initSettingsModal({
           verifyInfo && (verifyInfo.status === "invalid" || verifyInfo.status === "locked")
         );
         const quota = !keyFailedVerify ? getEffectiveQuotaStatus(p.id, hasKey, nowMs) : null;
-        const quotaInfo = quota ? formatQuotaSummary(quota) : null;
+        const localUsage = !keyFailedVerify && hasKey && !isSimulated ? getProviderLocalUsage(p.id, nowMs) : null;
+        const quotaInfo = quota ? formatQuotaSummary(quota, localUsage, isSimulated, nowMs) : null;
 
-        if (quota?.resetAt && quota.resetAt > nowMs) {
+        const effectiveResetAt =
+          quota?.resetAt ||
+          (!keyFailedVerify && hasKey && !isSimulated
+            ? quota?.scheduledResetAt || (localUsage?.periodResetAt > nowMs ? localUsage.periodResetAt : null)
+            : null);
+
+        if (effectiveResetAt && effectiveResetAt > nowMs) {
           hasActiveCountdown = true;
         }
         lastRenderedQuotaStates.set(p.id, quota ? quota.state : "unconfigured");
+        lastRenderedUsageRequests.set(p.id, localUsage ? localUsage.requests : 0);
 
-        let progressPct = 0;
-        let meterState = "inactive";
-        let detailText = "";
-        let remainingText = "";
-
-        if (showConnectedLook) {
-          const remaining = Math.max(0, maxTokens - safeUsedTokens);
-          progressPct = maxTokens > 0
-            ? Math.max(0, Math.min(100, Math.round((remaining / maxTokens) * 100)))
-            : 100;
-          meterState = progressPct > 40 ? "good" : progressPct > 15 ? "warning" : "low";
-          detailText = `Contexto abierto: ~${safeUsedTokens.toLocaleString()} / ${maxTokens.toLocaleString()} tokens (${progressPct}% libre)`;
-          remainingText = `${remaining.toLocaleString()} tokens libres`;
-        } else {
-          progressPct = 0;
-          meterState = "inactive";
-          detailText = `Capacidad de contexto: ${maxTokens.toLocaleString()} tokens`;
-          remainingText = "Sin API key";
-        }
+        const contextLineText = showConnectedLook
+          ? `Archivos abiertos: ~${safeUsedTokens.toLocaleString()} / ${maxTokens.toLocaleString()} tokens por mensaje`
+          : `Capacidad por mensaje: ${maxTokens.toLocaleString()} tokens`;
 
         let quotaHtml = "";
         if (!keyFailedVerify) {
@@ -853,12 +883,19 @@ export function initSettingsModal({
               <div class="models-quota-bar-fill" style="--quota-val: ${quotaInfo.pct};" data-quota-state="${escapeHtml(quotaInfo.state)}"></div>
             </div>`
               : "";
+            const usageHtml = localUsage
+              ? `
+            <div class="models-quota-usage" data-local-usage-el="${escapeHtml(p.id)}">
+              <span>Uso en este dispositivo (${escapeHtml(localUsage.periodLabel)}): ${localUsage.requests.toLocaleString()} ${localUsage.requests === 1 ? "consulta" : "consultas"} · ${localUsage.tokens.toLocaleString()} tokens</span>
+            </div>`
+              : "";
             quotaHtml = `
           <div class="models-provider-quota" data-quota-state="${escapeHtml(quotaInfo.state)}" data-quota-provider="${escapeHtml(p.id)}">
             <div class="models-quota-row">
               <span class="models-quota-main">${escapeHtml(quotaInfo.main)}</span>
               ${quotaInfo.reset ? `<span class="models-quota-reset" data-quota-reset-el="${escapeHtml(p.id)}">${escapeHtml(quotaInfo.reset)}</span>` : ""}
             </div>
+            ${usageHtml}
             ${barHtml}
           </div>`;
           } else {
@@ -922,16 +959,7 @@ export function initSettingsModal({
           ${quotaHtml}
           ${verifyHtml}
 
-          <div class="models-provider-meter">
-            <span class="models-context-caption">Ventana de contexto del modelo (archivos abiertos en el editor)</span>
-            <div class="models-meter-track" role="progressbar" aria-label="Contexto disponible en ${escapeHtml(p.name)}" aria-valuenow="${progressPct}" aria-valuemin="0" aria-valuemax="100">
-              <div class="models-meter-fill" style="--progress-val: ${progressPct};" data-state="${meterState}"></div>
-            </div>
-            <div class="models-provider-meter-legend">
-              <span class="code-font">${detailText}</span>
-              <span class="code-font">${remainingText}</span>
-            </div>
-          </div>
+          <div class="models-provider-context-line code-font">${escapeHtml(contextLineText)}</div>
         </div>
       `;
       })

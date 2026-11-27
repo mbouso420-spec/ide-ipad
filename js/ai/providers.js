@@ -26,6 +26,7 @@ const ACTIVE_PROVIDER_KEY = "ide.ai.provider";
 const CUSTOM_MODEL_PREFIX = "ide.ai.model.";
 const KEY_PREFIX = "ide.ai.key.";
 const RATE_LIMIT_PREFIX = "ide.ai.rateLimit.";
+const LOCAL_USAGE_PREFIX = "ide.ai.localUsage.";
 const GH_TOKEN_STORAGE_KEY = "ide.github.pat";
 const GH_REPOS_CACHE_KEY = "ide.github.reposCache";
 const GH_USER_CACHE_KEY = "ide.github.userLogin";
@@ -992,9 +993,292 @@ export function recordProviderRateLimitFromResponse(
   return next;
 }
 
+const PACIFIC_TIMEZONE = "America/Los_Angeles";
+const ROLLING_24H_MS = 24 * 3_600_000;
+
+function extractZonedParts(epochMs, timeZone) {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+  });
+  const parts = fmt.formatToParts(new Date(epochMs));
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== "literal") map[p.type] = Number(p.value);
+  }
+  const hour = map.hour === 24 ? 0 : map.hour || 0;
+  return {
+    year: map.year,
+    month: map.month,
+    day: map.day,
+    hour,
+    minute: map.minute || 0,
+    second: map.second || 0
+  };
+}
+
+function getNextMidnightInTimeZone(nowMs, timeZone) {
+  try {
+    const cur = extractZonedParts(nowMs, timeZone);
+    if (!Number.isFinite(cur.year) || !Number.isFinite(cur.month) || !Number.isFinite(cur.day)) {
+      throw new Error("invalid zoned parts");
+    }
+    const periodKey = `${String(cur.year).padStart(4, "0")}-${String(cur.month).padStart(2, "0")}-${String(cur.day).padStart(2, "0")}`;
+    const tomorrowUtc = new Date(Date.UTC(cur.year, cur.month - 1, cur.day + 1, 0, 0, 0));
+    const ty = tomorrowUtc.getUTCFullYear();
+    const tm = tomorrowUtc.getUTCMonth() + 1;
+    const td = tomorrowUtc.getUTCDate();
+    const targetWallMs = Date.UTC(ty, tm - 1, td, 0, 0, 0);
+
+    let guess = Date.UTC(ty, tm - 1, td, 8, 0, 0);
+    for (let i = 0; i < 3; i += 1) {
+      const gp = extractZonedParts(guess, timeZone);
+      const guessWallMs = Date.UTC(gp.year, gp.month - 1, gp.day, gp.hour, gp.minute, gp.second);
+      const diff = targetWallMs - guessWallMs;
+      if (diff === 0) break;
+      guess += diff;
+    }
+    return { resetAt: guess, periodKey };
+  } catch {
+    // Respaldo estándar UTC-8 si Intl no soporta la zona horaria IANA
+    const shifted = new Date(nowMs - 8 * 3_600_000);
+    const y = shifted.getUTCFullYear();
+    const m = shifted.getUTCMonth() + 1;
+    const d = shifted.getUTCDate();
+    const periodKey = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const resetAt = Date.UTC(y, m - 1, d + 1, 8, 0, 0);
+    return { resetAt, periodKey };
+  }
+}
+
+/**
+ * Calcula el próximo horario oficial de restablecimiento (en epoch UTC absoluto) para cada proveedor.
+ * Al formatearlo luego con `Date` sin zona horaria fija, se adapta automáticamente a la ubicación/zona del dispositivo.
+ * @param {string} providerId
+ * @param {number} [nowMs=Date.now()]
+ */
+export function getNextOfficialQuotaResetAt(providerId, nowMs = Date.now()) {
+  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const d = new Date(safeNow);
+
+  if (providerId === "gemini") {
+    const { resetAt, periodKey } = getNextMidnightInTimeZone(safeNow, PACIFIC_TIMEZONE);
+    return { resetAt, periodKey, periodLabel: "hoy", resetKind: "daily" };
+  }
+  if (providerId === "openrouter") {
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth();
+    const day = d.getUTCDate();
+    const periodKey = `${String(y).padStart(4, "0")}-${String(m + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    return {
+      resetAt: Date.UTC(y, m, day + 1, 0, 0, 0),
+      periodKey,
+      periodLabel: "hoy",
+      resetKind: "daily"
+    };
+  }
+  if (providerId === "mistral") {
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth();
+    const periodKey = `${String(y).padStart(4, "0")}-${String(m + 1).padStart(2, "0")}`;
+    return {
+      resetAt: Date.UTC(y, m + 1, 1, 0, 0, 0),
+      periodKey,
+      periodLabel: "este mes",
+      resetKind: "monthly"
+    };
+  }
+  if (providerId === "groq") {
+    return {
+      resetAt: null,
+      periodKey: "",
+      periodLabel: "últimas 24 h",
+      resetKind: "rolling24h"
+    };
+  }
+  return { resetAt: null, periodKey: "", periodLabel: "hoy", resetKind: "none" };
+}
+
+function sanitizeLocalUsageRecord(raw, nowMs = Date.now()) {
+  if (!isPlainRecordObject(raw)) return null;
+  const maxTs = (Number.isFinite(nowMs) ? nowMs : Date.now()) + MAX_TRACKED_RESET_WINDOW_MS;
+  const requests = Object.hasOwn(raw, "requests") ? sanitizeStoredCount(raw.requests) : null;
+  const tokens = Object.hasOwn(raw, "tokens") ? sanitizeStoredCount(raw.tokens) : null;
+  const periodResetAt = Object.hasOwn(raw, "periodResetAt") ? sanitizeStoredTimestamp(raw.periodResetAt, maxTs) : null;
+  const updatedAt = Object.hasOwn(raw, "updatedAt") ? sanitizeStoredTimestamp(raw.updatedAt, maxTs) : null;
+  const periodKey =
+    Object.hasOwn(raw, "periodKey") && typeof raw.periodKey === "string"
+      ? raw.periodKey.trim().slice(0, 32)
+      : "";
+  if (requests === null && tokens === null) return null;
+  return {
+    requests: requests ?? 0,
+    tokens: tokens ?? 0,
+    periodKey,
+    periodResetAt,
+    updatedAt: updatedAt ?? 0
+  };
+}
+
+function readRawLocalUsageRecord(providerId, nowMs = Date.now()) {
+  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return null;
+  try {
+    const raw = getQuotaStorageArea()?.getItem(`${LOCAL_USAGE_PREFIX}${providerId}`);
+    if (!raw) return null;
+    return sanitizeLocalUsageRecord(JSON.parse(raw), nowMs);
+  } catch {
+    return null;
+  }
+}
+
+function writeRawLocalUsageRecord(providerId, record) {
+  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return;
+  const key = `${LOCAL_USAGE_PREFIX}${providerId}`;
+  try {
+    const local = getStorageArea("localStorage");
+    const session = getStorageArea("sessionStorage");
+    if (!record) {
+      local?.removeItem(key);
+      session?.removeItem(key);
+      return;
+    }
+    const target = getQuotaStorageArea();
+    if (!target) return;
+    target.setItem(key, JSON.stringify(record));
+    if (getKeyStorageMode() === "session") {
+      local?.removeItem(key);
+    }
+  } catch {
+    // Entorno restringido
+  }
+}
+
+export function clearProviderLocalUsage(providerId) {
+  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return;
+  writeRawLocalUsageRecord(providerId, null);
+  notifyQuotaUpdated(providerId);
+}
+
+/**
+ * Registra el consumo real en este dispositivo (consultas y tokens) y lo reinicia automáticamente
+ * cuando cambia el período oficial del proveedor.
+ */
+export function recordProviderLocalUsage(
+  providerId,
+  { promptTokens = 0, completionTokens = 0, totalTokens = 0, estimatedChars = 0 } = {},
+  nowMs = Date.now()
+) {
+  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return null;
+  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const schedule = getNextOfficialQuotaResetAt(providerId, safeNow);
+
+  const safeTotal = parseNonNegInt(totalTokens) || 0;
+  const safePrompt = parseNonNegInt(promptTokens) || 0;
+  const safeComp = parseNonNegInt(completionTokens) || 0;
+  const safeChars = parseNonNegInt(estimatedChars) || 0;
+  const addedTokens =
+    safeTotal > 0
+      ? safeTotal
+      : safePrompt + safeComp > 0
+        ? safePrompt + safeComp
+        : safeChars > 0
+          ? Math.max(1, Math.ceil(safeChars / 4))
+          : 0;
+
+  const prev = readRawLocalUsageRecord(providerId, safeNow);
+  const expired =
+    !prev ||
+    (prev.periodResetAt && prev.periodResetAt <= safeNow) ||
+    (schedule.periodKey && prev.periodKey && prev.periodKey !== schedule.periodKey);
+
+  const nextResetAt =
+    schedule.resetAt ||
+    (!expired && prev?.periodResetAt && prev.periodResetAt > safeNow
+      ? prev.periodResetAt
+      : safeNow + ROLLING_24H_MS);
+
+  const next = {
+    requests: Math.min(MAX_QUOTA_COUNT, (expired ? 0 : prev.requests) + 1),
+    tokens: Math.min(MAX_QUOTA_COUNT, (expired ? 0 : prev.tokens) + addedTokens),
+    periodKey: schedule.periodKey || "",
+    periodResetAt: nextResetAt,
+    updatedAt: safeNow
+  };
+
+  writeRawLocalUsageRecord(providerId, next);
+  notifyQuotaUpdated(providerId);
+  return {
+    ...next,
+    periodLabel: schedule.periodLabel,
+    resetKind: schedule.resetKind
+  };
+}
+
+/**
+ * Devuelve el consumo acumulado en este dispositivo para el período vigente del proveedor,
+ * limpiándolo automáticamente si ya se cumplió el horario de reinicio.
+ */
+export function getProviderLocalUsage(providerId, nowMs = Date.now()) {
+  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const schedule = getNextOfficialQuotaResetAt(providerId, safeNow);
+  if (!Object.hasOwn(AI_PROVIDERS, providerId)) {
+    return {
+      requests: 0,
+      tokens: 0,
+      periodKey: "",
+      periodResetAt: null,
+      periodLabel: schedule.periodLabel,
+      resetKind: schedule.resetKind,
+      updatedAt: 0
+    };
+  }
+  const prev = readRawLocalUsageRecord(providerId, safeNow);
+  if (!prev) {
+    return {
+      requests: 0,
+      tokens: 0,
+      periodKey: schedule.periodKey,
+      periodResetAt: schedule.resetAt,
+      periodLabel: schedule.periodLabel,
+      resetKind: schedule.resetKind,
+      updatedAt: 0
+    };
+  }
+  const expired =
+    (prev.periodResetAt && prev.periodResetAt <= safeNow) ||
+    (schedule.periodKey && prev.periodKey && prev.periodKey !== schedule.periodKey);
+  if (expired) {
+    writeRawLocalUsageRecord(providerId, null);
+    return {
+      requests: 0,
+      tokens: 0,
+      periodKey: schedule.periodKey,
+      periodResetAt: schedule.resetAt,
+      periodLabel: schedule.periodLabel,
+      resetKind: schedule.resetKind,
+      updatedAt: 0
+    };
+  }
+  return {
+    requests: prev.requests,
+    tokens: prev.tokens,
+    periodKey: prev.periodKey || schedule.periodKey,
+    periodResetAt: prev.periodResetAt || schedule.resetAt,
+    periodLabel: schedule.periodLabel,
+    resetKind: schedule.resetKind,
+    updatedAt: prev.updatedAt || 0
+  };
+}
+
 /**
  * Formatea una marca temporal de restablecimiento de cuota en texto legible en español
- * con hora local exacta y cuenta regresiva.
+ * usando dinámicamente la zona horaria local del dispositivo (sin zona horaria fija).
  * @param {number} resetAt
  * @param {number} [nowMs=Date.now()]
  * @returns {string}
@@ -1012,9 +1296,18 @@ export function formatQuotaResetLabel(resetAt, nowMs = Date.now()) {
   }
 
   const totalMins = Math.ceil(totalSec / 60);
-  const hours = Math.floor(totalMins / 60);
+  const totalHours = Math.floor(totalMins / 60);
   const mins = totalMins % 60;
-  const countdown = hours > 0 ? (mins > 0 ? `${hours} h ${mins} min` : `${hours} h`) : `${mins} min`;
+  let countdown;
+  if (totalHours >= 24) {
+    const days = Math.floor(totalHours / 24);
+    const remHours = totalHours % 24;
+    countdown = remHours > 0 ? `${days} d ${remHours} h` : `${days} d`;
+  } else if (totalHours > 0) {
+    countdown = mins > 0 ? `${totalHours} h ${mins} min` : `${totalHours} h`;
+  } else {
+    countdown = `${mins} min`;
+  }
 
   try {
     const nowDate = new Date(nowMs);
@@ -1022,7 +1315,7 @@ export function formatQuotaResetLabel(resetAt, nowMs = Date.now()) {
     if (Number.isNaN(nowDate.getTime()) || Number.isNaN(resetDate.getTime())) {
       return `Se restablece en ${countdown}`;
     }
-    const timeStr = resetDate.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+    const timeStr = resetDate.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", hour12: false });
     const sameDay =
       nowDate.getFullYear() === resetDate.getFullYear() &&
       nowDate.getMonth() === resetDate.getMonth() &&
@@ -1038,7 +1331,7 @@ export function formatQuotaResetLabel(resetAt, nowMs = Date.now()) {
     if (isTomorrow) {
       return `Se restablece mañana a las ${timeStr} (en ${countdown})`;
     }
-    const dateStr = resetDate.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit" });
+    const dateStr = resetDate.toLocaleDateString("es", { day: "2-digit", month: "2-digit" });
     return `Se restablece el ${dateStr} a las ${timeStr} (en ${countdown})`;
   } catch {
     return `Se restablece en ${countdown}`;
@@ -1049,6 +1342,9 @@ function evaluateQuotaRecordInternal(providerId, rawRecord, nowMs = Date.now()) 
   const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
   const provider = Object.hasOwn(AI_PROVIDERS, providerId) ? AI_PROVIDERS[providerId] : null;
   const resetCadence = provider?.resetCadence || provider?.freeQuota || "";
+  const schedule = getNextOfficialQuotaResetAt(providerId, safeNow);
+  const scheduledResetAt = schedule.resetAt;
+  const scheduledResetLabel = scheduledResetAt ? formatQuotaResetLabel(scheduledResetAt, safeNow) : "";
   const rec = sanitizeQuotaRecord(rawRecord, safeNow);
 
   if (!rec) {
@@ -1070,6 +1366,10 @@ function evaluateQuotaRecordInternal(providerId, rawRecord, nowMs = Date.now()) 
         remainingMs: 0,
         resetLabel: "",
         resetCadence,
+        scheduledResetAt,
+        scheduledResetLabel,
+        resetKind: schedule.resetKind,
+        periodLabel: schedule.periodLabel,
         openRouterUsage: null,
         updatedAt: 0,
         lastResetAt: null
@@ -1154,6 +1454,10 @@ function evaluateQuotaRecordInternal(providerId, rawRecord, nowMs = Date.now()) 
         remainingMs: 0,
         resetLabel: showResetNotice ? "Cuota restablecida" : "",
         resetCadence,
+        scheduledResetAt,
+        scheduledResetLabel,
+        resetKind: schedule.resetKind,
+        periodLabel: schedule.periodLabel,
         openRouterUsage: clean.openRouterUsage || null,
         updatedAt: clean.updatedAt || 0,
         lastResetAt: effectiveLastResetAt
@@ -1217,6 +1521,10 @@ function evaluateQuotaRecordInternal(providerId, rawRecord, nowMs = Date.now()) 
       remainingMs,
       resetLabel: governingResetAt ? formatQuotaResetLabel(governingResetAt, safeNow) : "",
       resetCadence,
+      scheduledResetAt,
+      scheduledResetLabel,
+      resetKind: schedule.resetKind,
+      periodLabel: schedule.periodLabel,
       openRouterUsage: clean.openRouterUsage || null,
       updatedAt: clean.updatedAt || 0,
       lastResetAt: expiredAt
@@ -2154,6 +2462,12 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
     recordProviderRateLimitFromResponse("gemini", res);
     recordAuthSuccess(aiScope("gemini"));
 
+    let lastUsage = null;
+    let outputChars = 0;
+    const promptChars =
+      (systemPrompt ? systemPrompt.length : 0) +
+      history.reduce((sum, m) => sum + (typeof m?.content === "string" ? m.content.length : 0), 0);
+
     await consumeSseStream(
       res.body,
       (jsonStr) => {
@@ -2163,6 +2477,13 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
           streamErr.httpStatus = Number(payload.error.code) || 500;
           throw streamErr;
         }
+        if (payload?.usageMetadata && typeof payload.usageMetadata === "object") {
+          lastUsage = {
+            promptTokens: payload.usageMetadata.promptTokenCount || 0,
+            completionTokens: payload.usageMetadata.candidatesTokenCount || 0,
+            totalTokens: payload.usageMetadata.totalTokenCount || 0
+          };
+        }
         const parts = payload?.candidates?.[0]?.content?.parts;
         if (Array.isArray(parts)) {
           for (const part of parts) {
@@ -2170,6 +2491,7 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
               continue;
             }
             if (typeof part.text === "string" && part.text.length > 0) {
+              outputChars += part.text.length;
               onChunk(part.text);
             }
           }
@@ -2179,6 +2501,10 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
       45000,
       (reason) => connect.abort(reason)
     );
+    recordProviderLocalUsage("gemini", {
+      ...(lastUsage || {}),
+      estimatedChars: promptChars + outputChars
+    });
   } finally {
     connect.cleanup();
   }
@@ -2246,6 +2572,12 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
     recordProviderRateLimitFromResponse(providerId, res);
     recordAuthSuccess(aiScope(providerId));
 
+    let lastUsage = null;
+    let outputChars = 0;
+    const promptChars =
+      (systemPrompt ? systemPrompt.length : 0) +
+      history.reduce((sum, m) => sum + (typeof m?.content === "string" ? m.content.length : 0), 0);
+
     await consumeSseStream(
       res.body,
       (jsonStr) => {
@@ -2257,8 +2589,17 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
           streamErr.httpStatus = Number(payload.error.code || payload.error.status) || 500;
           throw streamErr;
         }
+        const usageObj = payload?.usage || payload?.x_groq?.usage || null;
+        if (usageObj && typeof usageObj === "object") {
+          lastUsage = {
+            promptTokens: usageObj.prompt_tokens || 0,
+            completionTokens: usageObj.completion_tokens || 0,
+            totalTokens: usageObj.total_tokens || 0
+          };
+        }
         const delta = payload?.choices?.[0]?.delta?.content;
         if (typeof delta === "string" && delta.length > 0) {
+          outputChars += delta.length;
           onChunk(delta);
         }
       },
@@ -2266,6 +2607,10 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
       45000,
       (reason) => connect.abort(reason)
     );
+    recordProviderLocalUsage(providerId, {
+      ...(lastUsage || {}),
+      estimatedChars: promptChars + outputChars
+    });
   } finally {
     connect.cleanup();
   }

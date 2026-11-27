@@ -13,6 +13,11 @@ import {
 } from "./providers.js";
 import { estimateTokens, truncateCodeContent } from "./markdownRenderer.js";
 import { MAX_AI_ATTACHMENTS, createMentionPopover } from "./mentionPopover.js";
+import {
+  analyzeProjectRelationships,
+  buildProjectStructureSummary,
+  sanitizePromptLabel
+} from "./projectContextGraph.js";
 
 function getSafeBacktickFence(content) {
   const matches = String(content || "").match(/`+/g);
@@ -25,10 +30,6 @@ function getSafeBacktickFence(content) {
     }
   }
   return "`".repeat(maxRun + 1);
-}
-
-function sanitizePromptLabel(value) {
-  return String(value || "").replace(/[\r\n`]+/g, " ").trim();
 }
 
 export function createChatPromptContext({
@@ -312,15 +313,48 @@ export function createChatPromptContext({
     const budget = getAiContextBudget();
     const parts = [
       "Sos el asistente de programación integrado en Studio IDE (estilo Antigravity).",
-      "Respondé en español claro, directo y técnico. Cuando propongas código, encerralo siempre en bloques Markdown con su lenguaje (por ejemplo ```python, ```cpp, ```rust, ```go, ```html, ```css, ```js, ```sql, ```markdown) para que el usuario pueda inyectarlo directamente en el editor con un toque desde su iPad. Al proponer cambios multi-archivo o crear nuevos archivos, identificá cada bloque indicando la ruta (por ejemplo ```css:styles.css o ```html:index.html o con un comentario inicial // file: src/app.js) para que Studio IDE pueda aplicarlos en lote automáticamente."
+      "Respondé en español claro, directo y técnico.",
+      "REGLAS DE USO DEL CONTEXTO:",
+      "- La estructura del proyecto, la carpeta actual, la correlatividad entre archivos y los archivos adjuntos abajo son CONTEXTO PASIVO DE REFERENCIA.",
+      "- Si el usuario solo saluda (por ejemplo \"hola\", \"buenas\", \"qué tal\", \"gracias\") o hace una pregunta general o conceptual no relacionada con el archivo activo ni con el proyecto (por ejemplo \"¿cómo funciona printf?\", dudas generales de sintaxis, teoría o temas externos), respondé ÚNICAMENTE ese saludo o pregunta de forma breve, clara y natural. NO menciones, resumas, analices ni reenvíes el archivo activo ni el proyecto, y NO ofrezcas modificar código que no te pidieron tocar.",
+      "- Usá el archivo activo, el proyecto y los archivos relacionados solo cuando la consulta se refiera a este código, a este proyecto, a errores/mejoras sobre él, o mediante comandos como /fix, /explain, /test o @archivo.",
+      "- Cuando la consulta SÍ trate sobre el proyecto o archivo activo, aprovechá la estructura de carpetas y la correlatividad entre archivos para mantener coherencia entre módulos, estilos, HTML o cabeceras, y evitá repetir código sin cambios innecesariamente.",
+      "Cuando propongas código, encerralo siempre en bloques Markdown con su lenguaje (por ejemplo ```python, ```cpp, ```rust, ```go, ```html, ```css, ```js, ```sql, ```markdown) para que el usuario pueda inyectarlo directamente en el editor con un toque desde su iPad. Al proponer cambios multi-archivo o crear nuevos archivos, identificá cada bloque indicando la ruta (por ejemplo ```css:styles.css o ```html:index.html o con un comentario inicial // file: src/app.js) para que Studio IDE pueda aplicarlos en lote automáticamente."
     ];
+
+    const attachedFiles = collectAttachedFiles(snapshot);
+    const attachedIdSet = new Set();
+    for (const { file } of attachedFiles) {
+      if (file?.id) attachedIdSet.add(file.id);
+      if (file?.path) attachedIdSet.add(file.path);
+    }
+
+    const analysis = analyzeProjectRelationships(snapshot, { excludeIds: attachedIdSet });
+    const projectSummary = buildProjectStructureSummary(snapshot, analysis);
+    const hasWorkspaceContext = Boolean(
+      projectSummary ||
+        snapshot?.activeFile ||
+        snapshot?.selection?.text ||
+        attachedFiles.length > 0 ||
+        analysis.relatedTextFiles.length > 0
+    );
+
+    if (hasWorkspaceContext) {
+      parts.push("\n=== CONTEXTO PASIVO DEL ESPACIO DE TRABAJO (solo referencia si la consulta lo requiere) ===");
+    }
+
+    if (projectSummary) {
+      parts.push(projectSummary);
+    }
 
     if (snapshot?.activeFile) {
       const safeActiveContent = truncateCodeContent(snapshot.activeFile.content, budget);
       const cursorLine = snapshot.selection?.cursorLine || 1;
       const activeFence = getSafeBacktickFence(safeActiveContent);
       const activeLang = sanitizePromptLabel(snapshot.activeFile.lang);
-      const activeName = sanitizePromptLabel(snapshot.activeFile.name);
+      const activeName = sanitizePromptLabel(
+        snapshot.activeFile.path || snapshot.activeFile.name || snapshot.activeFile.id
+      );
       parts.push(
         `\n--- ARCHIVO ACTIVO EN EL EDITOR: ${activeName} (${activeLang}, cursor en línea ${cursorLine}) ---\n${activeFence}${activeLang}\n${safeActiveContent}\n${activeFence}`
       );
@@ -334,7 +368,7 @@ export function createChatPromptContext({
       );
     }
 
-    for (const { file: extra, source } of collectAttachedFiles(snapshot)) {
+    for (const { file: extra, source } of attachedFiles) {
       const safeExtraContent = truncateCodeContent(extra.content, 6000);
       const extraFence = getSafeBacktickFence(safeExtraContent);
       const extraLang = sanitizePromptLabel(extra.lang);
@@ -345,14 +379,32 @@ export function createChatPromptContext({
       );
     }
 
+    if (analysis.relatedTextFiles.length > 0) {
+      const perFileMax = Math.max(800, Math.min(2500, Math.floor(budget * 0.25)));
+      let remainingRelatedBudget = Math.max(2000, Math.min(6000, Math.floor(budget * 0.5)));
+      for (const { file: rel, relation } of analysis.relatedTextFiles) {
+        if (remainingRelatedBudget < 200) break;
+        const sliceLimit = Math.min(perFileMax, remainingRelatedBudget);
+        const safeRelContent = truncateCodeContent(rel.content, sliceLimit);
+        remainingRelatedBudget -= safeRelContent.length;
+        const relFence = getSafeBacktickFence(safeRelContent);
+        const relLang = sanitizePromptLabel(rel.lang);
+        const relName = sanitizePromptLabel(rel.path || rel.name);
+        const relLabel = sanitizePromptLabel(relation);
+        parts.push(
+          `\n--- ARCHIVO RELACIONADO (${relLabel}): ${relName} (${relLang}) ---\n${relFence}${relLang}\n${safeRelContent}\n${relFence}`
+        );
+      }
+    }
+
     const thinkingSpeed = getAiThinkingSpeed();
     if (thinkingSpeed === "baja") {
       parts.push(
-        "\n--- PREFERENCIA DE PENSAMIENTO: RÁPIDO ---\nRespondé de forma directa, concisa y rápida, enfocándote en entregar el código necesario sin explicaciones teóricas extensas."
+        "\n--- PREFERENCIA DE PENSAMIENTO: RÁPIDO ---\nRespondé de forma directa, concisa y rápida, enfocándote en resolver la consulta puntual sin explicaciones teóricas extensas."
       );
     } else if (thinkingSpeed === "alta") {
       parts.push(
-        "\n--- PREFERENCIA DE PENSAMIENTO: PROFUNDO ---\nAnalizá exhaustivamente todos los casos límite, arquitectura, seguridad y rendimiento antes de proponer la solución óptima."
+        "\n--- PREFERENCIA DE PENSAMIENTO: PROFUNDO ---\nSolo cuando trabajes en código, arquitectura o depuración del proyecto, analizá exhaustivamente casos límite, arquitectura, seguridad y rendimiento antes de proponer la solución óptima. Para saludos o preguntas simples no relacionadas al proyecto, mantené una respuesta breve y natural."
       );
     }
 

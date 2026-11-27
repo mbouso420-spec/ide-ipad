@@ -581,11 +581,28 @@ async function initApp() {
         content: f.contentLoaded !== false ? (f.content ?? "") : ""
       }));
 
+    const allProjectEntries = filesOnly.map((f) => ({
+      id: f.id,
+      path: f.path,
+      isBinary: isBinaryFile(f),
+      lang: f.lang
+    }));
+
     return {
+      projectName: activeProject?.name || "",
+      projectKind: activeProject?.kind || "local",
+      githubRepo: activeProject?.github
+        ? {
+            owner: activeProject.github.owner || "",
+            repo: activeProject.github.repo || "",
+            branch: activeProject.github.branch || ""
+          }
+        : null,
       activeFile,
       selection: activeSelection,
       otherOpenFiles,
-      projectFiles
+      projectFiles,
+      allProjectEntries
     };
   };
 

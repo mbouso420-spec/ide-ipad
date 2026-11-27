@@ -328,9 +328,10 @@ describe("SettingsModal, Nuevos Lenguajes (Rust y Go) y Preferencias Extendidas"
     });
     modalConKey.open();
 
-    assert.ok(pctEl.textContent.includes("% disponible"));
-    assert.ok(detailEl.textContent.includes("tokens en uso"));
-    assert.ok(remainingEl.textContent.includes("tokens libres"));
+    assert.ok(pctEl.textContent.includes("conectados"));
+    assert.ok(pctEl.textContent.includes("Groq"));
+    assert.ok(detailEl.textContent.includes("tokens en contexto"));
+    assert.ok(remainingEl.textContent.includes("tokens de contexto libres"));
   });
 
   test("Pestaña Modelos: Renderiza proveedores activos y permite invocar onSelectProvider", () => {
