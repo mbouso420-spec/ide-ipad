@@ -717,6 +717,64 @@ button.chat-tools-toggle-btn:focus-visible {
   color: var(--color-accent-text);
 }
 
+.context-chip.is-preload-related {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-weight: 500;
+}
+
+.context-chip.is-preload-related:hover:not(:disabled) {
+  background: var(--color-selection);
+}
+
+.context-chip.is-preload-related:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.chat-ai-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding-block: var(--space-2xs);
+  padding-inline: var(--space-sm);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+  border-top: var(--rule-hair) solid var(--color-rule);
+  font-size: var(--text-xs);
+  flex-shrink: 0;
+}
+
+.chat-ai-undo-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-2);
+}
+
+.chat-ai-undo-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  flex-shrink: 0;
+}
+
+.chat-ai-undo-btn {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-weight: 500;
+}
+
+.chat-ai-undo-dismiss {
+  min-width: 24px;
+  padding-inline: 4px;
+  color: var(--color-muted);
+}
+
 .chat-extra-limit-warn {
   font-size: var(--text-xs);
   color: var(--color-warning);

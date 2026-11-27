@@ -790,7 +790,8 @@ async function initApp() {
     getGithub: () => github,
     reloadProjectEntries: () => projectLifecycle.reloadProjectEntries(),
     openOrFocusFile: (path) => projectLifecycle.openOrFocusFile(path),
-    renderWorkspaceView: () => projectLifecycle.renderWorkspaceView()
+    renderWorkspaceView: () => projectLifecycle.renderWorkspaceView(),
+    onAiApplyStateChange: () => chat?.notifyWorkspaceChanged?.()
   });
 
   chat = initChatController({
@@ -810,6 +811,8 @@ async function initApp() {
     onApplyWholeFile: aiApplyBridge.onApplyWholeFile,
     onApplyToFile: aiApplyBridge.onApplyToFile,
     onApplyMultiFile: aiApplyBridge.onApplyMultiFile,
+    getLastAiApplyInfo: aiApplyBridge.getLastAiApplyInfo,
+    onUndoLastAiApply: aiApplyBridge.undoLastAiApply,
     onConversationChange(history, projectId) {
       const targetId = projectId || activeProject.id;
       if (targetId === activeProject.id) {
@@ -966,6 +969,14 @@ async function initApp() {
   });
 
   keyboardRouter.registerGlobalShortcut("alt+shift+f", () => void projectLifecycle.formatActiveDocument());
+
+  window?.addEventListener?.(
+    "studio-pwa-before-reload",
+    () => {
+      void autosaveManager.flushPendingSaves();
+    },
+    appListenOpts
+  );
 
   btnUndo?.addEventListener("click", () => editor.triggerUndo(), appListenOpts);
   btnRedo?.addEventListener("click", () => editor.triggerRedo(), appListenOpts);

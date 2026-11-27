@@ -97,6 +97,8 @@ export const AI_PROVIDERS = {
     contextWindow: 1000000,
     freeQuota: "Cuota gratuita por proyecto (Google AI Studio)",
     resetCadence: "Límite por minuto (RPM/TPM) cada 60 s · cuota diaria (RPD) a medianoche PT",
+    consoleUrl: "https://aistudio.google.com/usage",
+    consoleLabel: "Google AI Studio",
     models: [
       { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Recomendado, cuota gratuita)", contextWindow: 1000000 },
       { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite (Rápido, cuota amplia)", contextWindow: 1000000 },
@@ -115,6 +117,8 @@ export const AI_PROVIDERS = {
     contextWindow: 128000,
     freeQuota: "30 req/min · Modelos abiertos de producción ultrarrápidos",
     resetCadence: "Tokens/min (TPM) cada 60 s · cuota diaria (RPD/TPD) cada 24 h (en vivo)",
+    consoleUrl: "https://console.groq.com/settings/limits",
+    consoleLabel: "Consola Groq",
     models: [
       { id: "openai/gpt-oss-120b", label: "OpenAI GPT-OSS 120B (Gratis y ultrarrápido)", contextWindow: 128000 },
       { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B Versatile (Potente y gratuito)", contextWindow: 128000 },
@@ -134,6 +138,8 @@ export const AI_PROVIDERS = {
     contextWindow: 16000,
     freeQuota: "20 req/min · Modelos :free rotativos sin tarjeta",
     resetCadence: "20 req/min · cuota diaria de modelos :free a las 00:00 UTC",
+    consoleUrl: "https://openrouter.ai/settings/keys",
+    consoleLabel: "Panel OpenRouter",
     models: [
       { id: "openrouter/free", label: "Auto-Router Gratis (Elige un modelo :free activo)", contextWindow: 16000 },
       { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "NVIDIA Nemotron 3 Ultra (:free)", contextWindow: 32000 },
@@ -153,6 +159,8 @@ export const AI_PROVIDERS = {
     contextWindow: 32000,
     freeQuota: "1 req/seg · Plan Experiment gratis",
     resetCadence: "1 req/seg · cuota mensual del plan Experiment",
+    consoleUrl: "https://console.mistral.ai/usage",
+    consoleLabel: "Consola Mistral",
     models: [
       { id: "codestral-latest", label: "Codestral (Especialista en código)", contextWindow: 32000 },
       { id: "devstral-small-latest", label: "Devstral Small (Agente de programación)", contextWindow: 32000 },

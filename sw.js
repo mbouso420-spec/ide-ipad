@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v39";
+const SHELL_CACHE = "studio-ide-shell-v40";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -569,6 +569,12 @@ self.addEventListener("activate", (event) => {
       await warmCoreCdnBundles().catch(() => undefined);
     })()
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event?.data?.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener("fetch", (event) => {

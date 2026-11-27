@@ -67,20 +67,28 @@ export function preventFocusSteal(buttons, listenOpts) {
 }
 
 /**
- * Registra el Service Worker PWA en producción (o lo desregistra en localhost sin opt-in).
+ * Registra el Service Worker PWA en producción (o lo desregistra en localhost sin opt-in)
+ * y muestra un banner no intrusivo para aplicar actualizaciones en un toque.
  */
 export function registerPwaServiceWorker() {
-  if (!("serviceWorker" in navigator)) return;
+  if (
+    typeof window === "undefined" ||
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    !navigator.serviceWorker
+  ) {
+    return;
+  }
 
   const isLocalDev =
-    window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    window.location?.hostname === "localhost" || window.location?.hostname === "127.0.0.1";
   const allowLocalSw =
     window.__STUDIO_ENABLE_SW__ === true ||
-    new URLSearchParams(window.location.search).get("sw") === "1";
+    new URLSearchParams(window.location?.search || "").get("sw") === "1";
 
   if (isLocalDev && !allowLocalSw) {
     navigator.serviceWorker
-      .getRegistrations()
+      .getRegistrations?.()
       .then((regs) => {
         for (const reg of regs) {
           reg.unregister().catch(() => {});
@@ -102,27 +110,131 @@ export function registerPwaServiceWorker() {
     return;
   }
 
-  if (window.location.protocol === "https:" || (isLocalDev && allowLocalSw)) {
+  if (window.location?.protocol === "https:" || (isLocalDev && allowLocalSw)) {
     const startRegistration = () => {
-      const hadController = Boolean(navigator.serviceWorker.controller);
+      const swContainer = navigator.serviceWorker;
+      if (!swContainer || typeof swContainer.register !== "function") return;
+
+      const hadController = Boolean(swContainer.controller);
       let swReloading = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (!hadController || swReloading) return;
-        swReloading = true;
-        window.location.reload();
-      });
-      navigator.serviceWorker
+      let updateRequested = false;
+      let activeWaitingWorker = null;
+
+      const showUpdateBanner = (waitingWorker) => {
+        if (!waitingWorker) return null;
+        activeWaitingWorker = waitingWorker;
+
+        if (
+          typeof document === "undefined" ||
+          !document.body ||
+          typeof document.createElement !== "function" ||
+          typeof document.body.appendChild !== "function"
+        ) {
+          return null;
+        }
+
+        const existing =
+          typeof document.getElementById === "function"
+            ? document.getElementById("pwa-update-banner")
+            : null;
+        if (existing) {
+          existing.hidden = false;
+          return existing;
+        }
+
+        const banner = document.createElement("div");
+        banner.id = "pwa-update-banner";
+        banner.className = "pwa-update-banner";
+        banner.setAttribute?.("role", "status");
+        banner.setAttribute?.("aria-live", "polite");
+
+        const messageEl = document.createElement("span");
+        messageEl.className = "pwa-update-banner-text";
+        messageEl.textContent = "Nueva versión disponible";
+
+        const updateBtn = document.createElement("button");
+        updateBtn.type = "button";
+        updateBtn.className = "pwa-update-banner-btn";
+        updateBtn.setAttribute?.("data-action", "update");
+        updateBtn.textContent = "Actualizar";
+        updateBtn.addEventListener?.("click", () => {
+          if (updateRequested) return;
+          updateRequested = true;
+          updateBtn.disabled = true;
+          try {
+            activeWaitingWorker?.postMessage?.({ type: "SKIP_WAITING" });
+          } catch {
+            // Ignorar si el worker ya no está disponible
+          }
+        });
+
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "pwa-update-banner-dismiss";
+        dismissBtn.setAttribute?.("data-action", "dismiss");
+        dismissBtn.setAttribute?.("aria-label", "Descartar aviso de actualización");
+        dismissBtn.textContent = "×";
+        dismissBtn.addEventListener?.("click", () => {
+          banner.hidden = true;
+          if (typeof banner.remove === "function") {
+            banner.remove();
+          }
+        });
+
+        banner.appendChild(messageEl);
+        banner.appendChild(updateBtn);
+        banner.appendChild(dismissBtn);
+        document.body.appendChild(banner);
+        return banner;
+      };
+
+      if (typeof swContainer.addEventListener === "function") {
+        swContainer.addEventListener("controllerchange", () => {
+          if ((!hadController && !updateRequested) || swReloading) return;
+          swReloading = true;
+          try {
+            if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+              window.dispatchEvent(new CustomEvent("studio-pwa-before-reload"));
+            }
+          } catch {
+            // Continuar con la recarga aunque falle algún listener
+          }
+          window.location?.reload?.();
+        });
+      }
+
+      swContainer
         .register("./sw.js")
         .then((reg) => {
+          if (!reg) return;
+          if (reg.waiting) {
+            showUpdateBanner(reg.waiting);
+          }
+          if (typeof reg.addEventListener === "function") {
+            reg.addEventListener("updatefound", () => {
+              const installing = reg.installing;
+              if (!installing || typeof installing.addEventListener !== "function") return;
+              installing.addEventListener("statechange", () => {
+                if (installing.state === "installed" && swContainer.controller) {
+                  showUpdateBanner(reg.waiting || installing);
+                }
+              });
+            });
+          }
+
           let lastUpdateCheckAt = Date.now();
-          reg.update().catch(() => {});
+          if (typeof reg.update === "function") {
+            reg.update().catch(() => {});
+          }
           if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
             document.addEventListener("visibilitychange", () => {
               if (document.hidden) return;
               const now = Date.now();
               if (now - lastUpdateCheckAt < SW_UPDATE_THROTTLE_MS) return;
               lastUpdateCheckAt = now;
-              reg.update().catch(() => {});
+              if (typeof reg.update === "function") {
+                reg.update().catch(() => {});
+              }
             });
           }
         })
@@ -130,9 +242,10 @@ export function registerPwaServiceWorker() {
           // Silencioso en entornos sin soporte de SW
         });
     };
-    if (document.readyState === "complete") {
+
+    if (typeof document === "undefined" || document.readyState === "complete") {
       startRegistration();
-    } else {
+    } else if (typeof window.addEventListener === "function") {
       window.addEventListener("load", startRegistration, { once: true });
     }
   }

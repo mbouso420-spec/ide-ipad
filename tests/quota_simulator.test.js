@@ -584,4 +584,65 @@ describe("Cuota en vivo, saneamiento AppSec y Modo Simulación", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  test("AI_PROVIDERS define consoleUrl HTTPS válido y consoleLabel en los 4 proveedores", () => {
+    const expected = {
+      gemini: { url: "https://aistudio.google.com/usage", label: "Google AI Studio" },
+      groq: { url: "https://console.groq.com/settings/limits", label: "Consola Groq" },
+      openrouter: { url: "https://openrouter.ai/settings/keys", label: "Panel OpenRouter" },
+      mistral: { url: "https://console.mistral.ai/usage", label: "Consola Mistral" }
+    };
+
+    const ids = Object.keys(AI_PROVIDERS);
+    assert.equal(ids.length, 4);
+    for (const id of ids) {
+      const p = AI_PROVIDERS[id];
+      assert.equal(typeof p.consoleUrl, "string");
+      assert.ok(p.consoleUrl.startsWith("https://"), `${id} debe usar consoleUrl HTTPS`);
+      assert.doesNotThrow(() => new URL(p.consoleUrl));
+      assert.equal(typeof p.consoleLabel, "string");
+      assert.ok(p.consoleLabel.trim().length > 0, `${id} debe definir consoleLabel`);
+      assert.equal(p.consoleUrl, expected[id].url);
+      assert.equal(p.consoleLabel, expected[id].label);
+    }
+  });
+
+  test("SettingsModal renderiza enlace seguro a consola oficial con target=_blank y rel=noopener noreferrer solo en proveedores conectados o simulados", () => {
+    // 1. Solo Gemini conectado -> solo aparece enlace de Google AI Studio
+    saveApiKey("gemini", TEST_GEMINI_KEY);
+    const dom = buildSettingsDom({ openModelsTab: true });
+    const modal = initSettingsModal({
+      editor: null,
+      getContextSnapshot: () => ({ activeFile: { content: "const a = 1;" }, otherOpenFiles: [] })
+    });
+    modal.open();
+
+    const html = dom.modelsList.innerHTML;
+    assert.ok(
+      html.includes(
+        '<a class="models-quota-console-link" href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">Ver en Google AI Studio ↗</a>'
+      ),
+      "Debe renderizar el enlace seguro para el proveedor conectado"
+    );
+    assert.equal(
+      html.includes("https://console.groq.com/settings/limits"),
+      false,
+      "No debe renderizar enlace de consola para proveedores sin API key"
+    );
+
+    // 2. Modo Simulación muestra los 4 enlaces con atributos seguros
+    dom.simToggleBtn.click();
+    const simHtml = dom.modelsList.innerHTML;
+    for (const p of Object.values(AI_PROVIDERS)) {
+      assert.ok(
+        simHtml.includes(
+          `<a class="models-quota-console-link" href="${p.consoleUrl}" target="_blank" rel="noopener noreferrer">Ver en ${p.consoleLabel} ↗</a>`
+        ),
+        `Falta enlace de consola simulado para ${p.id}`
+      );
+    }
+
+    modal.close();
+    modal.destroy();
+  });
 });

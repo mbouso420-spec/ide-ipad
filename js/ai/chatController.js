@@ -49,6 +49,8 @@ export function initChatController({
   onApplyWholeFile,
   onApplyToFile,
   onApplyMultiFile,
+  getLastAiApplyInfo,
+  onUndoLastAiApply,
   onConversationChange,
   onKeysImported,
   onOpenKeyVault,
@@ -91,6 +93,85 @@ export function initChatController({
   const listenerAbort = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = listenerAbort ? { signal: listenerAbort.signal } : undefined;
   const passiveListenOpts = listenerAbort ? { signal: listenerAbort.signal, passive: true } : { passive: true };
+
+  let undoBarEl = null;
+  let undoLabelEl = null;
+  let undoActionBtn = null;
+  let undoDismissedSignature = null;
+  let undoInFlight = false;
+
+  function syncUndoBar() {
+    if (!undoBarEl || !undoLabelEl) return;
+    const info = typeof getLastAiApplyInfo === "function" ? getLastAiApplyInfo() : null;
+    if (!info || !info.label) {
+      undoDismissedSignature = null;
+      undoBarEl.hidden = true;
+      return;
+    }
+    const sig = `${info.label}::${info.fileCount ?? 1}`;
+    if (undoDismissedSignature === sig) {
+      undoBarEl.hidden = true;
+      return;
+    }
+    undoLabelEl.textContent = `Cambio IA aplicado (${info.label})`;
+    undoBarEl.hidden = false;
+  }
+
+  if (composerForm && typeof document !== "undefined") {
+    undoBarEl = document.createElement("div");
+    undoBarEl.className = "chat-ai-undo-bar";
+    undoBarEl.hidden = true;
+
+    undoLabelEl = document.createElement("span");
+    undoLabelEl.className = "chat-ai-undo-label";
+
+    const actionsWrap = document.createElement("div");
+    actionsWrap.className = "chat-ai-undo-actions";
+
+    undoActionBtn = document.createElement("button");
+    undoActionBtn.type = "button";
+    undoActionBtn.className = "btn btn-xs chat-ai-undo-btn";
+    undoActionBtn.textContent = "Deshacer";
+    undoActionBtn.addEventListener("click", async () => {
+      if (undoInFlight || destroyed || typeof onUndoLastAiApply !== "function") return;
+      undoInFlight = true;
+      undoActionBtn.disabled = true;
+      try {
+        await onUndoLastAiApply();
+      } finally {
+        undoInFlight = false;
+        if (undoActionBtn) undoActionBtn.disabled = false;
+        if (!destroyed) syncUndoBar();
+      }
+    }, listenOpts);
+
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "btn btn-xs chat-ai-undo-dismiss";
+    dismissBtn.setAttribute("aria-label", "Ocultar barra de deshacer");
+    dismissBtn.title = "Ocultar";
+    dismissBtn.textContent = "×";
+    dismissBtn.addEventListener("click", () => {
+      const info = typeof getLastAiApplyInfo === "function" ? getLastAiApplyInfo() : null;
+      undoDismissedSignature = info ? `${info.label}::${info.fileCount ?? 1}` : "__dismissed__";
+      if (undoBarEl) undoBarEl.hidden = true;
+    }, listenOpts);
+
+    actionsWrap.appendChild(undoActionBtn);
+    actionsWrap.appendChild(dismissBtn);
+    undoBarEl.appendChild(undoLabelEl);
+    undoBarEl.appendChild(actionsWrap);
+
+    const parent = composerForm.parentElement;
+    if (parent && typeof parent.insertBefore === "function") {
+      parent.insertBefore(undoBarEl, composerForm);
+    } else if (parent && typeof parent.appendChild === "function") {
+      parent.appendChild(undoBarEl);
+    } else {
+      composerForm.appendChild(undoBarEl);
+    }
+    syncUndoBar();
+  }
 
   function getLightSnapshot() {
     if (typeof getTokenContextSnapshot === "function") {
@@ -528,6 +609,7 @@ export function initChatController({
     promptContext.renderExtraTabChips(snapshot);
     messageView.syncReplaceButtonsState(snapshot);
     promptContext.updateTokenEstimate(snapshot);
+    syncUndoBar();
     if (hadPendingDirty || activeStreams.has(conversationKey)) {
       activeStreams.get(conversationKey)?.flushNow?.();
     }
@@ -579,6 +661,7 @@ export function initChatController({
   return {
     notifyWorkspaceChanged() {
       if (destroyed) return;
+      syncUndoBar();
       if (!panelVisible) {
         workspaceDirty = true;
         return;
@@ -603,6 +686,8 @@ export function initChatController({
     setConversation(nextHistory, key = null) {
       if (destroyed) return;
       conversationKey = key;
+      undoDismissedSignature = null;
+      syncUndoBar();
       promptContext.clearMentions();
       promptContext.closeMentionPopover();
       messageView.resetSelectionCache();
@@ -642,6 +727,8 @@ export function initChatController({
         stream.controller.abort();
       }
       activeStreams.clear();
+      undoBarEl?.remove?.();
+      undoBarEl = null;
       messageView.destroy?.();
       settingsPanel.destroy();
       promptContext.destroy();

@@ -32,6 +32,8 @@ function getSafeBacktickFence(content) {
   return "`".repeat(maxRun + 1);
 }
 
+const MAX_PRELOAD_RELATED_PER_CLICK = 5;
+
 export function createChatPromptContext({
   extraTabsBar,
   promptInput,
@@ -54,6 +56,44 @@ export function createChatPromptContext({
 
   let attachmentLimitNotice = "";
   let attachmentNoticeTimer = 0;
+  let isPreloadingRelated = false;
+
+  function getUnloadedRelatedFiles(snapshot) {
+    if (!snapshot?.activeFile || typeof onResolveFileContent !== "function") {
+      return [];
+    }
+    const allProjectFiles = snapshot?.projectFiles || [];
+    if (allProjectFiles.length === 0) return [];
+
+    const activeId = snapshot.activeFile.id || null;
+    const byPath = new Map();
+    for (const file of allProjectFiles) {
+      if (!file || !file.id || file.id === activeId) continue;
+      if (file.isBinary || file.contentLoaded !== false) continue;
+      const key = String(file.path || file.id).replace(/^\/+/, "");
+      byPath.set(key, file);
+    }
+    if (byPath.size === 0) return [];
+
+    const analysis = analyzeProjectRelationships(snapshot);
+    const orderedPaths = [
+      ...(analysis.outgoing || []),
+      ...(analysis.paired || []),
+      ...(analysis.incoming || [])
+    ];
+    const seen = new Set();
+    const result = [];
+    for (const relPath of orderedPaths) {
+      const key = String(relPath || "").replace(/^\/+/, "");
+      if (!key || seen.has(key)) continue;
+      const match = byPath.get(key);
+      if (match) {
+        seen.add(key);
+        result.push(match);
+      }
+    }
+    return result;
+  }
 
   function getTotalAttachedCount() {
     const unique = new Set([...attachedTabIds, ...mentionedFileIds]);
@@ -218,7 +258,15 @@ export function createChatPromptContext({
       .map((id) => projectMap.get(id))
       .filter(Boolean);
 
-    if (otherOpenFiles.length === 0 && extraMentioned.length === 0 && !attachmentLimitNotice) {
+    const unloadedRelated = getUnloadedRelatedFiles(snapshot);
+    const preloadBatch = unloadedRelated.slice(0, MAX_PRELOAD_RELATED_PER_CLICK);
+
+    if (
+      otherOpenFiles.length === 0 &&
+      extraMentioned.length === 0 &&
+      preloadBatch.length === 0 &&
+      !attachmentLimitNotice
+    ) {
       extraTabsBar.hidden = true;
       return;
     }
@@ -226,7 +274,11 @@ export function createChatPromptContext({
     extraTabsBar.hidden = false;
     const totalCount = getTotalAttachedCount();
     const countLabel = totalCount > 0 ? ` (${totalCount}/${MAX_AI_ATTACHMENTS})` : "";
-    extraTabsBar.innerHTML = `<span class="chat-extra-label">Adjuntar${countLabel}:</span>`;
+    const barLabel =
+      otherOpenFiles.length > 0 || extraMentioned.length > 0
+        ? `Adjuntar${countLabel}:`
+        : "Contexto:";
+    extraTabsBar.innerHTML = `<span class="chat-extra-label">${escapeHtml(barLabel)}</span>`;
 
     for (const file of otherOpenFiles) {
       const attached = attachedTabIds.has(file.id) || mentionedFileIds.has(file.id);
@@ -261,6 +313,51 @@ export function createChatPromptContext({
         updateTokenEstimate();
       });
       extraTabsBar.appendChild(chip);
+    }
+
+    if (preloadBatch.length > 0) {
+      const preloadChip = document.createElement("button");
+      preloadChip.type = "button";
+      preloadChip.className = "context-chip is-preload-related";
+      preloadChip.disabled = isPreloadingRelated;
+      const count = preloadBatch.length;
+      const chipText = isPreloadingRelated
+        ? "Cargando relacionados..."
+        : count === 1
+          ? "Cargar 1 relacionado"
+          : `Cargar ${count} relacionados`;
+      preloadChip.title = `Precargar desde GitHub: ${preloadBatch.map((f) => f.path || f.id).join(", ")}`;
+      preloadChip.innerHTML = `${icon("cloudDownload")}<span>${escapeHtml(chipText)}</span>`;
+      preloadChip.addEventListener("click", async () => {
+        if (isPreloadingRelated || isDestroyed()) return;
+        isPreloadingRelated = true;
+        preloadChip.disabled = true;
+        const settled = await Promise.allSettled(
+          preloadBatch.map((f) => Promise.resolve().then(() => onResolveFileContent(f.id)))
+        );
+        isPreloadingRelated = false;
+        if (isDestroyed()) return;
+
+        const latestFiles = getContextSnapshot?.()?.projectFiles || [];
+        let loadedCount = 0;
+        for (let i = 0; i < preloadBatch.length; i += 1) {
+          const res = settled[i];
+          const target = preloadBatch[i];
+          const fresh = latestFiles.find((f) => f.id === target.id);
+          if (res.status === "fulfilled" && Boolean(res.value) && (!fresh || fresh.contentLoaded !== false)) {
+            loadedCount += 1;
+          }
+        }
+        updateTokenEstimate();
+        if (loadedCount === 1) {
+          showAttachmentNotice("1 archivo relacionado cargado");
+        } else if (loadedCount > 1) {
+          showAttachmentNotice(`${loadedCount} archivos relacionados cargados`);
+        } else {
+          showAttachmentNotice("No se pudieron cargar los archivos relacionados desde GitHub.");
+        }
+      });
+      extraTabsBar.appendChild(preloadChip);
     }
 
     if (attachmentLimitNotice) {

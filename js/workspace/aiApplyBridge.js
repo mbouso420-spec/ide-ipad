@@ -71,8 +71,96 @@ export function createAiApplyBridge({
   getGithub,
   reloadProjectEntries,
   openOrFocusFile,
-  renderWorkspaceView
+  renderWorkspaceView,
+  onAiApplyStateChange
 }) {
+  /** @type {{ projectId: string, label: string, files: Array<{ path: string, existed: boolean, content: string, isBinary: boolean, base64: string | null }> } | null} */
+  let lastAiApplySnapshot = null;
+
+  function setLastAiApplySnapshot(nextSnapshot) {
+    lastAiApplySnapshot = nextSnapshot;
+    onAiApplyStateChange?.();
+  }
+
+  function getLastAiApplyInfo() {
+    const activeProjectId = getActiveProject()?.id || null;
+    if (!lastAiApplySnapshot || !activeProjectId || lastAiApplySnapshot.projectId !== activeProjectId) {
+      return null;
+    }
+    return {
+      label: lastAiApplySnapshot.label,
+      fileCount: lastAiApplySnapshot.files.length
+    };
+  }
+
+  async function undoLastAiApply() {
+    const activeProjectId = getActiveProject()?.id || null;
+    if (!lastAiApplySnapshot || !activeProjectId || lastAiApplySnapshot.projectId !== activeProjectId) {
+      return false;
+    }
+    const snapshot = lastAiApplySnapshot;
+    setLastAiApplySnapshot(null);
+
+    await autosaveManager.flushPendingSaves();
+    if (getActiveProject()?.id !== snapshot.projectId) {
+      return false;
+    }
+
+    const splitController = getSplitController?.();
+    const explorer = getExplorer?.();
+    const github = getGithub?.();
+    const restoredPaths = new Set();
+
+    for (const entry of snapshot.files) {
+      const norm = normalizePath(entry.path);
+      if (!norm) continue;
+      restoredPaths.add(norm);
+      autosaveManager.clearTimersForProject?.(snapshot.projectId, (p) => normalizePath(p) === norm);
+
+      if (entry.existed) {
+        await upsertEntry(snapshot.projectId, norm, {
+          isFolder: false,
+          content: entry.content ?? "",
+          isBinary: Boolean(entry.isBinary),
+          base64: entry.base64 ?? null,
+          allowOverwrite: true
+        });
+        const existingInMem = getFilesOnly().find((f) => normalizePath(f.path) === norm);
+        if (existingInMem) {
+          existingInMem.content = entry.content ?? "";
+          existingInMem.isBinary = Boolean(entry.isBinary);
+          existingInMem.base64 = entry.base64 ?? null;
+          existingInMem.contentLoaded = true;
+        }
+        editor?.dropFileState?.(existingInMem?.id || norm);
+        splitController?.syncOrDropPath?.(existingInMem?.id || norm, entry.content ?? "", { markDirty: false });
+      } else {
+        await deleteProjectEntry(snapshot.projectId, norm, false);
+        const existingInMem = getFilesOnly().find((f) => normalizePath(f.path) === norm);
+        editor?.dropFileState?.(existingInMem?.id || norm);
+        splitController?.dropFileState?.(existingInMem?.id || norm);
+      }
+    }
+
+    await reloadProjectEntries?.();
+    if (getActiveProject()?.id !== snapshot.projectId) {
+      return false;
+    }
+
+    const currentActiveId = getActiveFileId?.();
+    const freshActive = currentActiveId
+      ? getFilesOnly().find((f) => f.id === currentActiveId)
+      : null;
+
+    if (freshActive && restoredPaths.has(normalizePath(freshActive.path))) {
+      await openOrFocusFile?.(freshActive.id);
+    }
+    renderWorkspaceView?.();
+    tabManager?.renderTabs?.();
+    explorer?.setAutosaveStatus?.("Cambio IA deshecho");
+    await github?.refreshTopbarBadge?.();
+    return true;
+  }
   async function ensureAnOpenFile(preferredLang = "") {
     if (getActiveFileId()) return;
     const filesOnly = getFilesOnly();
@@ -161,6 +249,21 @@ export function createAiApplyBridge({
       newCode: smart.text,
       onConfirm() {
         if (getActiveProject()?.id !== sourceProjectId || getActiveFileId() !== targetFileId) return;
+        const currentFile = getFilesOnly().find((f) => f.id === targetFileId) || activeFile;
+        const normPath = normalizePath(currentFile.path || activeFile.path);
+        setLastAiApplySnapshot({
+          projectId: sourceProjectId,
+          label: currentFile.shortName || activeFile.shortName || normPath,
+          files: [
+            {
+              path: normPath,
+              existed: true,
+              content: currentFile.content ?? "",
+              isBinary: false,
+              base64: null
+            }
+          ]
+        });
         editor.replaceEntireDocument(smart.text);
         layout.closeRightOnCompactAction();
       }
@@ -181,13 +284,28 @@ export function createAiApplyBridge({
     await autosaveManager.flushPendingSaves();
     if (getActiveProject()?.id !== sourceProjectId) return false;
     let targetFile = getFilesOnly().find((f) => normalizePath(f.path) === norm);
+    let capturedSnapshot = null;
     if (!targetFile) {
+      capturedSnapshot = {
+        projectId: sourceProjectId,
+        label: norm.split("/").pop() || norm,
+        files: [
+          {
+            path: norm,
+            existed: false,
+            content: "",
+            isBinary: false,
+            base64: null
+          }
+        ]
+      };
       await upsertEntry(sourceProjectId, norm, {
         content: code,
         isFolder: false,
         allowOverwrite: true
       });
       if (getActiveProject()?.id !== sourceProjectId) return false;
+      setLastAiApplySnapshot(capturedSnapshot);
       await reloadProjectEntries();
       if (getActiveProject()?.id !== sourceProjectId) return false;
       targetFile = getFilesOnly().find((f) => normalizePath(f.path) === norm);
@@ -201,7 +319,21 @@ export function createAiApplyBridge({
       if (getActiveProject()?.id !== sourceProjectId) return false;
       const freshTarget = getFilesOnly().find((f) => f.id === targetFile.id);
       if (!freshTarget || isBinaryFile(freshTarget)) return false;
+      capturedSnapshot = {
+        projectId: sourceProjectId,
+        label: freshTarget.shortName || norm.split("/").pop() || norm,
+        files: [
+          {
+            path: normalizePath(freshTarget.path),
+            existed: true,
+            content: freshTarget.content ?? "",
+            isBinary: Boolean(freshTarget.isBinary),
+            base64: freshTarget.base64 ?? null
+          }
+        ]
+      };
       if (getActiveFileId() === freshTarget.id && freshTarget.contentLoaded !== false) {
+        setLastAiApplySnapshot(capturedSnapshot);
         editor.replaceEntireDocument(code);
         splitController?.replaceIfActive(freshTarget.id, code);
         freshTarget.content = code;
@@ -212,6 +344,7 @@ export function createAiApplyBridge({
         freshTarget.contentLoaded = true;
         await updateFileContent(sourceProjectId, freshTarget.path, code);
         if (getActiveProject()?.id !== sourceProjectId) return false;
+        setLastAiApplySnapshot(capturedSnapshot);
         editor.dropFileState(freshTarget.id);
         splitController?.syncOrDropPath(freshTarget.id, code, { markDirty: false });
         tabManager.renderTabs();
@@ -298,6 +431,7 @@ export function createAiApplyBridge({
             }
             let firstValidNorm = null;
             let appliedCount = 0;
+            const appliedSnapshotFiles = [];
             for (const item of selectedItems) {
               if (getActiveProject()?.id !== sourceProjectId) {
                 throw new Error("El proyecto cambió durante la aplicación multiarchivo.");
@@ -311,6 +445,13 @@ export function createAiApplyBridge({
                 const prevContent = existing.content ?? "";
                 await updateFileContent(sourceProjectId, norm, item.newCode);
                 rollbackLog.push({ kind: "update", path: norm, existingId: existing.id, prevContent });
+                appliedSnapshotFiles.push({
+                  path: norm,
+                  existed: true,
+                  content: prevContent,
+                  isBinary: Boolean(existing.isBinary),
+                  base64: existing.base64 ?? null
+                });
                 existing.content = item.newCode;
                 existing.contentLoaded = true;
                 if (getActiveProject()?.id !== sourceProjectId) {
@@ -330,6 +471,13 @@ export function createAiApplyBridge({
                   allowOverwrite: true
                 });
                 rollbackLog.push({ kind: "create", path: norm });
+                appliedSnapshotFiles.push({
+                  path: norm,
+                  existed: false,
+                  content: "",
+                  isBinary: false,
+                  base64: null
+                });
                 if (getActiveProject()?.id !== sourceProjectId) {
                   throw new Error("El proyecto cambió durante la aplicación multiarchivo.");
                 }
@@ -351,6 +499,17 @@ export function createAiApplyBridge({
             }
             tabManager.renderTabs();
             await github.refreshTopbarBadge();
+            if (appliedCount > 0) {
+              const label =
+                appliedCount === 1
+                  ? (appliedSnapshotFiles[0].path.split("/").pop() || appliedSnapshotFiles[0].path)
+                  : `${appliedCount} archivos`;
+              setLastAiApplySnapshot({
+                projectId: sourceProjectId,
+                label,
+                files: appliedSnapshotFiles
+              });
+            }
             layout.closeRightOnCompactAction();
             resolve(appliedCount > 0 ? appliedCount : false);
           } catch {
@@ -392,6 +551,8 @@ export function createAiApplyBridge({
     onReplaceSelection,
     onApplyWholeFile,
     onApplyToFile,
-    onApplyMultiFile
+    onApplyMultiFile,
+    getLastAiApplyInfo,
+    undoLastAiApply
   };
 }

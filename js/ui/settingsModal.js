@@ -883,12 +883,21 @@ export function initSettingsModal({
               <div class="models-quota-bar-fill" style="--quota-val: ${quotaInfo.pct};" data-quota-state="${escapeHtml(quotaInfo.state)}"></div>
             </div>`
               : "";
-            const usageHtml = localUsage
-              ? `
-            <div class="models-quota-usage" data-local-usage-el="${escapeHtml(p.id)}">
-              <span>Uso en este dispositivo (${escapeHtml(localUsage.periodLabel)}): ${localUsage.requests.toLocaleString()} ${localUsage.requests === 1 ? "consulta" : "consultas"} · ${localUsage.tokens.toLocaleString()} tokens</span>
-            </div>`
+            const safeConsoleUrl =
+              typeof p.consoleUrl === "string" && p.consoleUrl.startsWith("https://")
+                ? p.consoleUrl
+                : "";
+            const consoleLinkHtml = safeConsoleUrl
+              ? `<a class="models-quota-console-link" href="${escapeHtml(safeConsoleUrl)}" target="_blank" rel="noopener noreferrer">Ver en ${escapeHtml(p.consoleLabel || p.name)} ↗</a>`
               : "";
+            const usageHtml =
+              localUsage || consoleLinkHtml
+                ? `
+            <div class="models-quota-usage"${localUsage ? ` data-local-usage-el="${escapeHtml(p.id)}"` : ""}>
+              ${localUsage ? `<span>Uso en este dispositivo (${escapeHtml(localUsage.periodLabel)}): ${localUsage.requests.toLocaleString()} ${localUsage.requests === 1 ? "consulta" : "consultas"} · ${localUsage.tokens.toLocaleString()} tokens</span>` : ""}
+              ${consoleLinkHtml}
+            </div>`
+                : "";
             quotaHtml = `
           <div class="models-provider-quota" data-quota-state="${escapeHtml(quotaInfo.state)}" data-quota-provider="${escapeHtml(p.id)}">
             <div class="models-quota-row">
