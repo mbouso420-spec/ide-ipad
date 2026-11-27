@@ -1144,6 +1144,22 @@
             </div>
 
             <div class="setting-info-block">
+              <span class="setting-info-title">Actualizaciones de la app (PWA)</span>
+              <span class="setting-info-desc">
+                Si usás Studio IDE como app en la pantalla de inicio del iPad, podés buscar nuevas versiones o recargar sin perder tus cambios.
+              </span>
+              <div class="field-row">
+                <button type="button" id="btn-pwa-check-update" class="btn btn-secondary btn-sm">
+                  Buscar actualizaciones
+                </button>
+                <button type="button" id="btn-pwa-reload-app" class="btn btn-ghost btn-sm">
+                  Recargar app
+                </button>
+              </div>
+              <p id="pwa-update-status" class="gh-status-msg" role="status" hidden></p>
+            </div>
+
+            <div class="setting-info-block">
               <span class="setting-info-title">Portabilidad cifrada de credenciales (AES-GCM 256)</span>
               <span class="setting-info-desc">
                 Exportá o restaurá tus API keys de IA y token de GitHub en un archivo cifrado con contraseña maestra (PBKDF2 + AES-GCM).

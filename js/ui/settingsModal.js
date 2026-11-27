@@ -5,6 +5,7 @@ import { escapeHtml, downloadBlob } from "../utils/dom.js";
 import { readStoredValue, saveStoredValue, removeStoredValue } from "../utils/storage.js";
 import { estimateTokens } from "../ai/markdownRenderer.js";
 import { THEME_STORAGE_KEY, THEME_CATALOG, applyTheme, normalizeThemeId } from "./themeManager.js";
+import { checkForPwaUpdate, reloadPwaApp } from "../workspace/pwaBootstrap.js";
 import {
   LEGACY_MIN_PASSPHRASE_LENGTH,
   MIN_PASSPHRASE_LENGTH,
@@ -295,6 +296,9 @@ export function initSettingsModal({
   const simToggleBtn = document.getElementById("btn-models-sim-toggle");
   const simBarEl = document.getElementById("models-sim-bar");
   const quotaTextEl = document.getElementById("setting-quota-text");
+  const btnPwaCheckUpdate = document.getElementById("btn-pwa-check-update");
+  const btnPwaReloadApp = document.getElementById("btn-pwa-reload-app");
+  const pwaUpdateStatusEl = document.getElementById("pwa-update-status");
   const vaultPassphraseInput = document.getElementById("vault-passphrase-input");
   const btnExportVault = document.getElementById("btn-export-keys-encrypted");
   const btnImportVault = document.getElementById("btn-import-keys-encrypted");
@@ -1297,6 +1301,32 @@ export function initSettingsModal({
   selectAutosave?.addEventListener("change", (e) => {
     const val = (e?.target ? e.target.value : selectAutosave?.value) || "240";
     saveStoredValue("studio_autosave_delay", val);
+  }, listenOpts);
+
+  btnPwaCheckUpdate?.addEventListener("click", async () => {
+    btnPwaCheckUpdate.disabled = true;
+    if (pwaUpdateStatusEl) {
+      pwaUpdateStatusEl.hidden = false;
+      pwaUpdateStatusEl.className = "gh-status-msg";
+      pwaUpdateStatusEl.textContent = "Buscando actualizaciones…";
+    }
+    try {
+      const res = await checkForPwaUpdate();
+      if (pwaUpdateStatusEl) {
+        pwaUpdateStatusEl.hidden = false;
+        pwaUpdateStatusEl.textContent = res.message;
+        pwaUpdateStatusEl.className =
+          res.status === "update-available" || res.status === "up-to-date"
+            ? "gh-status-msg is-ok"
+            : "gh-status-msg";
+      }
+    } finally {
+      btnPwaCheckUpdate.disabled = false;
+    }
+  }, listenOpts);
+
+  btnPwaReloadApp?.addEventListener("click", () => {
+    reloadPwaApp();
   }, listenOpts);
 
   function setVaultStatus(message, type = "neutral") {

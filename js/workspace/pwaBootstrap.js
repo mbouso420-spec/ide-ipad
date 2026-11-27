@@ -3,6 +3,63 @@ import { THEME_STORAGE_KEY, applyTheme, normalizeThemeId } from "../ui/themeMana
 export { THEME_STORAGE_KEY };
 
 const SW_UPDATE_THROTTLE_MS = 60_000;
+let activeShowUpdateBanner = null;
+let activeSwRegistration = null;
+
+/**
+ * Emite el evento de guardado previo y recarga la aplicación (útil en modo PWA de pantalla de inicio en iPad).
+ */
+export function reloadPwaApp() {
+  if (typeof window === "undefined") return;
+  try {
+    if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent("studio-pwa-before-reload"));
+    }
+  } catch {
+    // Continuar con la recarga aunque falle algún listener
+  }
+  window.location?.reload?.();
+}
+
+/**
+ * Busca manualmente actualizaciones del Service Worker PWA y muestra el banner si hay una nueva versión.
+ * @returns {Promise<{ status: "update-available" | "downloading" | "up-to-date" | "unsupported", message: string }>}
+ */
+export async function checkForPwaUpdate() {
+  if (
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    !navigator.serviceWorker
+  ) {
+    return { status: "unsupported", message: "Las actualizaciones automáticas solo funcionan en HTTPS." };
+  }
+  try {
+    const swContainer = navigator.serviceWorker;
+    const reg =
+      activeSwRegistration ||
+      (typeof swContainer.getRegistration === "function" ? await swContainer.getRegistration() : null);
+    if (!reg) {
+      return { status: "unsupported", message: "No hay Service Worker activo en esta sesión." };
+    }
+    if (reg.waiting) {
+      activeShowUpdateBanner?.(reg.waiting);
+      return { status: "update-available", message: "Nueva versión lista: tocá Actualizar en el aviso inferior." };
+    }
+    if (typeof reg.update === "function") {
+      await reg.update();
+    }
+    if (reg.waiting) {
+      activeShowUpdateBanner?.(reg.waiting);
+      return { status: "update-available", message: "Nueva versión lista: tocá Actualizar en el aviso inferior." };
+    }
+    if (reg.installing) {
+      return { status: "downloading", message: "Descargando nueva versión… aparecerá el aviso en unos segundos." };
+    }
+    return { status: "up-to-date", message: "Ya estás usando la última versión disponible." };
+  } catch {
+    return { status: "unsupported", message: "No se pudo comprobar actualizaciones (revisá tu conexión)." };
+  }
+}
 
 /**
  * Aplica el tema visual guardado al cargar la aplicación y sincroniza el selector de ajustes.
@@ -187,6 +244,7 @@ export function registerPwaServiceWorker() {
         document.body.appendChild(banner);
         return banner;
       };
+      activeShowUpdateBanner = showUpdateBanner;
 
       if (typeof swContainer.addEventListener === "function") {
         swContainer.addEventListener("controllerchange", () => {
@@ -207,6 +265,7 @@ export function registerPwaServiceWorker() {
         .register("./sw.js")
         .then((reg) => {
           if (!reg) return;
+          activeSwRegistration = reg;
           if (reg.waiting) {
             showUpdateBanner(reg.waiting);
           }
