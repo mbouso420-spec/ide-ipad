@@ -6,7 +6,9 @@ import {
   downloadBatchBlobs,
   downloadRepoFiles,
   fetchBranchHeadSha,
+  fetchCommitDetail,
   fetchGithubUser,
+  fetchRepoCommits,
   fetchRepoTreeIndex,
   fetchRepositoryBranches,
   fetchSingleRepoBlob,
@@ -33,6 +35,7 @@ import {
   migrateGithubProjectBranch
 } from "../storage/workspaceDb.js";
 import { classifyRemotePullChanges, buildRemotePullPlan } from "./githubMerge.js";
+import { initGithubHistoryPanel } from "./githubHistoryPanel.js";
 import { initGithubLocalBackupPanel, setGithubStatus as setStatus } from "./githubLocalBackupPanel.js";
 import { syncCredentialsBackup } from "../ai/providers.js";
 import {
@@ -101,6 +104,11 @@ export function initGithubController({
   const conflictApplyBtn = document.getElementById("btn-gh-conflict-apply");
   const conflictViewBtn = document.getElementById("btn-gh-conflict-view");
   const conflictForceBtn = document.getElementById("btn-gh-conflict-force");
+
+  const historySectionEl = document.getElementById("gh-history-section");
+  const historyListEl = document.getElementById("gh-history-list");
+  const historyStatusEl = document.getElementById("gh-history-status");
+  const historyRefreshBtn = document.getElementById("btn-gh-history-refresh");
 
   const tokenWarning = document.getElementById("explorer-token-warning");
   const tokenWarningText = document.getElementById("explorer-token-warning-text");
@@ -232,6 +240,19 @@ export function initGithubController({
     onRefreshSyncPanel: () => refreshSyncPanel()
   });
 
+  const historyPanel = initGithubHistoryPanel({
+    getActiveProject,
+    getGithubToken,
+    fetchRepoCommits,
+    fetchCommitDetail,
+    sectionEl: historySectionEl,
+    listEl: historyListEl,
+    statusEl: historyStatusEl,
+    refreshBtn: historyRefreshBtn,
+    listenOpts
+  });
+  let renderedHistoryRepoKey = "";
+
   function hidePublishRepoBox() {
     localBackupPanel.hidePublishRepoBox();
   }
@@ -255,6 +276,7 @@ export function initGithubController({
     resetOpenConfirm();
     hideConflictBox();
     hidePublishRepoBox();
+    historyPanel.reset();
   }
 
   function syncTokenPlaceholder(storedToken) {
@@ -629,6 +651,7 @@ export function initGithubController({
         });
       }
       hideConflictBox();
+      historyPanel.reset();
       isPulling = false;
       await onProjectClonedOrSynced(updated.id);
       await refreshSyncPanel();
@@ -819,6 +842,7 @@ export function initGithubController({
         }
       }
       if (commitMsgInput) commitMsgInput.value = "";
+      historyPanel.reset();
       isPushing = false;
       await onProjectClonedOrSynced(project.id);
       await refreshSyncPanel();
@@ -1351,6 +1375,7 @@ export function initGithubController({
         if (newBranchInput) newBranchInput.value = "";
       }
       hideConflictBox();
+      historyPanel.reset();
       isSwitchingBranch = false;
       await onProjectClonedOrSynced?.(migrated.id);
       if (branchStatusEl) {
@@ -1416,6 +1441,7 @@ export function initGithubController({
               })
             ))();
       hideConflictBox();
+      historyPanel.reset();
       isSwitchingBranch = false;
       await onProjectClonedOrSynced?.(updated.id);
       await refreshSyncPanel();
@@ -1496,9 +1522,17 @@ export function initGithubController({
     const project = getActiveProject();
     if (!project || project.kind !== "github" || !project.github) {
       if (syncSection) syncSection.hidden = true;
+      renderedHistoryRepoKey = "";
+      historyPanel.reset();
       localBackupPanel.setSectionVisible(true, project);
       await refreshTopbarBadge();
       return;
+    }
+
+    const nextHistoryRepoKey = `${project.github.owner}/${project.github.repo}@${project.github.branch || ""}`;
+    if (nextHistoryRepoKey !== renderedHistoryRepoKey) {
+      renderedHistoryRepoKey = nextHistoryRepoKey;
+      historyPanel.reset();
     }
 
     localBackupPanel.setSectionVisible(false);
@@ -1852,6 +1886,7 @@ export function initGithubController({
       lockoutUiTimer = 0;
       reconnectFocusTimer = 0;
       localBackupPanel?.destroy?.();
+      historyPanel?.destroy?.();
       listenerController?.abort();
     }
   };

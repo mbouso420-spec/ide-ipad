@@ -1728,3 +1728,137 @@ export async function createGitBlob({ token, owner, repo, content, encoding = "u
   const res = await ghClient.request("POST /repos/{owner}/{repo}/git/blobs", payload);
   return res?.sha || res?.data?.sha || "";
 }
+
+const VALID_COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
+const MAX_COMMIT_DETAIL_FILES = 100;
+
+function clampCommitsPerPage(perPage) {
+  if (perPage === undefined || perPage === null || perPage === "") return 15;
+  const num = Number(perPage);
+  if (!Number.isFinite(num)) return 15;
+  return Math.max(1, Math.min(50, Math.trunc(num)));
+}
+
+function toSafeGithubHtmlUrl(rawUrl) {
+  if (typeof rawUrl !== "string") return "";
+  const trimmed = rawUrl.trim();
+  return trimmed.startsWith("https://github.com/") ? trimmed : "";
+}
+
+function mapGithubCommitSummary(rawCommit, fallbackSha = "") {
+  const sha =
+    typeof rawCommit?.sha === "string" && rawCommit.sha.trim()
+      ? rawCommit.sha.trim()
+      : fallbackSha;
+  const fullMessage = typeof rawCommit?.commit?.message === "string" ? rawCommit.commit.message : "";
+  const message = fullMessage.split(/\r?\n/)[0].trim();
+  const author = String(
+    rawCommit?.commit?.author?.name ||
+      rawCommit?.author?.login ||
+      rawCommit?.commit?.committer?.name ||
+      ""
+  ).trim();
+  const date =
+    typeof rawCommit?.commit?.author?.date === "string"
+      ? rawCommit.commit.author.date
+      : typeof rawCommit?.commit?.committer?.date === "string"
+        ? rawCommit.commit.committer.date
+        : "";
+  const htmlUrl = toSafeGithubHtmlUrl(rawCommit?.html_url);
+  return {
+    sha,
+    shortSha: sha.slice(0, 7),
+    message,
+    fullMessage,
+    author,
+    date,
+    htmlUrl
+  };
+}
+
+/**
+ * Obtiene los commits recientes de un repositorio de GitHub (GET /repos/{owner}/{repo}/commits).
+ * @param {{ token?: string, owner: string, repo: string, branch?: string, perPage?: number, signal?: AbortSignal | null }} options
+ */
+export async function fetchRepoCommits({ token = "", owner, repo, branch = "", perPage = 15, signal = null } = {}) {
+  if (!isValidGithubRepoSegment(owner) || !isValidGithubRepoSegment(repo)) {
+    throw new Error("Identificador de propietario o repositorio de GitHub inválido.");
+  }
+  const safePerPage = clampCommitsPerPage(perPage);
+  const normalizedToken = typeof token === "string" ? token.trim() : "";
+  const cleanBranch = typeof branch === "string" ? branch.trim() : "";
+
+  const client = await createGithubClient(normalizedToken, { requireToken: false });
+  const params = {
+    owner,
+    repo,
+    per_page: safePerPage
+  };
+  if (cleanBranch) {
+    params.sha = cleanBranch;
+  }
+  if (signal) {
+    params.signal = signal;
+  }
+
+  const data = await client.request("GET /repos/{owner}/{repo}/commits", params);
+  if (!Array.isArray(data)) {
+    return [];
+  }
+  return data
+    .filter((item) => item && typeof item === "object")
+    .map((item) => mapGithubCommitSummary(item));
+}
+
+/**
+ * Obtiene el detalle de un commit específico de GitHub (GET /repos/{owner}/{repo}/commits/{sha}).
+ * @param {{ token?: string, owner: string, repo: string, sha: string, signal?: AbortSignal | null }} options
+ */
+export async function fetchCommitDetail({ token = "", owner, repo, sha, signal = null } = {}) {
+  if (!isValidGithubRepoSegment(owner) || !isValidGithubRepoSegment(repo)) {
+    throw new Error("Identificador de propietario o repositorio de GitHub inválido.");
+  }
+  if (typeof sha !== "string" || !VALID_COMMIT_SHA_RE.test(sha)) {
+    throw new Error("SHA de commit de GitHub inválido.");
+  }
+
+  const normalizedToken = typeof token === "string" ? token.trim() : "";
+  const client = await createGithubClient(normalizedToken, { requireToken: false });
+  const params = { owner, repo, sha };
+  if (signal) {
+    params.signal = signal;
+  }
+
+  const data = await client.request("GET /repos/{owner}/{repo}/commits/{sha}", params);
+  const summary = mapGithubCommitSummary(data, sha);
+  const rawStats = data?.stats && typeof data.stats === "object" ? data.stats : {};
+  const additions = Number.isFinite(Number(rawStats.additions))
+    ? Math.max(0, Math.trunc(Number(rawStats.additions)))
+    : 0;
+  const deletions = Number.isFinite(Number(rawStats.deletions))
+    ? Math.max(0, Math.trunc(Number(rawStats.deletions)))
+    : 0;
+  const total = Number.isFinite(Number(rawStats.total))
+    ? Math.max(0, Math.trunc(Number(rawStats.total)))
+    : additions + deletions;
+
+  const rawFiles = Array.isArray(data?.files) ? data.files.slice(0, MAX_COMMIT_DETAIL_FILES) : [];
+  const files = rawFiles
+    .filter((file) => file && typeof file === "object")
+    .map((file) => ({
+      filename: typeof file.filename === "string" ? file.filename : "",
+      status: typeof file.status === "string" ? file.status : "modified",
+      additions: Number.isFinite(Number(file.additions))
+        ? Math.max(0, Math.trunc(Number(file.additions)))
+        : 0,
+      deletions: Number.isFinite(Number(file.deletions))
+        ? Math.max(0, Math.trunc(Number(file.deletions)))
+        : 0
+    }));
+
+  return {
+    ...summary,
+    stats: { additions, deletions, total },
+    files
+  };
+}

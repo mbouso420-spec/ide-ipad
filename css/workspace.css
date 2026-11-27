@@ -459,6 +459,254 @@
   font-weight: 600;
 }
 
+/* Historial de commits recientes dentro del diálogo de GitHub */
+.gh-history-section {
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  overflow: hidden;
+}
+
+.gh-history-summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height, 36px);
+  padding-block: var(--space-2xs);
+  padding-inline: var(--space-sm);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-ink);
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.gh-history-summary:hover {
+  background: var(--color-paper-3, var(--color-paper));
+}
+
+.gh-history-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm) var(--space-sm);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+
+.gh-history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.gh-history-toolbar .gh-status-msg {
+  flex: 1;
+  min-width: 140px;
+}
+
+.gh-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.gh-history-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding: var(--space-xs);
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-size: var(--text-xs);
+}
+
+.gh-history-empty {
+  color: var(--color-muted);
+}
+
+.gh-history-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.gh-history-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gh-history-top {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.gh-history-sha {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.gh-history-msg {
+  min-width: 0;
+  color: var(--color-ink);
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.gh-history-meta {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.gh-history-toggle-btn {
+  flex-shrink: 0;
+  min-height: var(--control-height-sm, 32px);
+  padding-inline: var(--space-xs);
+}
+
+.gh-history-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  padding-top: var(--space-2xs);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+
+.gh-history-detail[hidden] {
+  display: none;
+}
+
+.gh-history-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+
+.gh-history-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  font-size: var(--text-xs);
+}
+
+.gh-history-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding-inline: var(--space-2xs);
+  color: var(--color-accent-text);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.gh-history-link:hover {
+  text-decoration: underline;
+}
+
+.gh-history-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gh-history-file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.gh-history-file-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--color-paper-2);
+  color: var(--color-ink-2);
+}
+
+.gh-history-file-badge.is-added {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.gh-history-file-badge.is-modified {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
+.gh-history-file-badge.is-deleted {
+  background: var(--color-error-soft);
+  color: var(--color-error);
+}
+
+.gh-history-file-badge.is-renamed {
+  background: var(--color-paper-2);
+  color: var(--color-warning);
+}
+
+.gh-history-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-2);
+}
+
+.gh-history-file-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.gh-history-detail-loading,
+.gh-history-detail-empty {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.gh-history-detail-error {
+  margin: 0;
+  color: var(--color-error);
+  font-size: var(--text-xs);
+}
+
 /* Extensiones de Diálogos: Visor de Diferencias (Diff) y Vista Previa Web en Vivo */
 .ide-dialog-wide {
   width: min(780px, calc(100% - var(--space-lg)));

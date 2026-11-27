@@ -621,7 +621,7 @@ describe("Service Worker v36 — Navigate Fix, Pinned Core Bundles & LRU Hardeni
     assert.equal(fetchCalls[0].init.credentials, "same-origin");
     assert.equal(fetchCalls[0].init.redirect, "follow");
 
-    const shellBucket = getBucket("studio-ide-shell-v40");
+    const shellBucket = getBucket("studio-ide-shell-v41");
     assert.ok(shellBucket.store.has("./"), "Debe cachear navegación fresca bajo './'");
     assert.ok(shellBucket.store.has("./index.html"), "Debe cachear navegación fresca bajo './index.html'");
   });

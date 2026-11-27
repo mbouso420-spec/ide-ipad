@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v40";
+const SHELL_CACHE = "studio-ide-shell-v41";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -55,6 +55,7 @@ const APP_SHELL_URLS = [
   "./js/editor/smartReplace.js",
   "./js/editor/splitEditorController.js",
   "./js/github/githubController.js",
+  "./js/github/githubHistoryPanel.js",
   "./js/github/githubLocalBackupPanel.js",
   "./js/github/githubMerge.js",
   "./js/github/githubService.js",

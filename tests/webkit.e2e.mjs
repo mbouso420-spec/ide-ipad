@@ -98,9 +98,9 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
       const res = await fetch("./sw.js");
       if (!res.ok) return false;
       const text = await res.text();
-      return text.includes("studio-ide-shell-v40");
+      return text.includes("studio-ide-shell-v41");
     });
-    assert.equal(swAssetOk, true, "sw.js debe servir studio-ide-shell-v40 en WebKit");
+    assert.equal(swAssetOk, true, "sw.js debe servir studio-ide-shell-v41 en WebKit");
 
     const portraitOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
