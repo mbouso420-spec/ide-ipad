@@ -9,7 +9,7 @@
 - **Versión actual:** `1.4.0`
 - **Aplicación web (GitHub Pages):** https://mbouso420-spec.github.io/ide-ipad/
 - **Manual de Usuario paso a paso:** [Ver Manual de Usuario completo (`MANUAL_DE_USUARIO.md`)](./MANUAL_DE_USUARIO.md)
-- **Suite de pruebas automáticas:** 749 pruebas automatizadas en 181 suites (`npm --prefix tests test`: 1/1 ESLint + 748 pruebas unitarias y de QA en `test:unit`) + suites E2E en Chromium (`npm --prefix tests run test:e2e`) y WebKit/Safari (`npm --prefix tests run test:e2e:webkit`) (tests unitarios, 10 temas WCAG 2.1 AA y motor `themeManager`, rastreo y simulador de cuotas IA sin contaminación de estado, carga integral de imágenes en Live Preview HTML y DX de imágenes en editor, bundler de módulos ES offline, diagnósticos táctiles y linting JS/TS/TSX/JSON/HTML/CSS, lazy loading de runtimes, integridad PWA SW v36 con fix `mode: "navigate"` y poda LRU con pines protegidos, endurecimiento de sandbox/CSP/nonce en previews, concurrencia multi-pestaña, *Soak & Endurance*, *AppSec Auth Hardening* y pruebas E2E en navegadores reales, 0 fallos en la suite completa).
+- **Suite de pruebas automáticas:** 795 pruebas automatizadas en 189 suites (`npm --prefix tests test`: 1/1 ESLint + 794 pruebas unitarias y de QA en `test:unit`) + suites E2E en Chromium (`npm --prefix tests run test:e2e`) y WebKit/Safari (`npm --prefix tests run test:e2e:webkit`) (tests unitarios, 10 temas WCAG 2.1 AA y motor `themeManager`, grafo de contexto y correlatividad entre archivos para IA, precarga de relacionados y deshacer último cambio IA, rastreo de cuotas + uso local con reinicio automático en zona horaria del dispositivo + consolas oficiales y simulador sin contaminación de estado, carga integral de imágenes hasta 25 MB en repos GitHub con fallback `resolve-asset` en Live Preview HTML y DX de imágenes en editor, historial de commits de GitHub con detalle de archivos, bundler de módulos ES offline, diagnósticos táctiles y linting JS/TS/TSX/JSON/HTML/CSS, lazy loading de runtimes, integridad PWA SW v43 con banner de actualización en 1 toque `SKIP_WAITING` + fix `mode: "navigate"` y poda LRU con pines protegidos, endurecimiento de sandbox/CSP/nonce en previews, concurrencia multi-pestaña, *Soak & Endurance*, *AppSec Auth Hardening* y pruebas E2E en navegadores reales, 0 fallos en la suite completa).
 
 ---
 
@@ -43,8 +43,9 @@
   <img src="./docs/screenshots/04-ai-assistant.png" alt="Asistente de IA Integrado con Presupuesto de Contexto y Contador de Tokens en Vivo" width="100%">
 </p>
 
-- Conexión directa desde el navegador con niveles gratuitos de **Groq** (`openai/gpt-oss-120b`), **Google Gemini** (`AI Studio`), **OpenRouter** (`openrouter/free`) y **Mistral** (`La Plateforme`), con sincronización automática de modelos, **rastreo en vivo de cuota y restablecimiento** (cabeceras `x-ratelimit-*` de Groq/Mistral/OpenRouter, `retryDelay` de Gemini en `429`, cuenta regresiva en vivo de 1 s en Configuración → Modelos y visualización de cadencia aún sin API key) y **Modo Simulación visual** (`Simular cuota`) estrictamente en memoria para probar todos los estados (`Listo`, `Activo`, `Advertencia`, `Limitado`, `Restablecido`) sin alterar credenciales ni `localStorage`.
-- **Menciones `@archivo` y planes multi-archivo:** autocompletado `@archivo` para adjuntar hasta 8 archivos adicionales del workspace al contexto y aplicación multi-archivo con **Visor de Diferencias (Diff)** selectivo y rollback atómico ante fallos.
+- Conexión directa desde el navegador con niveles gratuitos de **Groq** (`openai/gpt-oss-120b`), **Google Gemini** (`AI Studio`), **OpenRouter** (`openrouter/free`) y **Mistral** (`La Plateforme`), con sincronización automática de modelos, **rastreo en vivo de cuota, uso real en el dispositivo y restablecimiento en tu zona horaria** (cabeceras `x-ratelimit-*` de Groq/Mistral/OpenRouter, `retryDelay` de Gemini en `429`, contador local auto-reiniciable con tokens reales de `usageMetadata`/`x_groq.usage`, cuenta regresiva en vivo de 1 s adaptada dinámicamente a la zona horaria del dispositivo —medianoche PT en Gemini, `00:00 UTC` en OpenRouter, 1° del mes en Mistral y ventana 24 h en Groq—, enlaces directos seguros `https://` a las consolas oficiales de cuota y **Modo Simulación visual** `Simular cuota` en memoria sin alterar credenciales ni `localStorage`).
+- **Contexto inteligente de proyecto, carpeta actual y correlatividad (`projectContextGraph.js`):** el prompt del sistema incluye un mapa compacto del proyecto (priorizando la carpeta del archivo activo y etiquetando binarios `[binario]`), detecta relaciones de ida y vuelta entre archivos (imports JS/TS/Python/Rust, `#include` C/C++ con emparejamiento cabecera/fuente, enlaces HTML/CSS) y adjunta automáticamente archivos de texto relacionados; además aplica **reglas de contexto pasivo** para responder saludos o preguntas conceptuales independientes (ej. `printf`) de forma breve y natural sin reenviar ni analizar tu código activo.
+- **Menciones `@archivo`, precarga de relacionados GitHub y planes multi-archivo:** autocompletado `@archivo` para adjuntar hasta 8 archivos adicionales del workspace, chip rápido **"Cargar N relacionados"** cuando el archivo activo enlaza archivos remotos aún no descargados (`lazy`), aplicación multi-archivo con **Visor de Diferencias (Diff)** selectivo + rollback atómico y barra **"Cambio IA aplicado · Deshacer"** para revertir en 1 toque el último cambio aplicado por la IA (incluyendo archivos creados en lote).
 - **Presupuesto y truncamiento inteligente de contexto:** preserva cabecera y pie del código advirtiendo líneas omitidas para evitar agotar la ventana de contexto de modelos gratuitos, con suspensión automática de cálculos de tokens cuando el panel de chat está oculto o en Modo Zen.
 - **Contador de tokens en tiempo real:** estimador visual (~4 caracteres por token) en el compositor del chat sin clonar todo el proyecto.
 - **Regeneración rápida de respuestas:** botón dedicado para reintentar la última consulta con un solo toque.
@@ -71,7 +72,7 @@
 
 - **Aislamiento y Runner nativo de C y C++ (.c, .cpp, .h) con fallback Clang WASM offline:** ejecución en un shell nativo del modal con **Terminal Interactiva Paso a Paso** (con línea de comando `>`, historial con flechas Arriba/Abajo, entrada por lotes `batch stdin`), compilación multi-archivo online en Wandbox (GCC 14 C17/C++20) y **fallback automático/manual 100% offline con `@yowasp/clang` WASM + runtime WASI preview1** en Web Worker (`-O1` por defecto para menor uso de RAM en iPadOS).
 - **Detección y señalización de errores GCC (Línea roja y Tooltip):** parseo automático de las líneas de error del compilador (`file:line:col: error: ...`), marcación visual con fondo rojo en CodeMirror 6 (`addErrorMarker`) y tooltip flotante con el mensaje del compilador, más salto interactivo al hacer clic sobre el error en la terminal.
-- **Optimización para repositorios gigantes e iPadOS:** empaquetado perezoso con filtrado de directorios pesados (`node_modules`, `.git`, `dist`, `build`, etc.), umbral máximo por archivo (512 KB), presupuesto adaptativo de assets en runtime (`8 MB` táctil / `32 MB` escritorio) y terminación automática de Web Workers de Pyodide (TTL inactivo 75 s) y Clang al pasar la pestaña a segundo plano (`document.hidden`) o cerrar la vista previa.
+- **Optimización para repositorios gigantes e iPadOS:** empaquetado perezoso con filtrado de directorios pesados (`node_modules`, `.git`, `dist`, `build`, etc.), límite ampliado a **25 MB** por imagen remota de GitHub (`MAX_GITHUB_IMAGE_BYTES`, formatos `.heic`/`.jfif`/`.avif`/etc. y resolución bajo demanda vía `postMessage` autenticado `resolve-asset`), presupuesto adaptativo de assets en runtime (`64 MB` táctil / `128 MB` escritorio) y terminación automática de Web Workers de Pyodide (TTL inactivo 75 s) y Clang al pasar la pestaña a segundo plano (`document.hidden`) o cerrar la vista previa.
 - **Selector de medidas responsivas (Device Switcher):** botones de alternancia en la cabecera del visor para probar el diseño en **Móvil (390px)**, **Tablet / iPad (820px)** y **Escritorio (100%)**.
 - **Protección contra bucles infinitos (Loop Guard):**
   - **JavaScript / HTML / REPL:** instrumentación de bucles vía AST (Acorn) que interrumpe bucles infinitos a los 2,5 s indicando el número de línea exacto para proteger la memoria del iPad.
@@ -87,7 +88,7 @@
 - Autoguardado continuo en **`IndexedDB`** con respaldo síncrono de emergencia (`localStorage`) ante suspensiones repentinas de Safari.
 - **Cliente nativo `fetch` para GitHub REST API v3 (sin dependencia CDN de `@octokit/core`):**
   - **Apertura instantánea sin clonar todo:** visualización del árbol de directorios con descarga perezosa (*lazy*) de archivos bajo demanda.
-  - **Gestión de Ramas (Branches):** selector de rama activa y creación/bifurcación de nuevas ramas directamente desde el IDE.
+  - **Gestión de Ramas (Branches) e Historial de Commits (`githubHistoryPanel.js`):** selector de rama activa, creación/bifurcación de nuevas ramas y panel desplegable **"Historial de commits recientes"** bajo demanda con fecha/hora en la zona horaria del dispositivo, despliegue perezoso de archivos tocados (`A`/`M`/`D`/`R`, `+add/-del`) y enlace seguro `Ver en GitHub ↗`.
   - **Pre-commit selectivo, Diff y Merge 3-way resiliente:** selección granular de archivos a incluir en el commit, descarte individual de cambios locales, detección de divergencias remotas (`RemoteAheadError`) y colisiones archivo-vs-carpeta antes de escribir en IndexedDB.
   - **Commits atómicos:** creación de árbol Git completo (altas, modificaciones y bajas en una sola transacción) preservando modos ejecutables (`100755`) y protección contra blobs binarios vacíos.
   - **Modo Offline:** descarga completa del repositorio (`[Offline]`) para trabajar en aviones o zonas sin conectividad.
@@ -99,9 +100,10 @@
 1. **Content Security Policy (CSP) Estricta y Sandbox Dinámico de Previews:**
    - `index.html` declara una directiva CSP restrictiva que autoriza únicamente las APIs oficiales de GitHub y proveedores de IA (`api.github.com`, `gist.githubusercontent.com`, `generativelanguage.googleapis.com`, `api.groq.com`, `openrouter.ai`, `api.mistral.ai`), el compilador de C/C++ (`https://wandbox.org`), CDNs certificados para ESM y librerías WebAssembly (`esm.sh`, `cdn.jsdelivr.net`) y orígenes de fuentes seguros (`fonts.googleapis.com`, `fonts.gstatic.com`).
    - `#preview-iframe` inicia con `sandbox="allow-scripts"` y ajusta permisos dinámicamente por modo (`""` en Markdown, `"allow-scripts"` en Imagen/SQL/Python y `"allow-scripts allow-popups allow-popups-to-escape-sandbox"` en HTML/JS/TS, eliminando `allow-modals` y `allow-downloads`), inyecta `<meta http-equiv="Content-Security-Policy">` estricto por modo, excluye rutas sensibles (`.env*`, `*.vault.json`, `*secret*`, `*credential*`, `*.pem`, `*.key`) del bridge de assets y autentica cada canal `postMessage` (preview, REPL, exportaciones SQL y `dispose`) mediante un **nonce criptográfico por sesión** almacenado en closure privada.
-2. **Service Worker (`studio-ide-shell-v38` y `studio-ide-runtime-v2`):**
+2. **Service Worker (`studio-ide-shell-v43` y `studio-ide-runtime-v2`) y actualización PWA en 1 toque:**
    - Estrategia **Network-First** con timeout acotado para el App Shell propio con reintentos exponenciales en precacheo, manejo estándar de `request.mode === "navigate"` vía `request.url` (evitando `TypeError` en Safari/WebKit y actualizando `./` y `./index.html`), guarda `only-if-cached`, soporte `{ ignoreSearch: true }` y protección contra respuestas HTTP 5xx sobre caché válido.
-   - Pre-cacheo completo 1:1 de los 88 módulos y submódulos JS, 7 hojas CSS y 3 iconos PWA vigentes, más Acorn y las 15 dependencias CDN del importmap CodeMirror/Lezer (calentados en segundo plano en `activate` sin bloquear `self.skipWaiting()`, sin `@octokit/core` ni precalentamiento de Pyodide/Clang WASM durante `install`).
+   - **Actualización controlada para PWA en pantalla de inicio (iPadOS):** al detectarse una nueva versión en `waiting`, muestra un banner flotante **"Nueva versión disponible · Actualizar"** que guarda cambios pendientes (`studio-pwa-before-reload`), envía `SKIP_WAITING` y recarga limpio en 1 toque; además ofrece botones manuales **Buscar actualizaciones** y **Recargar app** en **Configuración → Almacenamiento**.
+   - Pre-cacheo completo 1:1 de los 90 módulos y submódulos JS, 7 hojas CSS y 3 iconos PWA vigentes (103 entradas en `APP_SHELL_URLS`), más Acorn y las 15 dependencias CDN del importmap CodeMirror/Lezer (calentados en segundo plano en `activate`, sin `@octokit/core` ni precalentamiento de Pyodide/Clang WASM durante `install`).
    - **Optimización para cuota y memoria en Safari/iPadOS:** poda LRU acotada por entradas (`180`) y bytes (`45 MB`) en `RUNTIME_CACHE` con **protección de pines** (CodeMirror 6 + Acorn nunca se evictan frente a WASM), throttling de poda (`15 s` / cada 5 escrituras), estimación realista para archivos `.zip`/`.whl`/`.bin` (`2 MB`) y `.wasm`/`.tar`/`.data` (`4 MB`), omisión de re-escaneo `.text()` sobre entradas `esm.sh` ya cacheadas y caché bajo demanda de binarios WASM pesados con timeout extendido de 60 s.
 3. **Blindaje de Credenciales y Anti-Fuerza Bruta (`js/security/credentialGuard.js` y `js/security/keyVaultCrypto.js`):**
    - **Lockout progresivo y persistente (*Exponential Backoff & Lockout*):** ante intentos fallidos consecutivos (umbral de 4 fallos en `LOCKOUT_THRESHOLD`), bloquea nuevas peticiones/intentos por *scope* aislado (`github`, `ai:<providerId>` y `vault`) con ventanas progresivas de `30s -> 2m -> 5m` (`LOCKOUT_DURATIONS_MS`) persistidas entre recargas (`localStorage` / `sessionStorage`).
@@ -122,7 +124,7 @@
 .
 ├── index.html                        # Shell principal, CSP, importmap (15 módulos CodeMirror/Lezer), diálogos accesibles
 ├── manifest.json                     # Manifiesto Web App (PWA standalone para iPadOS y escritorio)
-├── sw.js                             # Service Worker v36 (App Shell Network-First navigate-safe + Runtime Cache v2 LRU con pines)
+├── sw.js                             # Service Worker v43 (App Shell Network-First + banner actualización SKIP_WAITING + Runtime Cache v2 LRU)
 ├── .github/workflows/ci.yml          # CI en GitHub Actions (lint, Node QA, Chromium E2E y WebKit E2E)
 ├── .nojekyll                         # Desactiva el procesamiento de Jekyll en GitHub Pages
 ├── README.md                         # Documentación técnica y arquitectura de la solución
@@ -148,7 +150,8 @@
 │   │   ├── chatSettingsPanel.js      # Formulario de proveedores/modelos/claves, caché en memoria y acceso a bóveda
 │   │   ├── markdownRenderer.js       # Renderizado Markdown seguro y detección endurecida de rutas/bloques
 │   │   ├── mentionPopover.js         # Autocompletado `@archivo` (hasta 8 adjuntos) en el chat IA
-│   │   └── providers.js              # Adaptadores de proveedores IA y validación/persistencia de credenciales
+│   │   ├── projectContextGraph.js    # Grafo de proyecto, carpeta actual y correlatividad entre archivos para la IA
+│   │   └── providers.js              # Adaptadores de proveedores IA, cuotas en vivo, uso local y reinicio por zona horaria
 │   ├── editor/
 │   │   ├── autocompleteCatalog.js    # Vocabulario por lenguaje, caché de identificadores y barra táctil
 │   │   ├── codeFormatter.js          # Formateador offline determinista (Shift+Alt+F)
@@ -162,6 +165,7 @@
 │   │   └── splitEditorController.js  # Vista dividida paralela con redimensionamiento sincronizado
 │   ├── github/
 │   │   ├── githubController.js       # Interfaz de repositorios, ramas, pre-commit selectivo y resolución de conflictos
+│   │   ├── githubHistoryPanel.js     # Panel desplegable de historial de commits recientes y detalle de archivos tocados
 │   │   ├── githubLocalBackupPanel.js # Respaldo en Gists privados y publicación segura de repositorios nuevos
 │   │   ├── githubMerge.js            # Merge 3-way seguro, detección de colisiones archivo/carpeta y plan de pull
 │   │   └── githubService.js          # Cliente nativo `fetch` GitHub REST v3 (sin @octokit/core), árboles y commits atómicos
@@ -243,7 +247,7 @@
 │       ├── projectLifecycle.js       # Cambio, creación y eliminación de proyectos, pestañas y formateador
 │       ├── pwaBootstrap.js           # Tema inicial, restauración de credenciales y registro del Service Worker
 │       └── tabManager.js             # Gestión del estado y ciclo de vida de pestañas abiertas
-└── tests/                            # Suite automatizada con 749 pruebas en 181 suites + E2E Chromium y WebKit
+└── tests/                            # Suite automatizada con 795 pruebas en 189 suites + E2E Chromium y WebKit
 ```
 
 ---
@@ -260,10 +264,10 @@ npm --prefix tests run test:e2e:webkit
 ```
 
 Resultado actual:
-- **1/1 verificación de análisis estático (ESLint)** limpia sobre `js/**/*.js`, `sw.js`, `scripts/*.js` y `tests/*.{js,mjs}` (`no-undef` + `no-unused-vars`).
-- **749 pruebas automatizadas en Node** distribuidas en **181 suites** (`npm --prefix tests test` = **1/1 ESLint** + **748 tests unitarios/QA** en `npm --prefix tests run test:unit`: unitarias, regresiones de auditoría, motor de 10 temas WCAG + paridad DOM/CSS, rastreo de cuotas y simulador visual sin efectos secundarios, carga integral de imágenes en HTML preview y DX de imágenes en editor, bundler ES Modules multi-archivo offline, `@archivo` + diff multi-archivo, panel táctil de diagnósticos y linting JS/TS/TSX/JSON/HTML/CSS, WASI + fallback C/C++ WASM, pre-commit selectivo y descarte, 5 plantillas de proyecto, seguridad/rendimiento de previews con nonce y CSP, cliente GitHub sin Octokit, integridad PWA SW v36 con fix `navigate` y poda LRU con pines protegidos, concurrencia multi-pestaña, *Soak & Endurance*, *AppSec Auth Hardening*, bóveda WebCrypto endurecida, merge 3-way, formateador y TS/JSX), **0 fallos, 0 pruebas canceladas**.
-- **Suite E2E en navegador real Chromium (`tests/browser.e2e.mjs`):** arranque, SW v36, IndexedDB, formateador + Undo, TSX/ES Modules multi-archivo en `iframe srcdoc` bajo CSP, Mini-REPL, AES-GCM WebCrypto (≥10 caracteres) y rotación iPadOS verificados en Chromium headless.
-- **Suite E2E Cross-Engine en WebKit (`tests/webkit.e2e.mjs`):** render táctil iPadOS portrait/landscape sin desbordes, SW v36, IndexedDB, formateador, ES Modules multi-archivo en CSP y WebCrypto verificados en motor WebKit (Playwright, ejecutada en CI fuera de sandbox).
+- **1/1 verificación de análisis estático (ESLint)** limpia sobre `js/**/*.js`, `sw.js`, `scripts/*.js` y `tests/*.{js,mjs}` (`no-undef` + `no-unused-vars`, 0 errores, 0 warnings).
+- **795 pruebas automatizadas en Node** distribuidas en **189 suites** (`npm --prefix tests test` = **1/1 ESLint** + **794 tests unitarios/QA** en `npm --prefix tests run test:unit`: unitarias, regresiones de auditoría, grafo de contexto y correlatividad IA, precarga de relacionados y deshacer cambio IA, motor de 10 temas WCAG + paridad DOM/CSS, rastreo de cuotas + uso local auto-reiniciable + consolas oficiales y simulador visual sin efectos secundarios, carga integral de imágenes hasta 25 MB en repos GitHub con fallback `resolve-asset` y DX de imágenes en editor, historial de commits de GitHub y UI desplegable, bundler ES Modules multi-archivo offline, `@archivo` + diff multi-archivo, panel táctil de diagnósticos y linting JS/TS/TSX/JSON/HTML/CSS, WASI + fallback C/C++ WASM, pre-commit selectivo y descarte, 5 plantillas de proyecto, seguridad/rendimiento de previews con nonce y CSP, cliente GitHub sin Octokit, integridad PWA SW v43 con banner de actualización `SKIP_WAITING` + fix `navigate` y poda LRU con pines protegidos, concurrencia multi-pestaña, *Soak & Endurance*, *AppSec Auth Hardening*, bóveda WebCrypto endurecida, merge 3-way, formateador y TS/JSX), **0 fallos, 0 pruebas canceladas**.
+- **Suite E2E en navegador real Chromium (`tests/browser.e2e.mjs`):** arranque, SW v43, IndexedDB, formateador + Undo, TSX/ES Modules multi-archivo en `iframe srcdoc` bajo CSP, Mini-REPL, AES-GCM WebCrypto (≥10 caracteres) y rotación iPadOS verificados en Chromium headless.
+- **Suite E2E Cross-Engine en WebKit (`tests/webkit.e2e.mjs`):** render táctil iPadOS portrait/landscape sin desbordes, SW v43, IndexedDB, formateador, ES Modules multi-archivo en CSP y WebCrypto verificados en motor WebKit (Playwright, ejecutada en CI fuera de sandbox).
 
 ---
 

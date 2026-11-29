@@ -34,6 +34,10 @@ Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad
 3. Seleccioná **Agregar a inicio** (*Add to Home Screen*) y tocá **Agregar**.
 4. Abrí el nuevo icono azul de **Studio IDE**: se iniciará **a pantalla completa sin marcos de navegador** y con adaptación fluida a ventanas de **Stage Manager**.
 
+### Paso C: Actualizar la app en el iPad (sin barra de navegador)
+- **Aviso automático en 1 toque:** cuando haya una versión nueva publicada, aparecerá un cartel flotante abajo en el centro (**"Nueva versión disponible · Actualizar"**). Al tocar **Actualizar**, el IDE guarda tus cambios pendientes y recarga a la nueva versión automáticamente.
+- **Controles manuales sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** tenés los botones **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
+
 ---
 
 ## 2. Recorrido por la interfaz, diagnósticos en vivo, atajos y gestos táctiles
@@ -172,6 +176,7 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
   - Botones de formulario `<input type="image" src="...">`.
   - Gráficos vectoriales SVG `<image href="...">` (incluidos SVGs de Illustrator/Inkscape con `<![CDATA[...]]>`).
   - Estilos inline y hojas CSS con imágenes de fondo (`style="background: url('...');"`, `el.style.backgroundImage = ...` dinámico desde JS e imágenes hasta 5 MB sin afectar las hojas de estilo) e importaciones ES Modules (`import logo from "./logo.png"`).
+- **Repositorios grandes con muchas fotos (ej. fotolibros en GitHub):** soporta imágenes remotas de GitHub de **hasta 25 MB por archivo** (incluidos formatos habituales de iPad como `.heic`, `.jfif`, `.avif`, `.webp`, `.png`, `.jpg`) con presupuestos ampliados de memoria (`64 MB` en iPad / `128 MB` en PC) y descarga automática bajo demanda si alguna foto todavía no estaba en caché.
 - **Vista previa contextual o directa de imágenes:** Si abrís la Vista Previa teniendo un archivo de imagen seleccionado, el visor te permite alternar entre ver la imagen aplicada en el HTML del proyecto o abrir el visor dedicado de imágenes (con controles de zoom *Ajustar*, *100%* y *200%* sobre cuadrícula de transparencia y dimensiones exactas en px).
 - **Imágenes en Markdown:** Los documentos `.md` previsualizan imágenes locales escritas con sintaxis estándar `![Alt](./foto.png "Título")` o URLs externas (`https://...`).
 
@@ -219,10 +224,14 @@ En el panel **Asistente**, tocá el icono del **engranaje** para configurar tu p
 3. **OpenRouter (Modelos gratuitos `:free`):** clave en `https://openrouter.ai/keys`.
 4. **Mistral (Gratis — La Plateforme):** clave en `https://console.mistral.ai/api-keys`.
 
-### Rastreo en vivo de cuotas, restablecimiento y Modo Simulación
-En **Configuración (`Cmd/Ctrl + ,`) → Modelos** contás con un panel unificado para los 4 proveedores:
-- **Estado y cadencia visibles siempre:** incluso antes de configurar una API key, cada tarjeta muestra la cadencia de restablecimiento de su nivel gratuito.
-- **Cuota y cuenta regresiva en vivo:** al conectar una clave y conversar con el Asistente o pulsar **Verificar**, Studio IDE lee las cabeceras reales de rate-limit (Groq, Mistral, OpenRouter) y los tiempos de espera de Gemini (`429`), mostrando una barra dedicada de cuota y una cuenta regresiva en tiempo real que pasa automáticamente al estado **Cuota restablecida** al vencer el período.
+### Rastreo real de cuotas, uso en este dispositivo, reinicio en tu hora local y consolas oficiales
+En **Configuración (`Cmd/Ctrl + ,`) → Modelos** contás con un panel claro y sin números confusos para los 4 proveedores:
+- **Cuota real del servidor + Uso en este dispositivo:**
+  - En **Groq**, **Mistral** y **OpenRouter**, al chatear o pulsar **Verificar**, Studio IDE muestra el saldo exacto que devuelve el servidor (`x-ratelimit-*` o `/api/v1/key`) y, ante un `429` en cualquier proveedor (incluido Gemini), muestra el tiempo exacto de espera.
+  - En todos los proveedores conectados también verás **Uso en este dispositivo** (cantidad de consultas y tokens reales reportados por cada respuesta) que **se reinicia automáticamente a `0`** al vencer el período oficial.
+- **Cuenta regresiva en vivo según la zona horaria de tu dispositivo:** calcula el próximo reinicio oficial en UTC (medianoche hora del Pacífico para Gemini, `00:00 UTC` para OpenRouter, 1° de cada mes para Mistral y ventana de 24 h en Groq) y lo muestra automáticamente en la hora local del país donde estés (si viajás de país, el horario se ajusta solo).
+- **Enlaces directos a las consolas oficiales:** cada proveedor conectado incluye un enlace seguro (**Ver en Google AI Studio ↗**, **Consola Groq ↗**, **Panel OpenRouter ↗**, **Consola Mistral ↗**) por si querés consultar tu consumo global en la web oficial.
+- **Tamaño de archivos abiertos separado de tu cuota:** al pie de cada tarjeta aparece una línea discreta (`Archivos abiertos: ~X / Y tokens por mensaje`) que indica cuánto espacio ocupa tu código abierto respecto a la ventana de contexto por mensaje.
 - **Modo Simulación visual (`Simular cuota`):** tocá **Simular cuota** para previsualizar todos los estados visuales (`Mixto`, `Listo`, `Activo`, `Advertencia`, `Limitado`, `Restablecido` y **Avanzar reset**) sin necesitar una API key ni modificar tus credenciales guardadas (se ejecuta 100% en memoria y se desactiva automáticamente al cerrar Configuración).
 
 ### Bóveda cifrada AES-GCM 256 endurecida y migración de claves (PC ↔ iPad)
@@ -245,19 +254,20 @@ Para resguardar y trasladar tus API keys de IA y tu token de GitHub entre dispos
   <img src="./docs/screenshots/04-ai-assistant.png" alt="Asistente de IA Integrado con Presupuesto de Contexto y Contador de Tokens" width="100%">
 </p>
 
-* **Lectura contextual inteligente:** el asistente lee el archivo activo y las líneas seleccionadas en el editor.
-* **Menciones `@archivo` (hasta 8 archivos adjuntos):**
+* **Contexto inteligente del proyecto, carpeta y correlatividad:** el asistente conoce en todo momento el proyecto, la carpeta del archivo que estás viendo, las líneas seleccionadas y qué archivos se relacionan entre sí (imports JS/TS/Python/Rust, `#include` C/C++, enlaces HTML/CSS e imágenes). Además, usa ese contexto solo cuando le preguntás sobre tu código o proyecto: si solo saludás (`"hola"`) o hacés una pregunta general (ej. `"¿cómo funciona printf?"`), responde únicamente eso sin reenviar ni analizar tu archivo activo.
+* **Menciones `@archivo` (hasta 8 archivos) y precarga de relacionados GitHub:**
   - Escribí `@` en el campo de consulta para abrir el menú de autocompletado de archivos del proyecto (o tocá chips de pestañas abiertas encima del chat).
-  - Al elegir un archivo (ej. `@css/layout.css` o `@js/app.js`), su contenido se adjunta de forma controlada al contexto para que la IA entienda múltiples módulos a la vez.
+  - Si estás en un repositorio de GitHub y el archivo abierto referencia otros archivos todavía no descargados (`lazy`), aparece un chip **"Cargar N relacionados"** encima del chat para descargarlos en 1 toque y dárselos como contexto a la IA.
 * **Comandos rápidos y profundidad de razonamiento:** tocá el botón `✦` del compositor para usar `/fix`, `/explain` o `/test` y alternar entre razonamiento *Directo*, *Equilibrado* o *Exhaustivo*.
 * **Presupuesto de contexto y contador de tokens en vivo:** si un archivo es extenso, el IDE conserva inteligentemente cabecera y pie avisando líneas omitidas y muestra la estimación de tokens debajo del compositor antes de enviar.
 * **Regenerar respuesta:** si la respuesta no te conforma o querés otra alternativa, tocá el botón **Regenerar** para reintentar la consulta en un solo toque.
 * **Enlaces seguros:** todos los enlaces a documentación que recomiende la IA se abren en pestañas nuevas seguras (`target="_blank" rel="noopener noreferrer"`).
-* **Inyección de código y Planes Multi-Archivo con Diff:**
+* **Inyección de código, Planes Multi-Archivo con Diff y Deshacer en 1 toque:**
   - **En cursor:** inserta el código exactamente en la posición del cursor.
   - **Reemplazar código:** sustituye el fragmento seleccionado si hay uno activo; si no hay selección previa, reemplaza el documento completo de forma segura.
   - **Aplicar archivo:** abre el **Visor de Diferencias (Diff)** para que revises en verde y rojo los cambios antes de aceptarlos.
   - **Aplicar plan multi-archivo:** cuando la IA propone cambios coordinados en varios archivos, aparece una barra de revisión multi-archivo donde podés recorrer cada archivo, tildar cuáles querés aplicar y confirmarlos en bloque con rollback automático si ocurre un error de escritura.
+  - **Deshacer último cambio IA:** tras aplicar un bloque o un plan multi-archivo, aparece una barra compacta **"Cambio IA aplicado · Deshacer"** sobre el compositor para revertir en 1 toque los archivos modificados (y eliminar los archivos nuevos creados por esa aplicación).
 
 ---
 
@@ -282,10 +292,11 @@ Studio IDE se comunica directamente con la API REST v3 de GitHub usando `fetch` 
 - Tus repositorios aparecerán en el selector del Explorador. Al seleccionar uno, el árbol de carpetas se genera en milisegundos y los archivos se descargan individualmente recién al abrirlos.
 - Si vas a viajar o quedarte sin conexión, tocá el botón **Guardar copia offline** (icono de nube en el explorador) para descargar todo el proyecto al iPad (`[Offline]`).
 
-### Gestión de Ramas (Branches)
+### Gestión de Ramas (Branches) e Historial de Commits Recientes
 - En el modal **Repositorio** (sección de sincronización):
   - **Selector de rama:** podés alternar en qué rama de trabajo querés sincronizar tus cambios.
   - **Nueva rama:** tocá **Nueva rama**, escribí el nombre (ej. `feature/formulario-contacto`) y tocá **Crear**. La rama se bifurcará en GitHub a partir del commit actual y quedará lista como tu rama activa.
+  - **Historial de commits recientes:** desplegá la sección **Historial de commits recientes** para cargar los últimos commits de la rama activa con su SHA corto, mensaje, autor y fecha en tu hora local. Tocando **Ver archivos** en cualquier commit podés inspeccionar los archivos agregados, modificados o eliminados (`A`/`M`/`D`/`R` y líneas `+`/`-`) y abrirlo directo en GitHub con **Ver en GitHub ↗**.
 
 ### Pre-commit selectivo, Diff visual, Descarte individual y Commit + Push atómico
 1. Cada modificación, archivo nuevo o eliminado se calcula en tiempo real frente al árbol remoto.
