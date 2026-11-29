@@ -382,6 +382,19 @@ export function createExplorerActions({
     }
   }
 
+  async function markOfflineReady(sourceProjectId, statusMessage) {
+    const explorer = getExplorer();
+    await markProjectOfflineCached(sourceProjectId, true);
+    if (getActiveProject()?.id !== sourceProjectId) return;
+    getActiveProject().offlineCached = true;
+    const nextProjects = await listProjects();
+    if (getActiveProject()?.id !== sourceProjectId) return;
+    setProjects(nextProjects);
+    explorer.renderProjects(nextProjects, sourceProjectId);
+    githubLazySync.syncOfflineButtonState();
+    explorer.setAutosaveStatus(statusMessage);
+  }
+
   async function onSaveRepoOffline() {
     const activeProject = getActiveProject();
     const sourceProjectId = activeProject?.id;
@@ -392,15 +405,7 @@ export function createExplorerActions({
 
     const pending = getFilesOnly().filter((f) => f.contentLoaded === false && f.blobSha);
     if (pending.length === 0) {
-      await markProjectOfflineCached(sourceProjectId, true);
-      if (getActiveProject()?.id !== sourceProjectId) return;
-      getActiveProject().offlineCached = true;
-      const nextProjects = await listProjects();
-      if (getActiveProject()?.id !== sourceProjectId) return;
-      setProjects(nextProjects);
-      explorer.renderProjects(nextProjects, sourceProjectId);
-      githubLazySync.syncOfflineButtonState();
-      explorer.setAutosaveStatus("Copia offline completa en el iPad");
+      await markOfflineReady(sourceProjectId, "Copia offline completa en el iPad");
       return;
     }
 
@@ -421,19 +426,7 @@ export function createExplorerActions({
       if (getActiveProject()?.id !== sourceProjectId) {
         return;
       }
-      await markProjectOfflineCached(sourceProjectId, true);
-      if (getActiveProject()?.id !== sourceProjectId) {
-        return;
-      }
-      getActiveProject().offlineCached = true;
-      const nextProjects = await listProjects();
-      if (getActiveProject()?.id !== sourceProjectId) {
-        return;
-      }
-      setProjects(nextProjects);
-      explorer.renderProjects(nextProjects, sourceProjectId);
-      githubLazySync.syncOfflineButtonState();
-      explorer.setAutosaveStatus("Copia offline guardada en el iPad");
+      await markOfflineReady(sourceProjectId, "Copia offline guardada en el iPad");
     } catch (error) {
       if (getActiveProject()?.id === sourceProjectId) {
         githubLazySync.syncOfflineButtonState();

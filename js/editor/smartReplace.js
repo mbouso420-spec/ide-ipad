@@ -3,6 +3,7 @@ const SIG_REGEX = /^(?:(?:export|default|async|public|private|protected|static|v
 const STMT_REGEX = /^(print|console\.\w+|std::cout|std::cerr|printf|fmt\.Print\w*|println!|System\.out\.print\w*|Console\.Write\w*|return|throw|yield|#include|import|from)\b/;
 const TAG_REGEX = /^<([A-Za-z][A-Za-z0-9-]*)\b/;
 const TOKEN_REGEX = /[A-Za-z_$\u00C0-\u024F][A-Za-z0-9_$\u00C0-\u024F]*|\d+|[^\s\w]/g;
+const LEADING_WS_RE = /^[ \t]*/;
 
 const MAX_PREPARED_DOC_LINES = 6000;
 const MAX_WINDOW_CHECKS = 60000;
@@ -177,9 +178,11 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
     contextHint = null
   } = options;
 
+  const normalizeEol = (text) => (hasCrlf ? text.replace(/\n/g, "\r\n") : text);
+
   // 1. Si hay selección activa en el editor, reemplazar exclusivamente ese rango
   if (selectionFrom < selectionTo && selectionFrom >= 0 && selectionTo <= rawDoc.length) {
-    const insertedSel = hasCrlf ? rawSnippet.replace(/\n/g, "\r\n") : rawSnippet;
+    const insertedSel = normalizeEol(rawSnippet);
     const updated = rawDoc.slice(0, selectionFrom) + insertedSel + rawDoc.slice(selectionTo);
     return {
       text: updated,
@@ -190,12 +193,8 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
     };
   }
 
-  const docLines = rawDoc.split("\n");
-  const snippetLines = rawSnippet.split("\n");
-
-  // 2. Documento vacío o de 1 sola línea: reemplazo directo
-  if (!rawDoc.trim() || docLines.length <= 1) {
-    const fullInserted = hasCrlf ? rawSnippet.replace(/\n/g, "\r\n") : rawSnippet;
+  const buildFullReplacement = () => {
+    const fullInserted = normalizeEol(rawSnippet);
     return {
       text: fullInserted,
       from: 0,
@@ -203,6 +202,14 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
       insertedText: fullInserted,
       mode: "full"
     };
+  };
+
+  const docLines = rawDoc.split("\n");
+  const snippetLines = rawSnippet.split("\n");
+
+  // 2. Documento vacío o de 1 sola línea: reemplazo directo
+  if (!rawDoc.trim() || docLines.length <= 1) {
+    return buildFullReplacement();
   }
 
   // Helper para calcular desplazamientos de caracteres [from, to] de un rango de líneas [startLineIdx, endLineIdx]
@@ -223,13 +230,29 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
 
   // Helper para preservar la indentación base y salto de línea del documento (CRLF vs LF)
   const applyBaseIndentation = (targetLineStr, linesToInsert) => {
-    const baseIndent = (targetLineStr.match(/^[ \t]*/) || [""])[0];
+    const baseIndent = (targetLineStr.match(LEADING_WS_RE) || [""])[0];
     if (!baseIndent || /^[ \t]/.test(linesToInsert[0])) {
       return linesToInsert.join(eol);
     }
     return linesToInsert
       .map((line) => (line.trim() ? baseIndent + line : line))
       .join(eol);
+  };
+
+  const buildRangeReplacement = (startIdx, endIdx, linesToInsert, mode, includeTargetLine = true) => {
+    const { from, to } = lineRangeToOffsets(startIdx, endIdx);
+    const inserted = applyBaseIndentation(docLines[startIdx], linesToInsert);
+    const result = {
+      text: rawDoc.slice(0, from) + inserted + rawDoc.slice(to),
+      from,
+      to,
+      insertedText: inserted,
+      mode
+    };
+    if (includeTargetLine) {
+      result.targetLineNumber = startIdx + 1;
+    }
+    return result;
   };
 
   const safeCursorIdx = Math.min(Math.max(0, (Number(cursorLine) || 1) - 1), docLines.length - 1);
@@ -268,17 +291,12 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
         }
         if (bestPrevMatchIdx !== -1) {
           const endIdx = bestPrevMatchIdx + prevLines.length - 1;
-          const { from, to } = lineRangeToOffsets(bestPrevMatchIdx, endIdx);
-          const inserted = applyBaseIndentation(docLines[bestPrevMatchIdx], snippetLines);
-          const updated = rawDoc.slice(0, from) + inserted + rawDoc.slice(to);
-          return {
-            text: updated,
-            from,
-            to,
-            insertedText: inserted,
-            targetLineNumber: bestPrevMatchIdx + 1,
-            mode: snippetLines.length === 1 ? "single-line" : "block"
-          };
+          return buildRangeReplacement(
+            bestPrevMatchIdx,
+            endIdx,
+            snippetLines,
+            snippetLines.length === 1 ? "single-line" : "block"
+          );
         }
       }
     }
@@ -301,17 +319,7 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
           }
         }
         if (bestInlineIdx !== -1) {
-          const { from, to } = lineRangeToOffsets(bestInlineIdx, bestInlineIdx);
-          const inserted = applyBaseIndentation(docLines[bestInlineIdx], snippetLines);
-          const updated = rawDoc.slice(0, from) + inserted + rawDoc.slice(to);
-          return {
-            text: updated,
-            from,
-            to,
-            insertedText: inserted,
-            targetLineNumber: bestInlineIdx + 1,
-            mode: "single-line"
-          };
+          return buildRangeReplacement(bestInlineIdx, bestInlineIdx, snippetLines, "single-line");
         }
       }
     }
@@ -329,6 +337,30 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
     }
   }
 
+  const findSingleLineReplacement = (singleLine, scanStart, scanEnd, getPrepLine) => {
+    const prepSnippet = prepareLineForSimilarity(singleLine);
+    let bestIdx = -1;
+    let bestScore = -1;
+    for (let i = scanStart; i <= scanEnd; i++) {
+      if (!docLines[i].trim()) continue;
+      let score = scorePreparedLines(getPrepLine(i), prepSnippet);
+      if (i === hintedLineIdx) score += 0.35;
+      const proximityBonus = 0.04 / (1 + Math.abs(i - safeCursorIdx) * 0.25);
+      const totalScore = score + (score >= 0.25 ? proximityBonus : 0);
+      if (totalScore > bestScore) {
+        bestScore = totalScore;
+        bestIdx = i;
+      }
+    }
+    const targetIdx =
+      bestIdx !== -1 && bestScore >= 0.32
+        ? bestIdx
+        : hintedLineIdx !== -1
+          ? hintedLineIdx
+          : safeCursorIdx;
+    return buildRangeReplacement(targetIdx, targetIdx, [singleLine], "single-line");
+  };
+
   // Acotar el análisis léxico en archivos masivos para mantener tiempos interactivos
   if (docLines.length > MAX_PREPARED_DOC_LINES) {
     const windowRadius = 400;
@@ -336,34 +368,12 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
     const scanEnd = Math.min(docLines.length - 1, safeCursorIdx + windowRadius);
 
     if (snippetLines.length === 1) {
-      const singleSnippetPrep = prepareLineForSimilarity(snippetLines[0]);
-      let bestIdx = -1;
-      let bestScore = -1;
-      for (let i = scanStart; i <= scanEnd; i++) {
-        if (!docLines[i].trim()) continue;
-        const prepDoc = prepareLineForSimilarity(docLines[i]);
-        let score = scorePreparedLines(prepDoc, singleSnippetPrep);
-        if (i === hintedLineIdx) score += 0.35;
-        const proximityBonus = 0.04 / (1 + Math.abs(i - safeCursorIdx) * 0.25);
-        const totalScore = score + (score >= 0.25 ? proximityBonus : 0);
-        if (totalScore > bestScore) {
-          bestScore = totalScore;
-          bestIdx = i;
-        }
-      }
-      const targetIdx = bestIdx !== -1 && bestScore >= 0.32
-        ? bestIdx
-        : (hintedLineIdx !== -1 ? hintedLineIdx : safeCursorIdx);
-      const { from, to } = lineRangeToOffsets(targetIdx, targetIdx);
-      const inserted = applyBaseIndentation(docLines[targetIdx], [snippetLines[0]]);
-      return {
-        text: rawDoc.slice(0, from) + inserted + rawDoc.slice(to),
-        from,
-        to,
-        insertedText: inserted,
-        targetLineNumber: targetIdx + 1,
-        mode: "single-line"
-      };
+      return findSingleLineReplacement(
+        snippetLines[0],
+        scanStart,
+        scanEnd,
+        (idx) => prepareLineForSimilarity(docLines[idx])
+      );
     }
 
     if (snippetLines.length < docLines.length * 0.45) {
@@ -387,16 +397,7 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
       }
       if (bestAnchor !== -1 && bestAnchorScore >= 0.58) {
         const endLine = Math.min(docLines.length - 1, bestAnchor + snippetLines.length - 1);
-        const { from, to } = lineRangeToOffsets(bestAnchor, endLine);
-        const inserted = applyBaseIndentation(docLines[bestAnchor], snippetLines);
-        return {
-          text: rawDoc.slice(0, from) + inserted + rawDoc.slice(to),
-          from,
-          to,
-          insertedText: inserted,
-          targetLineNumber: bestAnchor + 1,
-          mode: "block"
-        };
+        return buildRangeReplacement(bestAnchor, endLine, snippetLines, "block");
       }
       const winLen = Math.min(snippetLines.length, scanEnd - scanStart + 1);
       if (winLen > 0) {
@@ -419,27 +420,11 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
         }
         const startIdx = bestWinScore >= 0.32 ? bestWinIdx : safeCursorIdx;
         const endIdx = bestWinScore >= 0.32 ? Math.min(docLines.length - 1, startIdx + winLen - 1) : startIdx;
-        const { from, to } = lineRangeToOffsets(startIdx, endIdx);
-        const inserted = applyBaseIndentation(docLines[startIdx], snippetLines);
-        return {
-          text: rawDoc.slice(0, from) + inserted + rawDoc.slice(to),
-          from,
-          to,
-          insertedText: inserted,
-          targetLineNumber: startIdx + 1,
-          mode: "block"
-        };
+        return buildRangeReplacement(startIdx, endIdx, snippetLines, "block");
       }
     }
 
-    const fullLargeInserted = hasCrlf ? rawSnippet.replace(/\n/g, "\r\n") : rawSnippet;
-    return {
-      text: fullLargeInserted,
-      from: 0,
-      to: rawDoc.length,
-      insertedText: fullLargeInserted,
-      mode: "full"
-    };
+    return buildFullReplacement();
   }
 
   // Pre-tokenizar líneas una sola vez antes de búsquedas y ventanas deslizantes O(N*M)
@@ -456,47 +441,7 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
 
   // 4. Caso Crítico: El código devuelto por la IA es UNA SOLA LÍNEA en un archivo de múltiples líneas
   if (snippetLines.length === 1) {
-    const singleSnippet = snippetLines[0];
-    const prepSnippet = prepareLineForSimilarity(singleSnippet);
-    let bestIdx = -1;
-    let bestScore = -1;
-
-    for (let i = 0; i < docLines.length; i++) {
-      const candidateLine = docLines[i];
-      if (!candidateLine.trim()) continue;
-      let score = scorePreparedLines(getPreparedDocLine(i), prepSnippet);
-      if (i === hintedLineIdx) {
-        score += 0.35;
-      }
-      // Desempate por cercanía a la línea actual del cursor
-      const distance = Math.abs(i - safeCursorIdx);
-      const proximityBonus = 0.04 / (1 + distance * 0.25);
-      const totalScore = score + (score >= 0.25 ? proximityBonus : 0);
-
-      if (totalScore > bestScore) {
-        bestScore = totalScore;
-        bestIdx = i;
-      }
-    }
-
-    const targetIdx =
-      bestIdx !== -1 && bestScore >= 0.32
-        ? bestIdx
-        : hintedLineIdx !== -1
-          ? hintedLineIdx
-          : safeCursorIdx;
-
-    const { from, to } = lineRangeToOffsets(targetIdx, targetIdx);
-    const inserted = applyBaseIndentation(docLines[targetIdx], [singleSnippet]);
-    const updated = rawDoc.slice(0, from) + inserted + rawDoc.slice(to);
-    return {
-      text: updated,
-      from,
-      to,
-      insertedText: inserted,
-      targetLineNumber: targetIdx + 1,
-      mode: "single-line"
-    };
+    return findSingleLineReplacement(snippetLines[0], 0, docLines.length - 1, getPreparedDocLine);
   }
 
   // 5. Caso Bloque Parcial Multi-Línea vs Archivo Completo
@@ -529,9 +474,9 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
     if (closesBraceBlock) {
       matchedEndIdx = findBalancedBraceBlockEnd(docLines, bestStartIdx);
       if (matchedEndIdx === -1) {
-        const startIndent = (docLines[bestStartIdx].match(/^[ \t]*/) || [""])[0];
+        const startIndent = (docLines[bestStartIdx].match(LEADING_WS_RE) || [""])[0];
         for (let k = bestStartIdx + 1; k < docLines.length; k++) {
-          const lineIndent = (docLines[k].match(/^[ \t]*/) || [""])[0];
+          const lineIndent = (docLines[k].match(LEADING_WS_RE) || [""])[0];
           const kTrim = docLines[k].trim();
           if ((kTrim === "}" || kTrim === "};") && lineIndent === startIndent) {
             matchedEndIdx = k;
@@ -565,16 +510,7 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
 
     // Si el bloque encontrado es un subconjunto del archivo (no abarca de la primera a la última línea)
     if (bestStartIdx > 0 || matchedEndIdx < docLines.length - 1) {
-      const { from, to } = lineRangeToOffsets(bestStartIdx, matchedEndIdx);
-      const inserted = applyBaseIndentation(docLines[bestStartIdx], snippetLines);
-      const updated = rawDoc.slice(0, from) + inserted + rawDoc.slice(to);
-      return {
-        text: updated,
-        from,
-        to,
-        insertedText: inserted,
-        mode: "block"
-      };
+      return buildRangeReplacement(bestStartIdx, matchedEndIdx, snippetLines, "block", false);
     }
   }
 
@@ -622,25 +558,9 @@ export function computeSmartReplacement(docText, newSnippet, options = {}) {
     const endIdx = bestWinScore >= 0.32
       ? Math.min(docLines.length - 1, startIdx + winLen - 1)
       : startIdx;
-    const { from, to } = lineRangeToOffsets(startIdx, endIdx);
-    const inserted = applyBaseIndentation(docLines[startIdx], snippetLines);
-    const updated = rawDoc.slice(0, from) + inserted + rawDoc.slice(to);
-    return {
-      text: updated,
-      from,
-      to,
-      insertedText: inserted,
-      mode: "block"
-    };
+    return buildRangeReplacement(startIdx, endIdx, snippetLines, "block", false);
   }
 
   // 6. El bloque devuelto por la IA representa el archivo completo
-  const fullFallbackInserted = hasCrlf ? rawSnippet.replace(/\n/g, "\r\n") : rawSnippet;
-  return {
-    text: fullFallbackInserted,
-    from: 0,
-    to: rawDoc.length,
-    insertedText: fullFallbackInserted,
-    mode: "full"
-  };
+  return buildFullReplacement();
 }

@@ -10,6 +10,8 @@
  * Evita colisiones si el usuario mantiene múltiples pestañas abiertas simultáneamente,
  * incluso sobre el mismo proyecto.
  */
+import { isQuotaExceededError } from "../utils/storage.js";
+
 export const EMERGENCY_BACKUP_KEY = "ide.emergencyBackup.v1";
 export const EMERGENCY_BACKUP_PREFIX = "studio_ide_emergency_backup_";
 
@@ -118,18 +120,7 @@ function parseBackupPayload(raw) {
   }
 }
 
-function parseBackupItems(raw) {
-  return parseBackupPayload(raw).items;
-}
-
 const MAX_EMERGENCY_BACKUP_CHARS = 2 * 1024 * 1024;
-
-function isQuotaExceededError(err) {
-  if (!err) return false;
-  if (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED") return true;
-  if (err.code === 22 || err.code === 1014) return true;
-  return /quota|storage\s*full|insufficient\s*space/i.test(String(err.message || ""));
-}
 
 /**
  * @param {Array<{ projectId: string, filePath: string, content: string }>} items
@@ -262,7 +253,7 @@ export function readEmergencyBackup(storage = getDefaultStorage(), projectId = n
     return [...dedupByKey.values()].map((v) => v.item);
   }
 
-  if (projectId && !instanceId) {
+  if (projectId) {
     collect(storage.getItem(getEmergencyBackupKey(projectId)), projectId);
 
     const keys = getAllStorageKeys(storage);
@@ -272,11 +263,9 @@ export function readEmergencyBackup(storage = getDefaultStorage(), projectId = n
       }
     }
 
-    if (dedupByKey.size > 0) {
-      return [...dedupByKey.values()].map((v) => v.item);
+    if (dedupByKey.size === 0) {
+      collect(storage.getItem(EMERGENCY_BACKUP_KEY), projectId);
     }
-
-    collect(storage.getItem(EMERGENCY_BACKUP_KEY), projectId);
     return [...dedupByKey.values()].map((v) => v.item);
   }
 
@@ -306,7 +295,7 @@ export function clearEmergencyBackup(storage = getDefaultStorage(), projectId = 
       storage.removeItem(getEmergencyBackupKey(projectId, instanceId));
       return;
     }
-    if (projectId && !instanceId) {
+    if (projectId) {
       storage.removeItem(getEmergencyBackupKey(projectId));
       const keys = getAllStorageKeys(storage);
       for (const k of keys) {
@@ -494,7 +483,7 @@ export async function restoreEmergencyBackup(db, storage = getDefaultStorage(), 
   if (!projectId && storage.getItem(EMERGENCY_BACKUP_KEY)) {
     targetKeys.push(EMERGENCY_BACKUP_KEY);
   } else if (projectId) {
-    const legacy = parseBackupItems(storage.getItem(EMERGENCY_BACKUP_KEY));
+    const legacy = parseBackupPayload(storage.getItem(EMERGENCY_BACKUP_KEY)).items;
     if (legacy.some((it) => it.projectId === projectId)) {
       targetKeys.push(EMERGENCY_BACKUP_KEY);
     }

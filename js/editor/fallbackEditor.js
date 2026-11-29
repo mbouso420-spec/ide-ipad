@@ -3,16 +3,18 @@ import { saveStoredValue } from "../utils/storage.js";
 import { createMinimapController } from "./minimap.js";
 import { computeSmartReplacement } from "./smartReplace.js";
 import {
-  extractWordBeforeCursor,
   getLanguageCompletions,
   getEditorCompletions,
   createAutocompleteBarController
 } from "./autocompleteCatalog.js";
 import { getIndentSize } from "./languageConfig.js";
 import { createErrorMarkersController } from "./errorMarkersController.js";
-import { isLiveLintablePath, lintDocument, LIVE_LINT_DEBOUNCE_MS } from "./liveLinter.js";
-
-const MAX_LIVE_LINT_CHARS = 350000;
+import {
+  isLiveLintablePath,
+  lintDocument,
+  LIVE_LINT_DEBOUNCE_MS,
+  MAX_LIVE_LINT_CHARS
+} from "./liveLinter.js";
 
 /**
  * Respaldo local ligero por si el usuario abre el IDE sin conexión antes del cacheo PWA
@@ -28,8 +30,8 @@ export function createFallbackEditor({
   applyFontSize,
   applyHardwareKeyboardAttributes,
   wrapTextWithDelimiters,
-  extractImageFilesFromDataTransfer = null,
-  formatImageInsertSnippet = null,
+  resolveProjectPathsList = null,
+  bindImageDropAndPaste = null,
   isDocumentThemeLight = null,
   onDocChange,
   onSelectionChange,
@@ -51,13 +53,9 @@ export function createFallbackEditor({
   let activeLang = "js";
 
   function resolveProjectPaths() {
-    if (typeof getProjectFilePaths !== "function") return null;
-    try {
-      const list = getProjectFilePaths();
-      return Array.isArray(list) ? list : null;
-    } catch (_) {
-      return null;
-    }
+    return typeof resolveProjectPathsList === "function"
+      ? resolveProjectPathsList(getProjectFilePaths)
+      : null;
   }
 
   const textarea = document.createElement("textarea");
@@ -211,77 +209,32 @@ export function createFallbackEditor({
     }, listenerOpts);
   }
 
-  const handleFallbackImportedImages = async (imgFiles) => {
-    if (typeof onImportDroppedImage !== "function" || !activeFileId || imgFiles.length === 0) return;
-    const snippets = [];
-    for (const imgFile of imgFiles) {
-      try {
-        const savedPath = await onImportDroppedImage(imgFile);
-        if (isDestroyed || !activeFileId) return;
-        if (savedPath) {
-          const snippet =
-            typeof formatImageInsertSnippet === "function"
-              ? formatImageInsertSnippet(savedPath, activeFileId, activeLang, imgFile.name)
-              : savedPath;
-          if (snippet) snippets.push(snippet);
-        }
-      } catch (_) {
-        /* error ya reportado por onImportDroppedImage */
+  bindImageDropAndPaste?.({
+    targetEl: textarea,
+    mountEl,
+    listenerOpts,
+    onImportDroppedImage,
+    getActiveFileId: () => activeFileId,
+    getActiveLang: () => activeLang,
+    isReady: () => !isDestroyed,
+    onInsertText: (snippet) => insertInTextarea(snippet, 0)
+  });
+
+  function notifyDocEdited(nextValue) {
+    if (activeFileId) {
+      onDocChange?.(activeFileId, nextValue);
+      if (isLiveLintablePath(activeFileId)) {
+        scheduleLiveLint(activeFileId);
       }
     }
-    if (snippets.length > 0 && !isDestroyed) {
-      insertInTextarea(snippets.join("\n"), 0);
-    }
-  };
-
-  textarea.addEventListener("dragover", (event) => {
-    if (typeof onImportDroppedImage !== "function" || !activeFileId || typeof extractImageFilesFromDataTransfer !== "function") return;
-    const dt = event.dataTransfer;
-    const hasImage =
-      extractImageFilesFromDataTransfer(dt).length > 0 ||
-      (dt?.types && Array.from(dt.types).includes("Files"));
-    if (!hasImage) return;
-    event.preventDefault();
-    if (dt) dt.dropEffect = "copy";
-    mountEl?.classList?.add("is-image-drag-over");
-  }, listenerOpts);
-
-  textarea.addEventListener("dragleave", (event) => {
-    if (!textarea.contains?.(event.relatedTarget)) {
-      mountEl?.classList?.remove("is-image-drag-over");
-    }
-  }, listenerOpts);
-
-  textarea.addEventListener("drop", async (event) => {
-    mountEl?.classList?.remove("is-image-drag-over");
-    if (typeof onImportDroppedImage !== "function" || !activeFileId || typeof extractImageFilesFromDataTransfer !== "function") return;
-    const imgFiles = extractImageFilesFromDataTransfer(event.dataTransfer);
-    if (imgFiles.length === 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    await handleFallbackImportedImages(imgFiles);
-  }, listenerOpts);
-
-  textarea.addEventListener("paste", async (event) => {
-    if (typeof onImportDroppedImage !== "function" || !activeFileId || typeof extractImageFilesFromDataTransfer !== "function") return;
-    const imgFiles = extractImageFilesFromDataTransfer(event.clipboardData);
-    if (imgFiles.length === 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    await handleFallbackImportedImages(imgFiles);
-  }, listenerOpts);
+  }
 
   textarea.addEventListener("scroll", () => {
     fallbackMinimap?.updateSlider();
   }, { passive: true, ...(listenerController ? { signal: listenerController.signal } : {}) });
 
   textarea.addEventListener("input", () => {
-    if (activeFileId) {
-      onDocChange(activeFileId, textarea.value);
-      if (isLiveLintablePath(activeFileId)) {
-        scheduleLiveLint(activeFileId);
-      }
-    }
+    notifyDocEdited(textarea.value);
     fallbackMinimap?.render({ debounced: true });
     refreshFallbackAutocomplete();
     emitSel();
@@ -348,25 +301,25 @@ export function createFallbackEditor({
       const pos = Math.max(0, start + text.length - cursorBack);
       textarea.setSelectionRange(pos, pos);
     }
-    if (activeFileId) {
-      onDocChange(activeFileId, textarea.value);
-      if (isLiveLintablePath(activeFileId)) {
-        scheduleLiveLint(activeFileId);
-      }
-    }
+    notifyDocEdited(textarea.value);
     fallbackMinimap?.render({ debounced: true });
     refreshFallbackAutocomplete();
     emitSel();
   }
 
-  function goToFallbackLine(lineNo) {
-    const target = Math.max(1, parseInt(lineNo, 10) || 1);
+  function getLineStartOffset(lineNo) {
     const lines = getFallbackLines();
-    const boundedLine = Math.min(target, lines.length);
+    const boundedLine = Math.max(1, Math.min(lineNo, lines.length));
     let offset = 0;
     for (let i = 0; i < boundedLine - 1; i++) {
       offset += lines[i].length + 1;
     }
+    return { offset, boundedLine };
+  }
+
+  function goToFallbackLine(lineNo) {
+    const target = Math.max(1, parseInt(lineNo, 10) || 1);
+    const { offset, boundedLine } = getLineStartOffset(target);
     textarea.focus();
     textarea.setSelectionRange(offset, offset);
     const approxLineHeight = 20;
@@ -405,32 +358,8 @@ export function createFallbackEditor({
 
   function setLiveMarkers(fileId, issues = []) {
     if (!fileId || fileId !== activeFileId) return;
-    const normalized = [];
-    if (Array.isArray(issues)) {
-      for (const issue of issues) {
-        if (!issue || !(issue.line > 0)) continue;
-        normalized.push({
-          lineNum: Math.max(1, parseInt(issue.line, 10) || 1),
-          column: Math.max(1, parseInt(issue.column, 10) || 1),
-          severity: issue.severity === "warning" ? "warning" : "error",
-          errorMessage: String(issue.message || "Error de sintaxis")
-        });
-      }
-    }
-    const prevMarkers = errorMarkers.getMarkers(fileId);
-    if (
-      prevMarkers.length === normalized.length &&
-      prevMarkers.every((m, idx) => m.lineNum === normalized[idx].lineNum && m.errorMessage === normalized[idx].errorMessage)
-    ) {
-      return;
-    }
-    errorMarkers.clearFile(fileId);
-    for (const item of normalized) {
-      errorMarkers.addMarker(fileId, item.lineNum, item.errorMessage, {
-        column: item.column,
-        severity: item.severity
-      });
-    }
+    const { changed } = errorMarkers.replaceLiveMarkers(fileId, issues);
+    if (!changed) return;
     syncFallbackErrorRuler();
     notifyDiagnosticsChange(fileId);
   }
@@ -508,12 +437,7 @@ export function createFallbackEditor({
       textarea.value = smart.text;
       textarea.setSelectionRange(smart.from, smart.from + smart.insertedText.length);
     }
-    if (activeFileId) {
-      onDocChange(activeFileId, textarea.value);
-      if (isLiveLintablePath(activeFileId)) {
-        scheduleLiveLint(activeFileId);
-      }
-    }
+    notifyDocEdited(textarea.value);
     fallbackMinimap?.render({ debounced: true });
     emitSel();
   }
@@ -525,23 +449,23 @@ export function createFallbackEditor({
       prevLine = textarea.value.slice(0, head).split("\n").length;
     }
     textarea.value = text;
-    let nextOffset = 0;
-    if (preserveCursorLine && prevLine > 1) {
-      const lines = getFallbackLines();
-      const clamped = Math.max(1, Math.min(prevLine, lines.length));
-      for (let i = 0; i < clamped - 1; i += 1) {
-        nextOffset += lines[i].length + 1;
-      }
-    }
+    const nextOffset = preserveCursorLine && prevLine > 1 ? getLineStartOffset(prevLine).offset : 0;
     textarea.setSelectionRange(nextOffset, nextOffset);
-    if (activeFileId) {
-      onDocChange?.(activeFileId, text);
-      if (isLiveLintablePath(activeFileId)) {
-        scheduleLiveLint(activeFileId);
-      }
-    }
+    notifyDocEdited(text);
     fallbackMinimap?.render({ debounced: true });
     emitSel();
+  }
+
+  function clearActiveFile() {
+    cancelLiveLint();
+    activeFileId = null;
+    textarea.value = "";
+    fallbackAutocompleteBar.hide();
+    clearErrorMarkers();
+    notifyDiagnosticsChange(null);
+    fallbackMinimap?.render();
+    fallbackMinimap?.updateSlider();
+    onSelectionChange?.({ text: "", lineCount: 0, cursorLine: 1, cursorCol: 1 });
   }
 
   return {
@@ -567,32 +491,14 @@ export function createFallbackEditor({
         cancelLiveLint();
       }
     },
-    clearActiveFile() {
-      cancelLiveLint();
-      activeFileId = null;
-      textarea.value = "";
-      fallbackAutocompleteBar.hide();
-      clearErrorMarkers();
-      notifyDiagnosticsChange(null);
-      fallbackMinimap?.render();
-      fallbackMinimap?.updateSlider();
-      onSelectionChange?.({ text: "", lineCount: 0, cursorLine: 1, cursorCol: 1 });
-    },
+    clearActiveFile,
     dropFileState(fileId, isFolder = false) {
       errorMarkers.dropFile(fileId, isFolder);
       const affectsActive =
         activeFileId === fileId ||
         Boolean(isFolder && typeof fileId === "string" && fileId && activeFileId?.startsWith(`${fileId}/`));
       if (affectsActive) {
-        cancelLiveLint();
-        activeFileId = null;
-        textarea.value = "";
-        fallbackAutocompleteBar.hide();
-        clearErrorMarkers();
-        notifyDiagnosticsChange(null);
-        fallbackMinimap?.render();
-        fallbackMinimap?.updateSlider();
-        onSelectionChange?.({ text: "", lineCount: 0, cursorLine: 1, cursorCol: 1 });
+        clearActiveFile();
       }
     },
     purgeViewDocument() {
@@ -627,12 +533,7 @@ export function createFallbackEditor({
     replaceEntireDocument,
     addErrorMarker(lineNum, errorMessage) {
       const { marker } = errorMarkers.addMarker(activeFileId, lineNum, errorMessage);
-      const lines = getFallbackLines();
-      const boundedLine = Math.min(marker.lineNum, lines.length);
-      let offset = 0;
-      for (let i = 0; i < boundedLine - 1; i++) {
-        offset += lines[i].length + 1;
-      }
+      const { offset } = getLineStartOffset(marker.lineNum);
       textarea.setSelectionRange(offset, offset);
       syncFallbackErrorRuler();
       notifyDiagnosticsChange(activeFileId);
@@ -690,10 +591,7 @@ export function createFallbackEditor({
           explicit: true
         }).items;
       }
-      const query = prefix !== undefined
-        ? prefix
-        : extractWordBeforeCursor(textarea.value, textarea.selectionEnd ?? textarea.value.length).word;
-      return getLanguageCompletions(activeLang, query, textarea.value);
+      return getLanguageCompletions(activeLang, prefix, textarea.value);
     },
     acceptTopCompletion: () => {
       if (!fallbackAutocompleteBar.isOpen()) {

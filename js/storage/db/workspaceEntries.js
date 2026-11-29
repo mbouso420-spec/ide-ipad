@@ -8,6 +8,7 @@ import {
   resolveTxError,
   normalizePath,
   makeFileKey,
+  createFolderRecord,
   getRecord,
   resolveEntryBaselineBase64,
   broadcastWorkspaceChange
@@ -176,17 +177,7 @@ export async function upsertEntry(
               return;
             }
             if (!existingFolder || existingFolder.deleted) {
-              store.put({
-                key: folderKey,
-                projectId,
-                path: nextPrefix,
-                isFolder: true,
-                content: "",
-                baseContent: "",
-                contentLoaded: true,
-                deleted: false,
-                updatedAt: Date.now()
-              });
+              store.put(createFolderRecord(projectId, nextPrefix));
             }
             ensureParentAt(idx + 1, nextPrefix, latestExisting);
           };
@@ -422,18 +413,7 @@ export async function renameProjectEntry(projectId, oldPath, newPath, isFolder) 
                 if (ensuredFolders.has(prefix)) continue;
                 const existingFolder = rawByPath.get(prefix);
                 if (!existingFolder || existingFolder.deleted) {
-                  const folderKey = makeFileKey(projectId, prefix);
-                  store.put({
-                    key: folderKey,
-                    projectId,
-                    path: prefix,
-                    isFolder: true,
-                    content: "",
-                    baseContent: "",
-                    contentLoaded: true,
-                    deleted: false,
-                    updatedAt: now
-                  });
+                  store.put(createFolderRecord(projectId, prefix, now));
                 }
                 ensuredFolders.add(prefix);
               }
@@ -662,17 +642,7 @@ export async function discardEntryChange(projectId, targetPath) {
                 return;
               }
               if (!folder || folder.deleted) {
-                foldersToCreate.push({
-                  key: folderKey,
-                  projectId,
-                  path: nextPrefix,
-                  isFolder: true,
-                  content: "",
-                  baseContent: "",
-                  contentLoaded: true,
-                  deleted: false,
-                  updatedAt: now
-                });
+                foldersToCreate.push(createFolderRecord(projectId, nextPrefix, now));
               }
               checkAndCreateParents(idx + 1, nextPrefix, foldersToCreate);
             };

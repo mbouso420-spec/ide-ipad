@@ -1,7 +1,7 @@
+import { isAbortError } from "../net/networkErrors.js";
 import { formatSafeErrorMessage } from "../security/credentialGuard.js";
 import { setGithubStatus as setStatus } from "./githubLocalBackupPanel.js";
-
-const GITHUB_COMMIT_URL_PREFIX = "https://github.com/";
+import { toSafeGithubHtmlUrl } from "./githubService.js";
 
 const FILE_STATUS_BADGES = {
   added: { letter: "A", cls: "is-added", label: "Agregado" },
@@ -39,9 +39,7 @@ export function formatCommitLocalDate(iso) {
  * @returns {string}
  */
 export function getSafeGithubCommitUrl(url) {
-  if (typeof url !== "string") return "";
-  const trimmed = url.trim();
-  return trimmed.startsWith(GITHUB_COMMIT_URL_PREFIX) ? trimmed : "";
+  return toSafeGithubHtmlUrl(url);
 }
 
 function getRepoKey(project) {
@@ -49,10 +47,6 @@ function getRepoKey(project) {
   const { owner, repo, branch } = project.github;
   if (!owner || !repo) return "";
   return `${owner}/${repo}@${branch || ""}`;
-}
-
-function isAbortError(err, signal) {
-  return Boolean(signal?.aborted || err?.name === "AbortError");
 }
 
 function getFileStatusMeta(status) {

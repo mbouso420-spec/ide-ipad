@@ -3,9 +3,9 @@
  */
 
 import { escapeHtml } from "../utils/dom.js";
+import { PROTOTYPE_POLLUTION_SEGMENTS } from "../utils/encoding.js";
 import { splitMarkdownCodeFences } from "../preview/markdownPreview.js";
 
-const FORBIDDEN_PATH_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 // Rechaza controles C0/C1, separadores Unicode de línea/párrafo y overrides/isolates BiDi (Trojan Source)
 const UNSAFE_RAW_PATH_CHARS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/;
 const UNSAFE_PATH_PUNCT_RE = /[:*?"<>|]/;
@@ -74,7 +74,7 @@ function sanitizeDetectedFilePath(rawCandidate) {
   for (const part of rawParts) {
     const seg = part.trim();
     if (!seg || seg === ".") continue;
-    if (seg === ".." || seg.length > 255 || FORBIDDEN_PATH_SEGMENTS.has(seg.toLowerCase())) {
+    if (seg === ".." || seg.length > 255 || PROTOTYPE_POLLUTION_SEGMENTS.has(seg.toLowerCase())) {
       return null;
     }
     cleanParts.push(seg);

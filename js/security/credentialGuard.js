@@ -6,6 +6,10 @@
 
 export const LOCKOUT_THRESHOLD = 4;
 export const LOCKOUT_DURATIONS_MS = [30_000, 120_000, 300_000]; // 30s -> 2m -> 5m
+export const CONTROL_CHARS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+export const CONTROL_CHARS_GLOBAL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
+export const GITHUB_TOKEN_STORAGE_KEY = "ide.github.pat";
+export const CREDENTIALS_UPDATED_EVENT = "studio-credentials-updated";
 const LOCKOUT_STALE_RESET_MS = 3_600_000; // 1 hora sin incidentes reinicia historial viejo
 const LOCKOUT_STORAGE_PREFIX = "ide.security.lockout.";
 const MAX_REJECTED_HASHES_PER_SCOPE = 500;
@@ -337,7 +341,7 @@ export function validateCredentialFormat(kindOrProvider, rawToken) {
   }
 
   // Detectar caracteres de control o saltos de línea incluso en los bordes (inyección CRLF en cabeceras HTTP)
-  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(rawToken)) {
+  if (CONTROL_CHARS_RE.test(rawToken)) {
     return {
       valid: false,
       reason: "La credencial contiene caracteres de control o saltos de línea no permitidos.",
@@ -623,7 +627,7 @@ function scrubSensitiveHeaders(headers, extraKnownSecrets = [], depth = 0, seen 
   return clean;
 }
 
-function scrubRequestOrConfig(obj, extraKnownSecrets, depth, seen) {
+function scrubPlainObject(obj, extraKnownSecrets, depth, seen) {
   const copy = Object.create(null);
   for (const [k, v] of Object.entries(obj)) {
     if (k === "__proto__") continue;
@@ -632,8 +636,6 @@ function scrubRequestOrConfig(obj, extraKnownSecrets, depth, seen) {
       copy[k] = scrubSensitiveHeaders(v, extraKnownSecrets, depth + 1, seen);
     } else if (SENSITIVE_OBJECT_KEYS.has(lowerKey)) {
       copy[k] = "[REDACTED]";
-    } else if (lowerKey === "url" && typeof v === "string") {
-      copy[k] = redactSensitiveTokens(v, extraKnownSecrets);
     } else if (typeof v === "string") {
       copy[k] = redactSensitiveTokens(v, extraKnownSecrets);
     } else if (v && typeof v === "object") {
@@ -684,10 +686,10 @@ export function sanitizeErrorCause(error, extraKnownSecrets = [], depth = 0, see
       safeErr.headers = scrubSensitiveHeaders(error.headers, extraKnownSecrets, depth + 1, seen);
     }
     if (error.request && typeof error.request === "object") {
-      safeErr.request = scrubRequestOrConfig(error.request, extraKnownSecrets, depth, seen);
+      safeErr.request = scrubPlainObject(error.request, extraKnownSecrets, depth, seen);
     }
     if (error.config && typeof error.config === "object") {
-      safeErr.config = scrubRequestOrConfig(error.config, extraKnownSecrets, depth, seen);
+      safeErr.config = scrubPlainObject(error.config, extraKnownSecrets, depth, seen);
     }
     if (error.response && typeof error.response === "object") {
       safeErr.response = sanitizeErrorCause(error.response, extraKnownSecrets, depth + 1, seen);
@@ -698,23 +700,7 @@ export function sanitizeErrorCause(error, extraKnownSecrets = [], depth = 0, see
     return safeErr;
   }
 
-  const out = Object.create(null);
-  for (const [k, v] of Object.entries(error)) {
-    if (k === "__proto__") continue;
-    const lowerKey = k.toLowerCase();
-    if (lowerKey === "headers") {
-      out[k] = scrubSensitiveHeaders(v, extraKnownSecrets, depth + 1, seen);
-    } else if (SENSITIVE_OBJECT_KEYS.has(lowerKey)) {
-      out[k] = "[REDACTED]";
-    } else if (typeof v === "string") {
-      out[k] = redactSensitiveTokens(v, extraKnownSecrets);
-    } else if (v && typeof v === "object") {
-      out[k] = sanitizeErrorCause(v, extraKnownSecrets, depth + 1, seen);
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
+  return scrubPlainObject(error, extraKnownSecrets, depth, seen);
 }
 
 /**

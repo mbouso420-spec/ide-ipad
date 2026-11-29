@@ -548,6 +548,25 @@ export function initExplorerController({
     onSaveRepoOffline?.();
   }, listenOpts);
 
+  function bindInlineFormKeydown(form, focusable, onCancel) {
+    form.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      } else if (event.key === "Tab") {
+        const idx = focusable.indexOf(document.activeElement);
+        if (event.shiftKey && idx <= 0) {
+          event.preventDefault();
+          focusable[focusable.length - 1].focus();
+        } else if (!event.shiftKey && idx === focusable.length - 1) {
+          event.preventDefault();
+          focusable[0].focus();
+        }
+      }
+    });
+  }
+
   function openInlineCreator({ placeholder, initialValue, ariaLabel, onSubmit }) {
     if (!inlineSlot) return;
     inlineSlot.hidden = false;
@@ -588,23 +607,7 @@ export function initExplorerController({
     };
 
     cancelBtn.addEventListener("click", close);
-    form.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-      } else if (event.key === "Tab") {
-        const focusable = [input, okBtn, cancelBtn];
-        const idx = focusable.indexOf(document.activeElement);
-        if (event.shiftKey && idx <= 0) {
-          event.preventDefault();
-          cancelBtn.focus();
-        } else if (!event.shiftKey && idx === focusable.length - 1) {
-          event.preventDefault();
-          input.focus();
-        }
-      }
-    });
+    bindInlineFormKeydown(form, [input, okBtn, cancelBtn], close);
 
     let submitting = false;
     form.addEventListener("submit", async (event) => {
@@ -1060,23 +1063,7 @@ export function initExplorerController({
     };
 
     cancelBtn.addEventListener("click", cancel);
-    form.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        cancel();
-      } else if (event.key === "Tab") {
-        const focusable = [input, okBtn, cancelBtn];
-        const idx = focusable.indexOf(document.activeElement);
-        if (event.shiftKey && idx <= 0) {
-          event.preventDefault();
-          cancelBtn.focus();
-        } else if (!event.shiftKey && idx === focusable.length - 1) {
-          event.preventDefault();
-          input.focus();
-        }
-      }
-    });
+    bindInlineFormKeydown(form, [input, okBtn, cancelBtn], cancel);
 
     const wrapper = document.createElement("div");
 

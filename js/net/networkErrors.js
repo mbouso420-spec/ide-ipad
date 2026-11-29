@@ -9,6 +9,19 @@ const NETWORK_MESSAGE_RE =
   /failed to fetch|load failed|networkerror|network request failed|network error|fetch failed|err_internet|err_network|the internet connection appears to be offline/i;
 
 /**
+ * Indica si un error corresponde a una cancelación (AbortError) o si el AbortSignal fue abortado.
+ * @param {unknown} error
+ * @param {AbortSignal | null} [signal=null]
+ * @returns {boolean}
+ */
+export function isAbortError(error, signal = null) {
+  return Boolean(
+    signal?.aborted ||
+    (error && typeof error === "object" && /** @type {any} */ (error).name === "AbortError")
+  );
+}
+
+/**
  * @param {unknown} error
  * @returns {boolean}
  */

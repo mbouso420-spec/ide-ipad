@@ -563,13 +563,18 @@ async function initApp() {
   keyboardRouter.registerGlobalShortcut("ctrl+shift+f", () => globalSearchModal.open());
   keyboardRouter.registerGlobalShortcut("meta+shift+f", () => globalSearchModal.open());
 
-  const getContextSnapshot = () => {
+  const getOpenTextContext = () => {
     const rawActive = activeFileId ? filesOnly.find((f) => f.id === activeFileId) ?? null : null;
     const activeFile = rawActive && isBinaryFile(rawActive) ? null : rawActive;
     const otherOpenFiles = openTabIds
       .filter((id) => id !== activeFileId)
       .map((id) => filesOnly.find((f) => f.id === id))
       .filter((f) => Boolean(f) && f.contentLoaded !== false && !isBinaryFile(f));
+    return { activeFile, otherOpenFiles };
+  };
+
+  const getContextSnapshot = () => {
+    const { activeFile, otherOpenFiles } = getOpenTextContext();
     const projectFiles = filesOnly
       .filter((f) => !isBinaryFile(f))
       .map((f) => ({
@@ -607,12 +612,7 @@ async function initApp() {
   };
 
   const getTokenContextSnapshot = () => {
-    const rawActive = activeFileId ? filesOnly.find((f) => f.id === activeFileId) ?? null : null;
-    const activeFile = rawActive && isBinaryFile(rawActive) ? null : rawActive;
-    const otherOpenFiles = openTabIds
-      .filter((id) => id !== activeFileId)
-      .map((id) => filesOnly.find((f) => f.id === id))
-      .filter((f) => Boolean(f) && f.contentLoaded !== false && !isBinaryFile(f));
+    const { activeFile, otherOpenFiles } = getOpenTextContext();
 
     return {
       activeFile: activeFile

@@ -3,7 +3,7 @@
  */
 
 import { escapeHtml } from "../../utils/dom.js";
-import { makeFileKey } from "./dbCore.js";
+import { createFolderRecord, makeFileKey } from "./dbCore.js";
 
 export const SEED_ENTRIES = [
   {
@@ -204,17 +204,7 @@ export function buildProjectTemplatePayload(projectId, cleanName, templateId, no
 
   const records = [];
   for (const folderPath of folders) {
-    records.push({
-      key: makeFileKey(projectId, folderPath),
-      projectId,
-      path: folderPath,
-      isFolder: true,
-      content: "",
-      baseContent: "",
-      contentLoaded: true,
-      deleted: false,
-      updatedAt: now
-    });
+    records.push(createFolderRecord(projectId, folderPath, now));
   }
   for (const item of files) {
     records.push({

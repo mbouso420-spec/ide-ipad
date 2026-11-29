@@ -755,12 +755,6 @@
   background: var(--color-error);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .models-meter-fill {
-    transition: none;
-  }
-}
-
 .models-provider-list {
   display: flex;
   flex-direction: column;
@@ -825,15 +819,6 @@
   gap: 4px;
   width: 100%;
   margin-top: 2px;
-}
-
-.models-provider-meter-legend {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-xs);
-  font-size: var(--text-xs);
-  color: var(--color-muted);
 }
 
 .models-provider-name {
@@ -1042,6 +1027,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .models-meter-fill,
   .models-quota-bar-fill {
     transition: none;
   }
@@ -1200,18 +1186,6 @@
   color: var(--color-muted);
 }
 
-@media (pointer: coarse) {
-  .models-sim-pill,
-  .theme-swatch-card,
-  .models-quota-console-link {
-    min-height: 44px;
-  }
-
-  .models-quota-console-link {
-    padding-inline: var(--space-xs);
-  }
-}
-
 .models-verify-feedback {
   font-size: var(--text-xs);
   padding: 5px 8px;
@@ -1234,13 +1208,18 @@
   color: var(--color-error);
 }
 
-.models-context-caption {
-  font-size: 0.7rem;
-  color: var(--color-muted);
-}
-
 /* Cascada global táctil iOS/iPadOS (< 16px dispara auto-zoom en WebKit): unifica piso 16px junto a las hojas específicas */
 @media (pointer: coarse) {
+  .models-sim-pill,
+  .theme-swatch-card,
+  .models-quota-console-link {
+    min-height: 44px;
+  }
+
+  .models-quota-console-link {
+    padding-inline: var(--space-xs);
+  }
+
   input,
   select,
   textarea,

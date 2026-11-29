@@ -1,8 +1,10 @@
 import { getKeyStorageMode, notifyCredentialsUpdated } from "../ai/providers.js";
-import { sanitizeRemoteRepoPath } from "../storage/db/dbCore.js";
+import { isValidBase64String, sanitizeRemoteRepoPath } from "../storage/db/dbCore.js";
 import { toFriendlyNetworkError } from "../net/networkErrors.js";
 import {
   AuthLockoutError,
+  CONTROL_CHARS_RE,
+  GITHUB_TOKEN_STORAGE_KEY,
   assertNotLockedOut,
   checkAuthLockout,
   CredentialFormatError,
@@ -18,7 +20,7 @@ import {
 import { isBinaryFile, isImageFile, MAX_GITHUB_IMAGE_BYTES, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
 import { base64ToBytes, hasNullBytes, slugifyName, utf8ToBase64 } from "../utils/encoding.js";
 
-const GH_TOKEN_KEY = "ide.github.pat";
+const GH_TOKEN_KEY = GITHUB_TOKEN_STORAGE_KEY;
 const GH_SCOPE = "github";
 const GH_REPOS_CACHE_KEY = "ide.github.reposCache";
 const GH_USER_CACHE_KEY = "ide.github.userLogin";
@@ -30,6 +32,8 @@ const MAX_GIST_PAYLOAD_BYTES = 9 * 1024 * 1024;
 const MAX_GIST_RESTORE_ENTRIES = 2000;
 const VALID_REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const RESERVED_GIST_FILENAMES = new Set(["__proto__", "constructor", "prototype", "studio_project.json"]);
+const GIST_PERMISSION_DENIED_DETAIL =
+  "Resource not accessible by personal access token: Tu token de GitHub no tiene permiso para Gists. Activá 'Account permissions -> Gists (Read and write)' en GitHub o usá un Token Classic con la casilla 'gist'.";
 
 /**
  * Valida estrictamente un segmento de propietario o repositorio en GitHub (sin traversal ni separadores).
@@ -63,7 +67,7 @@ export function parseRepoFullName(fullName) {
 
 function validateGithubRouteParam(key, rawValue) {
   const val = String(rawValue ?? "");
-  if (!val || /[\x00-\x1f\x7f-\x9f\u2028\u2029?#\\]/.test(val)) {
+  if (!val || CONTROL_CHARS_RE.test(val) || /[?#\\]/.test(val)) {
     throw new Error(`Parámetro de ruta GitHub inválido (${key}).`);
   }
   if (key === "owner" || key === "repo") {
@@ -159,20 +163,24 @@ function isRemoteRepoEmpty(err, { allowNotFound = false } = {}) {
   return false;
 }
 
-export function getGithubToken() {
+function readGithubStorageKey(key) {
   try {
     if (getKeyStorageMode() === "session") {
-      return window.sessionStorage.getItem(GH_TOKEN_KEY) || "";
+      return window.sessionStorage.getItem(key) || "";
     }
-    return window.sessionStorage.getItem(GH_TOKEN_KEY) || window.localStorage.getItem(GH_TOKEN_KEY) || "";
+    return window.sessionStorage.getItem(key) || window.localStorage.getItem(key) || "";
   } catch {
     return "";
   }
 }
 
+export function getGithubToken() {
+  return readGithubStorageKey(GH_TOKEN_KEY);
+}
+
 export function saveGithubToken(token) {
   const raw = String(token || "");
-  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(raw) || /[^\x00-\xff]/.test(raw)) {
+  if (CONTROL_CHARS_RE.test(raw) || /[^\x00-\xff]/.test(raw)) {
     return;
   }
   const trimmed = raw.trim();
@@ -200,18 +208,7 @@ export function clearGithubToken() {
 }
 
 export function getCachedGithubUserLogin() {
-  try {
-    if (getKeyStorageMode() === "session") {
-      return window.sessionStorage.getItem(GH_USER_CACHE_KEY) || "";
-    }
-    return (
-      window.sessionStorage.getItem(GH_USER_CACHE_KEY) ||
-      window.localStorage.getItem(GH_USER_CACHE_KEY) ||
-      ""
-    );
-  } catch {
-    return "";
-  }
+  return readGithubStorageKey(GH_USER_CACHE_KEY);
 }
 
 function saveCachedGithubUserLogin(login) {
@@ -229,11 +226,7 @@ function saveCachedGithubUserLogin(login) {
 
 export function getCachedUserRepositories() {
   try {
-    const raw =
-      getKeyStorageMode() === "session"
-        ? window.sessionStorage.getItem(GH_REPOS_CACHE_KEY)
-        : window.sessionStorage.getItem(GH_REPOS_CACHE_KEY) ||
-          window.localStorage.getItem(GH_REPOS_CACHE_KEY);
+    const raw = readGithubStorageKey(GH_REPOS_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -253,6 +246,17 @@ function saveCachedUserRepositories(repos) {
     store.setItem(GH_REPOS_CACHE_KEY, JSON.stringify(slim));
   } catch {
     // Ignorar cuota de almacenamiento
+  }
+}
+
+function assertTokenNotRejectedInSession(cleanToken) {
+  if (isTokenRejectedInSession(GH_SCOPE, cleanToken)) {
+    const rejectedErr = new Error(
+      "GitHub rechazó este token previamente en esta sesión. Ingresá un nuevo Personal Access Token."
+    );
+    rejectedErr.status = 401;
+    rejectedErr.rejectedInSession = true;
+    throw rejectedErr;
   }
 }
 
@@ -276,29 +280,15 @@ async function createGithubClient(token, { requireToken = true } = {}) {
     cleanToken = fmt.clean;
 
     // 3. Bloqueo de sesión por huella ya rechazada previamente con 401
-    if (isTokenRejectedInSession(GH_SCOPE, cleanToken)) {
-      const rejectedErr = new Error(
-        "GitHub rechazó este token previamente en esta sesión. Ingresá un nuevo Personal Access Token."
-      );
-      rejectedErr.status = 401;
-      rejectedErr.rejectedInSession = true;
-      throw rejectedErr;
-    }
+    assertTokenNotRejectedInSession(cleanToken);
   }
 
-  const raw = await createRawGithubClient(cleanToken);
+  const raw = createRawGithubClient(cleanToken);
   return {
     async request(route, params = {}) {
       if (cleanToken) {
         assertNotLockedOut(GH_SCOPE);
-        if (isTokenRejectedInSession(GH_SCOPE, cleanToken)) {
-          const rejectedErr = new Error(
-            "GitHub rechazó este token previamente en esta sesión. Ingresá un nuevo Personal Access Token."
-          );
-          rejectedErr.status = 401;
-          rejectedErr.rejectedInSession = true;
-          throw rejectedErr;
-        }
+        assertTokenNotRejectedInSession(cleanToken);
       }
 
       try {
@@ -351,9 +341,7 @@ async function createGithubClient(token, { requireToken = true } = {}) {
           route.includes("/gists") &&
           rawMsg.includes("Resource not accessible by personal access token")
         ) {
-          const gistErr = new Error(
-            "GitHub API: Resource not accessible by personal access token: Tu token de GitHub no tiene permiso para Gists. Activá 'Account permissions -> Gists (Read and write)' en GitHub o usá un Token Classic con la casilla 'gist'."
-          );
+          const gistErr = new Error(`GitHub API: ${GIST_PERMISSION_DENIED_DETAIL}`);
           gistErr.status = 403;
           gistErr.cause = sanitizeErrorCause(error, [cleanToken]);
           throw gistErr;
@@ -412,7 +400,7 @@ function isGithubCredentialRejection403(lowerMsg) {
   );
 }
 
-async function createRawGithubClient(token) {
+function createRawGithubClient(token) {
   return {
     async request(route, params = {}) {
       const [method, rawPath] = route.split(" ");
@@ -466,8 +454,7 @@ async function createRawGithubClient(token) {
             // Ignorar
           }
           if (detail.includes("Resource not accessible by personal access token") && rawPath.startsWith("/gists")) {
-            detail =
-              "Resource not accessible by personal access token: Tu token de GitHub no tiene permiso para Gists. Activá 'Account permissions -> Gists (Read and write)' en GitHub o usá un Token Classic con la casilla 'gist'.";
+            detail = GIST_PERMISSION_DENIED_DETAIL;
           }
           const retryAfterSeconds =
             res.status === 403 || res.status === 429 ? parseGithubRetryAfterSeconds(res.headers) : 0;
@@ -652,6 +639,19 @@ export async function createRepoBranch({ token, owner, repo, branchName, fromSha
   };
 }
 
+function emptyRepoIndex(branch) {
+  return { commitSha: null, isEmptyRepo: true, branch, entries: [] };
+}
+
+function isIgnoredRemoteRepoPath(safePath) {
+  return safePath.startsWith("node_modules/") || safePath.startsWith(".git/");
+}
+
+function getMaxRemoteFileBytes(safePath) {
+  if (isImageFile(safePath)) return MAX_GITHUB_IMAGE_BYTES;
+  return isBinaryFile(safePath) ? MAX_IMPORT_FILE_BYTES : MAX_TEXT_FILE_BYTES;
+}
+
 /**
  * Obtiene únicamente el índice liviano de carpetas y archivos del repositorio (sin descargar contenidos),
  * permitiendo mostrar cualquier repositorio en el Explorador en ~250ms bajo demanda.
@@ -675,12 +675,7 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
       }
       const defaultBranch = repoInfo.default_branch || branch || "main";
       if (isRemoteRepoEmpty(err)) {
-        return {
-          commitSha: null,
-          isEmptyRepo: true,
-          branch: defaultBranch,
-          entries: []
-        };
+        return emptyRepoIndex(defaultBranch);
       }
 
       // Ante 404 en /branches/{branch}, validar que realmente sea un repo vacío y no una rama inexistente.
@@ -697,12 +692,7 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
           }
         } catch (defErr) {
           if (isRemoteRepoEmpty(defErr)) {
-            return {
-              commitSha: null,
-              isEmptyRepo: true,
-              branch: defaultBranch,
-              entries: []
-            };
+            return emptyRepoIndex(defaultBranch);
           }
           if (defErr?.status && defErr.status !== 404) {
             throw defErr;
@@ -721,44 +711,21 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
             if (branchList.length > 0) {
               repoHasCommits = true;
             } else {
-              return {
-                commitSha: null,
-                isEmptyRepo: true,
-                branch: defaultBranch,
-                entries: []
-              };
+              return emptyRepoIndex(defaultBranch);
             }
           }
         } catch (listErr) {
           if (isRemoteRepoEmpty(listErr)) {
-            return {
-              commitSha: null,
-              isEmptyRepo: true,
-              branch: defaultBranch,
-              entries: []
-            };
+            return emptyRepoIndex(defaultBranch);
           }
           if (listErr?.status && listErr.status !== 404) {
             throw listErr;
-          }
-          if (repoInfo.size === 0 && (!branch || branch === defaultBranch)) {
-            return {
-              commitSha: null,
-              isEmptyRepo: true,
-              branch: defaultBranch,
-              entries: []
-            };
           }
         }
       }
 
       if (!repoHasCommits && repoInfo.size === 0 && (!branch || branch === defaultBranch)) {
-        return {
-          commitSha: null,
-          isEmptyRepo: true,
-          branch: defaultBranch,
-          entries: []
-        };
+        return emptyRepoIndex(defaultBranch);
       }
       throw err;
     }
@@ -768,7 +735,7 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
   const commitSha = branchInfo?.commit?.sha;
   const treeSha = branchInfo?.commit?.commit?.tree?.sha || commitSha;
   if (!commitSha || !treeSha) {
-    return { commitSha: null, isEmptyRepo: true, branch, entries: [] };
+    return emptyRepoIndex(branch);
   }
 
   let treeData;
@@ -781,7 +748,7 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
     });
   } catch (err) {
     if (isRemoteRepoEmpty(err)) {
-      return { commitSha: null, isEmptyRepo: true, branch, entries: [] };
+      return emptyRepoIndex(branch);
     }
     throw err;
   }
@@ -793,14 +760,8 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
       if (node.type !== "blob" || !safePath || !node.sha) return false;
       // Los enlaces simbólicos (120000) no son archivos de texto editables: editarlos los convertiría en archivos comunes.
       if (node.mode === "120000") return false;
-      if (safePath.startsWith("node_modules/") || safePath.startsWith(".git/")) return false;
-      const isBin = isBinaryFile(safePath);
-      const maxSize = isImageFile(safePath)
-        ? MAX_GITHUB_IMAGE_BYTES
-        : isBin
-          ? MAX_IMPORT_FILE_BYTES
-          : MAX_TEXT_FILE_BYTES;
-      if (typeof node.size === "number" && node.size > maxSize) return false;
+      if (isIgnoredRemoteRepoPath(safePath)) return false;
+      if (typeof node.size === "number" && node.size > getMaxRemoteFileBytes(safePath)) return false;
       return true;
     })
     .map(({ node, safePath }) => ({
@@ -1060,22 +1021,12 @@ export async function compareRemoteCommits({ token, owner, repo, base, head }) {
     .map((f) => {
       if (f?.mode === "120000") return null;
       const safePath = sanitizeRemoteRepoPath(f?.filename);
-      if (!safePath) return null;
-      if (safePath.startsWith("node_modules/") || safePath.startsWith(".git/")) return null;
-      if (f?.status !== "removed" && typeof f?.size === "number") {
-        const isBin = isBinaryFile(safePath);
-        const maxSize = isImageFile(safePath)
-          ? MAX_GITHUB_IMAGE_BYTES
-          : isBin
-            ? MAX_IMPORT_FILE_BYTES
-            : MAX_TEXT_FILE_BYTES;
-        if (f.size > maxSize) return null;
+      if (!safePath || isIgnoredRemoteRepoPath(safePath)) return null;
+      if (f?.status !== "removed" && typeof f?.size === "number" && f.size > getMaxRemoteFileBytes(safePath)) {
+        return null;
       }
       const safePrevRaw = f?.previous_filename ? sanitizeRemoteRepoPath(f.previous_filename) || null : null;
-      const safePrev =
-        safePrevRaw && !safePrevRaw.startsWith("node_modules/") && !safePrevRaw.startsWith(".git/")
-          ? safePrevRaw
-          : null;
+      const safePrev = safePrevRaw && !isIgnoredRemoteRepoPath(safePrevRaw) ? safePrevRaw : null;
       return {
         path: safePath,
         previousPath: safePrev,
@@ -1340,7 +1291,7 @@ function parseGithubBlobPayload(blob, { path = "", isBinary = false } = {}) {
 
   const cleanBase64 = String(blob.content || "").replace(/\s+/g, "");
   if (markedBinary) {
-    if (cleanBase64 && (cleanBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleanBase64))) {
+    if (cleanBase64 && !isValidBase64String(cleanBase64)) {
       throw new Error("La cadena Base64 está corrupta o tiene un formato inválido.");
     }
     return {
@@ -1431,6 +1382,12 @@ export async function saveProjectToGist(token, { projectName, entries, existingG
     throw new Error("El respaldo supera el límite máximo permitido (9 MB) para subir a GitHub Gist.");
   }
 
+  const formatGistResult = (res) => ({
+    id: res.id,
+    url: res.html_url || `https://gist.github.com/${res.id}`,
+    updatedAt: res.updated_at || new Date().toISOString()
+  });
+
   if (existingGistId) {
     const patchFiles = Object.assign(Object.create(null), filesPayload);
     try {
@@ -1440,7 +1397,6 @@ export async function saveProjectToGist(token, { projectName, entries, existingG
       for (const oldName of Object.keys(existingGist?.files || {})) {
         if (
           oldName &&
-          oldName !== "studio_project.json" &&
           !RESERVED_GIST_FILENAMES.has(oldName) &&
           !Object.prototype.hasOwnProperty.call(patchFiles, oldName)
         ) {
@@ -1456,11 +1412,7 @@ export async function saveProjectToGist(token, { projectName, entries, existingG
         description,
         files: patchFiles
       });
-      return {
-        id: res.id,
-        url: res.html_url || `https://gist.github.com/${res.id}`,
-        updatedAt: res.updated_at || new Date().toISOString()
-      };
+      return formatGistResult(res);
     } catch (err) {
       if (err?.status !== 404) {
         throw err;
@@ -1475,11 +1427,7 @@ export async function saveProjectToGist(token, { projectName, entries, existingG
     files: filesPayload
   });
 
-  return {
-    id: res.id,
-    url: res.html_url || `https://gist.github.com/${res.id}`,
-    updatedAt: res.updated_at || new Date().toISOString()
-  };
+  return formatGistResult(res);
 }
 
 /**
@@ -1578,12 +1526,7 @@ export async function fetchGistBackupContent(token, gistId) {
         let safeBase64 = null;
         if (isBinary && typeof e.base64 === "string") {
           const compact = e.base64.replace(/\s+/g, "");
-          if (
-            compact.length > 0 &&
-            compact.length <= maxGistBase64Chars &&
-            compact.length % 4 === 0 &&
-            /^[A-Za-z0-9+/]*={0,2}$/.test(compact)
-          ) {
+          if (compact.length > 0 && compact.length <= maxGistBase64Chars && isValidBase64String(compact)) {
             safeBase64 = compact;
           }
         }
@@ -1739,10 +1682,15 @@ function clampCommitsPerPage(perPage) {
   return Math.max(1, Math.min(50, Math.trunc(num)));
 }
 
-function toSafeGithubHtmlUrl(rawUrl) {
+export function toSafeGithubHtmlUrl(rawUrl) {
   if (typeof rawUrl !== "string") return "";
   const trimmed = rawUrl.trim();
   return trimmed.startsWith("https://github.com/") ? trimmed : "";
+}
+
+function toNonNegativeInt(value, fallback = 0) {
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.max(0, Math.trunc(num)) : fallback;
 }
 
 function mapGithubCommitSummary(rawCommit, fallbackSha = "") {
@@ -1832,15 +1780,9 @@ export async function fetchCommitDetail({ token = "", owner, repo, sha, signal =
   const data = await client.request("GET /repos/{owner}/{repo}/commits/{sha}", params);
   const summary = mapGithubCommitSummary(data, sha);
   const rawStats = data?.stats && typeof data.stats === "object" ? data.stats : {};
-  const additions = Number.isFinite(Number(rawStats.additions))
-    ? Math.max(0, Math.trunc(Number(rawStats.additions)))
-    : 0;
-  const deletions = Number.isFinite(Number(rawStats.deletions))
-    ? Math.max(0, Math.trunc(Number(rawStats.deletions)))
-    : 0;
-  const total = Number.isFinite(Number(rawStats.total))
-    ? Math.max(0, Math.trunc(Number(rawStats.total)))
-    : additions + deletions;
+  const additions = toNonNegativeInt(rawStats.additions);
+  const deletions = toNonNegativeInt(rawStats.deletions);
+  const total = toNonNegativeInt(rawStats.total, additions + deletions);
 
   const rawFiles = Array.isArray(data?.files) ? data.files.slice(0, MAX_COMMIT_DETAIL_FILES) : [];
   const files = rawFiles
@@ -1848,12 +1790,8 @@ export async function fetchCommitDetail({ token = "", owner, repo, sha, signal =
     .map((file) => ({
       filename: typeof file.filename === "string" ? file.filename : "",
       status: typeof file.status === "string" ? file.status : "modified",
-      additions: Number.isFinite(Number(file.additions))
-        ? Math.max(0, Math.trunc(Number(file.additions)))
-        : 0,
-      deletions: Number.isFinite(Number(file.deletions))
-        ? Math.max(0, Math.trunc(Number(file.deletions)))
-        : 0
+      additions: toNonNegativeInt(file.additions),
+      deletions: toNonNegativeInt(file.deletions)
     }));
 
   return {

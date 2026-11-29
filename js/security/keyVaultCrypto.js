@@ -4,16 +4,20 @@
  */
 
 import { base64ToBytes, bytesToBase64 } from "../utils/encoding.js";
+import { CONTROL_CHARS_RE } from "./credentialGuard.js";
 
 export const VAULT_FORMAT = "studio-ide-key-vault";
 export const VAULT_VERSION = 1;
+const VAULT_KDF = "PBKDF2-SHA256";
+const VAULT_CIPHER = "AES-GCM-256";
+const VAULT_AAD_VERSION = "metadata-v1";
 export const DEFAULT_PBKDF2_ITERATIONS = 310_000;
 export const MIN_ENCRYPT_PBKDF2_ITERATIONS = 150_000;
 const MIN_DECRYPT_PBKDF2_ITERATIONS = 10_000;
 const MAX_PBKDF2_ITERATIONS = 2_000_000;
 export const MIN_PASSPHRASE_LENGTH = 10;
 export const LEGACY_MIN_PASSPHRASE_LENGTH = 6;
-export const MIN_PASSPHRASE_UNIQUE_CHARS = 5;
+const MIN_PASSPHRASE_UNIQUE_CHARS = 5;
 export const MAX_PASSPHRASE_LENGTH = 512;
 export const MAX_VAULT_JSON_BYTES = 1024 * 1024; // 1 MB límite seguro antes de JSON.parse
 const SALT_BYTES = 16;
@@ -54,7 +58,7 @@ function validatePassphrase(passphrase, { isDecrypt = false } = {}) {
       `La contraseña maestra no puede superar los ${MAX_PASSPHRASE_LENGTH} caracteres.`
     );
   }
-  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(passphrase)) {
+  if (CONTROL_CHARS_RE.test(passphrase)) {
     throw new Error("La contraseña contiene caracteres de control no válidos.");
   }
   if (!isDecrypt && new Set(passphrase).size < MIN_PASSPHRASE_UNIQUE_CHARS) {
@@ -120,7 +124,7 @@ export function isEncryptedKeyVault(rawText) {
   }
 }
 
-function buildVaultAad(iterations, kdf = "PBKDF2-SHA256", cipher = "AES-GCM-256") {
+function buildVaultAad(iterations, kdf = VAULT_KDF, cipher = VAULT_CIPHER) {
   return new TextEncoder().encode(
     `${VAULT_FORMAT}|${VAULT_VERSION}|${kdf}|${Math.floor(iterations)}|${cipher}`
   );
@@ -155,9 +159,7 @@ export async function encryptKeysPayload(plainJson, passphrase, options = {}) {
   const salt = cryptoApi.getRandomValues(new Uint8Array(SALT_BYTES));
   const iv = cryptoApi.getRandomValues(new Uint8Array(IV_BYTES));
 
-  const kdf = "PBKDF2-SHA256";
-  const cipher = "AES-GCM-256";
-  const additionalData = buildVaultAad(iterations, kdf, cipher);
+  const additionalData = buildVaultAad(iterations, VAULT_KDF, VAULT_CIPHER);
   const aesKey = await deriveAesGcmKey(cryptoApi, passphrase, salt, iterations, ["encrypt"]);
   const plainBytes = new TextEncoder().encode(plainJson);
   let cipherBuffer;
@@ -180,10 +182,10 @@ export async function encryptKeysPayload(plainJson, passphrase, options = {}) {
     {
       format: VAULT_FORMAT,
       version: VAULT_VERSION,
-      kdf,
+      kdf: VAULT_KDF,
       iterations,
-      cipher,
-      aad: "metadata-v1",
+      cipher: VAULT_CIPHER,
+      aad: VAULT_AAD_VERSION,
       salt: bytesToBase64(salt),
       iv: bytesToBase64(iv),
       ciphertext: bytesToBase64(new Uint8Array(cipherBuffer)),
@@ -238,9 +240,9 @@ export async function decryptKeysPayload(encryptedJson, passphrase, options = {}
   }
 
   if (
-    (parsed.kdf !== undefined && parsed.kdf !== "PBKDF2-SHA256") ||
-    (parsed.cipher !== undefined && parsed.cipher !== "AES-GCM-256") ||
-    (parsed.aad !== undefined && parsed.aad !== "metadata-v1")
+    (parsed.kdf !== undefined && parsed.kdf !== VAULT_KDF) ||
+    (parsed.cipher !== undefined && parsed.cipher !== VAULT_CIPHER) ||
+    (parsed.aad !== undefined && parsed.aad !== VAULT_AAD_VERSION)
   ) {
     throw new Error("Parámetros criptográficos de bóveda no compatibles o alterados.");
   }
@@ -261,12 +263,11 @@ export async function decryptKeysPayload(encryptedJson, passphrase, options = {}
   }
 
   const cryptoApi = getWebCrypto();
-  const safeIterations = Math.floor(iterations);
-  const aesKey = await deriveAesGcmKey(cryptoApi, passphrase, salt, safeIterations, ["decrypt"]);
-  const legacyNoAad = parsed.aad !== "metadata-v1";
+  const aesKey = await deriveAesGcmKey(cryptoApi, passphrase, salt, iterations, ["decrypt"]);
+  const legacyNoAad = parsed.aad !== VAULT_AAD_VERSION;
   const decryptParams = { name: "AES-GCM", iv, tagLength: 128 };
   if (!legacyNoAad) {
-    decryptParams.additionalData = buildVaultAad(safeIterations, "PBKDF2-SHA256", "AES-GCM-256");
+    decryptParams.additionalData = buildVaultAad(iterations, VAULT_KDF, VAULT_CIPHER);
   }
 
   let plainBuffer = null;
@@ -278,7 +279,7 @@ export async function decryptKeysPayload(encryptedJson, passphrase, options = {}
     );
     const plainJson = new TextDecoder("utf-8", { fatal: true }).decode(plainBuffer);
     if (options?.withMetadata) {
-      return { plainJson, legacyNoAad, iterations: safeIterations };
+      return { plainJson, legacyNoAad, iterations };
     }
     return plainJson;
   } catch {

@@ -1,4 +1,5 @@
 import { applyDocumentEdit, createEditorManager } from "./editorManager.js";
+import { safeCancelAnim, safeRequestAnim } from "./minimap.js";
 import { isBinaryFile } from "../storage/fileImport.js";
 
 /**
@@ -227,8 +228,6 @@ export function createSplitEditorController({
     let activePointerId = null;
     let pendingClientX = null;
     let dragRaf = null;
-    const safeRaf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => setTimeout(cb, 16);
-    const safeCancelRaf = typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : (id) => clearTimeout(id);
 
     const flushDragLayout = () => {
       dragRaf = null;
@@ -245,7 +244,7 @@ export function createSplitEditorController({
       if (activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
       pendingClientX = e.clientX;
       if (!dragRaf) {
-        dragRaf = safeRaf(flushDragLayout);
+        dragRaf = safeRequestAnim(flushDragLayout);
       }
     };
 
@@ -253,7 +252,7 @@ export function createSplitEditorController({
       if (!isDragging) return;
       if (e && activePointerId !== null && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
       if (dragRaf) {
-        safeCancelRaf(dragRaf);
+        safeCancelAnim(dragRaf);
         dragRaf = null;
       }
       if (pendingClientX !== null && totalWidth > 0) {
@@ -382,7 +381,7 @@ export function createSplitEditorController({
         if (isSplitOpen) populateSelect();
         return;
       }
-      if (splitActiveFileId === filePath && !isBinaryFile(updatedFile)) {
+      if (splitActiveFileId === filePath) {
         editorSplit.dropFileState(filePath);
         if (updatedFile?.contentLoaded === false) {
           void openFile(updatedFile);

@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v42";
+const SHELL_CACHE = "studio-ide-shell-v43";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -144,8 +144,7 @@ const DEFAULT_SMALL_ASSET_ESTIMATE_BYTES = 64 * 1024;
 const RUNTIME_PRUNE_MIN_INTERVAL_MS = 15000;
 const RUNTIME_PRUNE_PUT_THRESHOLD = 5;
 
-const PINNED_RUNTIME_URLS = new Set([ACORN_CDN_URL, ...IMPORTMAP_CDN_URLS]);
-const pinnedRuntimeUrls = new Set(PINNED_RUNTIME_URLS);
+const pinnedRuntimeUrls = new Set([ACORN_CDN_URL, ...IMPORTMAP_CDN_URLS]);
 
 let runtimeLruTick = 0;
 const runtimeLruOrder = new Map();
@@ -155,7 +154,7 @@ let lastRuntimePruneAt = 0;
 let runtimePutsSincePrune = 0;
 
 function isPinnedRuntimeUrl(url) {
-  return Boolean(url && (PINNED_RUNTIME_URLS.has(url) || pinnedRuntimeUrls.has(url)));
+  return Boolean(url && pinnedRuntimeUrls.has(url));
 }
 
 function isCacheableCdnUrl(parsedUrl) {

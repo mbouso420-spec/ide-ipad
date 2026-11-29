@@ -72,6 +72,16 @@ export function initGithubLocalBackupPanel({
     if (publishRepoBox) publishRepoBox.hidden = true;
   }
 
+  function requireGithubToken() {
+    const token = getGithubToken();
+    if (!token) {
+      setGithubStatus(localBackupStatus, "Conectá tu token de GitHub arriba primero.", "error");
+      tokenInput?.focus();
+      return "";
+    }
+    return token;
+  }
+
   function setSectionVisible(visible, project = null) {
     if (localBackupSection) {
       localBackupSection.hidden = !visible;
@@ -161,12 +171,8 @@ export function initGithubLocalBackupPanel({
 
   backupGistBtn?.addEventListener("click", async () => {
     if (isPanelActionBusy) return;
-    const token = getGithubToken();
-    if (!token) {
-      setGithubStatus(localBackupStatus, "Conectá tu token de GitHub arriba primero.", "error");
-      tokenInput?.focus();
-      return;
-    }
+    const token = requireGithubToken();
+    if (!token) return;
 
     const project = getActiveProject();
     if (!project) return;
@@ -221,12 +227,8 @@ export function initGithubLocalBackupPanel({
 
   publishRepoBtn?.addEventListener("click", () => {
     if (isPanelActionBusy) return;
-    const token = getGithubToken();
-    if (!token) {
-      setGithubStatus(localBackupStatus, "Conectá tu token de GitHub arriba primero.", "error");
-      tokenInput?.focus();
-      return;
-    }
+    const token = requireGithubToken();
+    if (!token) return;
 
     const project = getActiveProject();
     if (!project) return;
@@ -259,12 +261,8 @@ export function initGithubLocalBackupPanel({
 
   confirmPublishBtn?.addEventListener("click", async () => {
     if (isPanelActionBusy) return;
-    const token = getGithubToken();
-    if (!token) {
-      setGithubStatus(localBackupStatus, "Conectá tu token de GitHub arriba primero.", "error");
-      tokenInput?.focus();
-      return;
-    }
+    const token = requireGithubToken();
+    if (!token) return;
 
     const project = getActiveProject();
     if (!project) return;

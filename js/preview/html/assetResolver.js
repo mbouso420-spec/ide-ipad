@@ -13,7 +13,9 @@ import {
   resolveRelativePath,
   buildSafeImageDataUrl,
   escapeCloseScript,
-  escapeJsonForInlineScript
+  escapeJsonForInlineScript,
+  decodeHtmlEntities,
+  normalizeNfc
 } from "../previewUtils.js";
 
 export { IMAGE_EXTENSIONS, escapeCloseScript };
@@ -73,30 +75,8 @@ export function buildWorkspaceAssetMap(allFiles) {
   return map;
 }
 
-function decodeHtmlEntitiesBasic(value) {
-  let out = String(value || "");
-  if (!out.includes("&")) return out;
-  for (let pass = 0; pass < 2; pass += 1) {
-    const next = out
-      .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
-        const cp = Number.parseInt(hex, 16);
-        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-      })
-      .replace(/&#(\d+);?/g, (_, dec) => {
-        const cp = Number.parseInt(dec, 10);
-        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-      })
-      .replace(/&quot;/gi, '"')
-      .replace(/&apos;/gi, "'")
-      .replace(/&amp;/gi, "&");
-    if (next === out) break;
-    out = next;
-  }
-  return out;
-}
-
 function decodePreviewPathRef(rawRef) {
-  const decodedEntities = decodeHtmlEntitiesBasic(rawRef);
+  const decodedEntities = decodeHtmlEntities(rawRef, 2);
   const stripped = String(decodedEntities || "")
     .trim()
     .split("?")[0]
@@ -112,7 +92,7 @@ function decodePreviewPathRef(rawRef) {
   }
 }
 
-function normalizeProtocolRelativeUrl(rawUrl) {
+export function normalizeProtocolRelativeUrl(rawUrl) {
   const trimmed = String(rawUrl || "").trim();
   if (/^\/\/[^/\s]/.test(trimmed)) {
     return `https:${trimmed}`;
@@ -207,7 +187,7 @@ function scanHtmlOpenTags(src, onTag) {
   }
 }
 
-function readOpenTagAttr(tagSource, targetName) {
+export function readOpenTagAttr(tagSource, targetName, { emptyBoolean = false } = {}) {
   const wanted = String(targetName || "").toLowerCase();
   const len = tagSource.length;
   let i = 1;
@@ -223,7 +203,7 @@ function readOpenTagAttr(tagSource, targetName) {
       continue;
     }
     while (i < len && /\s/.test(tagSource[i])) i += 1;
-    let val = null;
+    let val = emptyBoolean ? "" : null;
     if (i < len && tagSource[i] === "=") {
       i += 1;
       while (i < len && /\s/.test(tagSource[i])) i += 1;
@@ -262,7 +242,7 @@ export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
   if (baseTagMatch) {
     const baseHrefMatch = baseTagMatch[1].match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
     const rawBaseHref = baseHrefMatch ? (baseHrefMatch[1] ?? baseHrefMatch[2] ?? baseHrefMatch[3] ?? "") : "";
-    const trimmedBase = decodeHtmlEntitiesBasic(rawBaseHref).trim();
+    const trimmedBase = decodeHtmlEntities(rawBaseHref).trim();
     if (trimmedBase && !/^(?:https?:)?\/\//i.test(trimmedBase)) {
       const cleanBase = trimmedBase.split("?")[0].split("#")[0];
       dir =
@@ -278,7 +258,7 @@ export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
 
   const addCandidateRef = (rawRef) => {
     if (!rawRef || typeof rawRef !== "string") return;
-    const entityDecoded = decodeHtmlEntitiesBasic(rawRef);
+    const entityDecoded = decodeHtmlEntities(rawRef);
     const rawTrimmed = entityDecoded.trim().split("?")[0].split("#")[0];
     if (!rawTrimmed || /^(https?:|data:|blob:|\/\/|#)/i.test(rawTrimmed)) return;
     const candidates = [rawTrimmed.replace(/\\/g, "/")];
@@ -314,7 +294,7 @@ export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
     if (tagLower === "link") {
       const rawRel = readOpenTagAttr(fullTag, "rel");
       if (!rawRel) return;
-      const normRel = decodeHtmlEntitiesBasic(rawRel).trim().toLowerCase();
+      const normRel = decodeHtmlEntities(rawRel).trim().toLowerCase();
       const relTokens = normRel.split(/\s+/);
       const isStyle = relTokens.includes("stylesheet");
       const isIcon =
@@ -371,7 +351,7 @@ export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
 
   if (includeMedia) {
     // url(...) y image-set(...) en estilos inline o bloques <style> (incluyendo entidades &quot; / &#39;)
-    const decodedForUrls = decodeHtmlEntitiesBasic(htmlWithoutComments);
+    const decodedForUrls = decodeHtmlEntities(htmlWithoutComments);
     const urlRegex = /url\s*\(\s*(?:"([^"]+)"|'([^']+)'|([^)"']+?))\s*\)/gi;
     let match;
     while ((match = urlRegex.exec(decodedForUrls)) !== null) {
@@ -591,11 +571,6 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     return false;
   };
 
-  const normalizeLookupKey = (raw) => {
-    const str = String(raw || "");
-    return typeof str.normalize === "function" ? str.normalize("NFC") : str;
-  };
-
   let lowerFileMap = null;
   let uniquePathEntries = null;
   const ensureLookupIndices = () => {
@@ -604,7 +579,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     uniquePathEntries = [];
     const seenPaths = new Set();
     for (const [k, v] of safeFileMap.entries()) {
-      const lowerKey = normalizeLookupKey(k).toLowerCase();
+      const lowerKey = normalizeNfc(k).toLowerCase();
       if (lowerKey && !lowerFileMap.has(lowerKey)) {
         lowerFileMap.set(lowerKey, v);
       }
@@ -614,7 +589,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
           seenPaths.add(normP);
           uniquePathEntries.push({
             normPath: normP,
-            lowerPath: normalizeLookupKey(normP).toLowerCase(),
+            lowerPath: normalizeNfc(normP).toLowerCase(),
             entry: v
           });
         }
@@ -627,8 +602,8 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     const candPath = normalizePath(entry.path || "");
     if (candPath && isStrictlySensitiveSecretPath(candPath)) return false;
     if (!scopeDir || allowParentTraversal) return true;
-    const normScope = normalizeLookupKey(scopeDir).toLowerCase();
-    const normCand = normalizeLookupKey(candPath).toLowerCase();
+    const normScope = normalizeNfc(scopeDir).toLowerCase();
+    const normCand = normalizeNfc(candPath).toLowerCase();
     return normCand === normScope || normCand.startsWith(`${normScope}/`);
   };
 
@@ -636,7 +611,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     if (!key) return null;
     const direct = safeFileMap.get(key);
     if (direct) return direct;
-    const nfcKey = normalizeLookupKey(key);
+    const nfcKey = normalizeNfc(key);
     if (nfcKey !== key) {
       const nfcDirect = safeFileMap.get(nfcKey);
       if (nfcDirect) return nfcDirect;
@@ -705,7 +680,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     // Fallback acotado por sufijo único para assets resueltos en subcarpetas (paridad con runtimeAssetsBridge)
     if (!asset && (allowParentTraversal || !cleanRef.startsWith("../"))) {
       if (strippedLead) {
-        const wantedLower = normalizeLookupKey(strippedLead).toLowerCase();
+        const wantedLower = normalizeNfc(strippedLead).toLowerCase();
         const suffix = `/${wantedLower}`;
         ensureLookupIndices();
         const suffixMatches = [];
@@ -717,14 +692,14 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
         if (suffixMatches.length === 1) {
           asset = suffixMatches[0].entry;
         } else if (suffixMatches.length > 1 && baseDir) {
-          const baseLow = `${normalizeLookupKey(baseDir).toLowerCase()}/`;
+          const baseLow = `${normalizeNfc(baseDir).toLowerCase()}/`;
           const scopedMatches = suffixMatches.filter((m) => m.lowerPath.startsWith(baseLow));
           if (scopedMatches.length === 1) {
             asset = scopedMatches[0].entry;
           }
         }
         if (!asset && strippedLead.includes("/")) {
-          const baseNameLower = normalizeLookupKey(strippedLead.split("/").pop() || "").toLowerCase();
+          const baseNameLower = normalizeNfc(strippedLead.split("/").pop() || "").toLowerCase();
           if (baseNameLower) {
             const baseSuffix = `/${baseNameLower}`;
             const baseMatches = uniquePathEntries.filter(
@@ -750,7 +725,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     const cleanRef = decodePreviewPathRef(rawHref);
     let asset = resolveEntryFromCleanRef(cleanRef, baseDir);
     if (!asset) {
-      const rawTrimmed = String(decodeHtmlEntitiesBasic(rawHref) || "")
+      const rawTrimmed = String(decodeHtmlEntities(rawHref) || "")
         .trim()
         .split("?")[0]
         .split("#")[0]
@@ -812,7 +787,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
         if (commentBlock) {
           return commentBlock;
         }
-        const rawUrl = decodeHtmlEntitiesBasic(dqUrl || sqUrl || bareUrl || "").trim();
+        const rawUrl = decodeHtmlEntities(dqUrl || sqUrl || bareUrl || "").trim();
         if (!rawUrl) return fullMatch;
         const protoHttps = normalizeProtocolRelativeUrl(rawUrl);
         if (protoHttps) {
@@ -833,7 +808,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
           /(url\s*\([\s\S]*?\))|(?:"([^"]+)"|'([^']+)')/gi,
           (m, urlCall, dqUrl, sqUrl) => {
             if (urlCall) return urlCall;
-            const rawUrl = decodeHtmlEntitiesBasic(dqUrl || sqUrl || "").trim();
+            const rawUrl = decodeHtmlEntities(dqUrl || sqUrl || "").trim();
             if (!rawUrl) return m;
             const protoHttps = normalizeProtocolRelativeUrl(rawUrl);
             if (protoHttps) return `"${protoHttps}"`;
@@ -967,7 +942,7 @@ export function isSensitivePreviewAssetPath(normPath) {
   return false;
 }
 
-export function getRuntimeAssetMapBudgetChars() {
+function getRuntimeAssetMapBudgetChars() {
   const isTouchOrMobile = Boolean(
     (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
       (typeof navigator !== "undefined" &&
@@ -1158,7 +1133,7 @@ export function buildRuntimeAssetsBridgeScript(
     var candidates = [];
     if (clean.charAt(0) === "/") {
       var rootPart = cleanNormPath(clean.replace(/^\\/+/, ""));
-      if (cfg.baseDir && (cfg.allowParent || !cfg.baseDir)) {
+      if (cfg.baseDir && cfg.allowParent) {
         candidates.push(cleanNormPath(cfg.baseDir + "/" + rootPart));
       }
       candidates.push(rootPart);
@@ -1726,16 +1701,15 @@ export function extractTextAssetPaths(entryPath, rawText, allFiles = [], options
   const dir = getParentFolder(entryPath);
   const htmlBaseDir = typeof options?.htmlBaseDir === "string" ? normalizePath(options.htmlBaseDir) : "";
   const paths = new Set();
-  const normNfc = (s) => (typeof String(s || "").normalize === "function" ? String(s || "").normalize("NFC") : String(s || ""));
 
   const knownByBase = new Map();
   if (Array.isArray(allFiles)) {
     for (const f of allFiles) {
       if (!f || !f.path) continue;
       const clean = normalizePath(f.path);
-      const base = normNfc(clean.split("/").pop() || "").toLowerCase();
+      const base = normalizeNfc(clean.split("/").pop() || "").toLowerCase();
       if (!base) continue;
-      const entry = { clean, lower: normNfc(clean).toLowerCase() };
+      const entry = { clean, lower: normalizeNfc(clean).toLowerCase() };
       if (!knownByBase.has(base)) {
         knownByBase.set(base, [entry]);
       } else {
@@ -1770,7 +1744,7 @@ export function extractTextAssetPaths(entryPath, rawText, allFiles = [], options
         paths.add(`public/${rootClean}`);
         paths.add(`static/${rootClean}`);
       }
-      const rootLower = normNfc(rootClean).toLowerCase();
+      const rootLower = normalizeNfc(rootClean).toLowerCase();
       const baseName = rootLower.split("/").pop();
       const sameBase = baseName ? knownByBase.get(baseName) : null;
       if (sameBase && sameBase.length > 0) {

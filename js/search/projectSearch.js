@@ -308,12 +308,10 @@ function tokenizeRegexPattern(src, { caseSensitive = true } = {}) {
         const min = Number(braceMatch[1]);
         const maxStr = braceMatch[2];
         const isVariableOrMulti = maxStr !== undefined || min > 1;
-        if (maxStr === "1" && min === 0) {
+        if (min === 0 && (maxStr === "1" || maxStr === undefined)) {
           tokens.push({ type: "optional", nullable: true });
         } else if (isVariableOrMulti) {
           tokens.push({ type: "quant", nullable: min === 0 });
-        } else if (min === 0 && maxStr === undefined) {
-          tokens.push({ type: "optional", nullable: true });
         }
         continue;
       }

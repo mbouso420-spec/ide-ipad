@@ -76,15 +76,41 @@ export function createChatSettingsPanel({
   let keyCheckController = null;
   let liveModelsController = null;
 
+  function setKeyPresence(providerId, key) {
+    const present = Boolean(key && key.trim());
+    keyPresenceCache.set(providerId, present);
+    return present;
+  }
+
+  function getCurrentKeyCheck(providerId, key) {
+    const check = keyChecks.get(providerId);
+    const keyFp = key ? computeTokenFingerprint(`ai:${providerId}`, key) : "";
+    return check && check.fingerprint === keyFp ? check : null;
+  }
+
+  function clearKeyCheckTimer() {
+    if (keyCheckTimer) {
+      window.clearTimeout(keyCheckTimer);
+      keyCheckTimer = 0;
+    }
+  }
+
+  function abortKeyCheck() {
+    keyCheckController?.abort();
+    keyCheckController = null;
+  }
+
+  function abortLiveModels() {
+    liveModelsController?.abort();
+    liveModelsController = null;
+  }
+
   function refreshKeyPresenceCache(targetProviderId = null) {
     if (targetProviderId) {
-      const k = getApiKey(targetProviderId);
-      keyPresenceCache.set(targetProviderId, Boolean(k && k.trim()));
-      return keyPresenceCache.get(targetProviderId);
+      return setKeyPresence(targetProviderId, getApiKey(targetProviderId));
     }
     for (const id of Object.keys(AI_PROVIDERS)) {
-      const k = getApiKey(id);
-      keyPresenceCache.set(id, Boolean(k && k.trim()));
+      setKeyPresence(id, getApiKey(id));
     }
     return Boolean(keyPresenceCache.get(activeProviderId));
   }
@@ -118,7 +144,7 @@ export function createChatSettingsPanel({
     if (!apiKeyInput) return;
     const provider = AI_PROVIDERS[providerId] ?? AI_PROVIDERS.gemini;
     const savedKey = getApiKey(provider.id);
-    keyPresenceCache.set(provider.id, Boolean(savedKey && savedKey.trim()));
+    setKeyPresence(provider.id, savedKey);
     apiKeyInput.value = "";
     apiKeyInput.type = "password";
     apiKeyInput.placeholder = savedKey
@@ -147,7 +173,7 @@ export function createChatSettingsPanel({
   function updateModelStrip() {
     const provider = AI_PROVIDERS[activeProviderId] ?? AI_PROVIDERS.gemini;
     const key = getApiKey(provider.id);
-    keyPresenceCache.set(provider.id, Boolean(key && key.trim()));
+    setKeyPresence(provider.id, key);
     const lock = checkAuthLockout(`ai:${provider.id}`);
 
     if (currentModelLabel) {
@@ -156,25 +182,20 @@ export function createChatSettingsPanel({
     }
 
     if (keyStatusBtn) {
-      const check = keyChecks.get(provider.id);
-      const keyFp = key ? computeTokenFingerprint(`ai:${provider.id}`, key) : "";
-      const current = check && check.fingerprint === keyFp ? check : null;
+      const current = getCurrentKeyCheck(provider.id, key);
       let label = "Falta clave";
       let state = "missing";
       if (lock.locked) {
         label = `Bloqueada (${formatRemainingCooldown(lock.remainingMs)})`;
         state = "invalid";
       } else if (key) {
-        if (!current) {
-          label = "Clave sin verificar";
-          state = "unverified";
-        } else if (current.status === "checking") {
+        if (current?.status === "checking") {
           label = "Verificando…";
           state = "checking";
-        } else if (current.status === "valid") {
+        } else if (current?.status === "valid") {
           label = "Clave válida";
           state = "valid";
-        } else if (current.status === "invalid") {
+        } else if (current?.status === "invalid") {
           label = "Clave inválida";
           state = "invalid";
         } else {
@@ -231,9 +252,7 @@ export function createChatSettingsPanel({
 
     if (providerHelpEl) {
       const savedKey = getApiKey(provider.id);
-      const savedFp = savedKey ? computeTokenFingerprint(`ai:${provider.id}`, savedKey) : "";
-      const check = keyChecks.get(provider.id);
-      const current = check && check.fingerprint === savedFp ? check : null;
+      const current = getCurrentKeyCheck(provider.id, savedKey);
       if (current && (current.status === "invalid" || current.status === "locked") && current.message) {
         providerHelpEl.textContent = redactSensitiveTokens(current.message, [savedKey]);
       } else {
@@ -243,6 +262,18 @@ export function createChatSettingsPanel({
 
     syncStorageModeButtons();
     updateModelStrip();
+  }
+
+  function applyLiveModelsForProvider(providerId, liveModels) {
+    if (activeProviderId !== providerId || !Array.isArray(liveModels) || liveModels.length === 0) {
+      return;
+    }
+    const stillValid = liveModels.some((m) => m.id === activeModelId);
+    if (!stillValid) {
+      activeModelId = liveModels[0].id;
+      saveModel(providerId, activeModelId);
+    }
+    syncSettingsForm();
   }
 
   async function syncLiveModelsSilently(providerId) {
@@ -255,20 +286,13 @@ export function createChatSettingsPanel({
     if (!key && providerId !== "openrouter") {
       return;
     }
-    liveModelsController?.abort();
+    abortLiveModels();
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     liveModelsController = ctrl;
     try {
       const liveModels = await fetchLiveFreeModels(providerId, key, ctrl?.signal);
       if (isDestroyed()) return;
-      if (liveModels.length > 0 && activeProviderId === providerId) {
-        const stillValid = liveModels.some((m) => m.id === activeModelId);
-        if (!stillValid) {
-          activeModelId = liveModels[0].id;
-          saveModel(providerId, activeModelId);
-        }
-        syncSettingsForm();
-      }
+      applyLiveModelsForProvider(providerId, liveModels);
     } catch {
       // Silencioso en segundo plano
     } finally {
@@ -279,15 +303,13 @@ export function createChatSettingsPanel({
   }
 
   function scheduleKeyValidation(providerId, delayMs, announce) {
-    window.clearTimeout(keyCheckTimer);
-    keyCheckTimer = 0;
-    keyCheckController?.abort();
-    keyCheckController = null;
+    clearKeyCheckTimer();
+    abortKeyCheck();
     if (isDestroyed()) return;
 
     const lockState = checkAuthLockout(`ai:${providerId}`);
     const key = getApiKey(providerId);
-    keyPresenceCache.set(providerId, Boolean(key && key.trim()));
+    setKeyPresence(providerId, key);
     const keyFp = key ? computeTokenFingerprint(`ai:${providerId}`, key) : "";
     if (lockState.locked) {
       keyChecks.set(providerId, {
@@ -384,7 +406,7 @@ export function createChatSettingsPanel({
     }
 
     const apiKey = getApiKey(activeProviderId);
-    keyPresenceCache.set(activeProviderId, Boolean(apiKey && apiKey.trim()));
+    setKeyPresence(activeProviderId, apiKey);
     if (!apiKey) {
       toggleSettings(true);
       apiKeyInput?.focus();
@@ -409,8 +431,7 @@ export function createChatSettingsPanel({
   keyStatusBtn?.addEventListener("click", () => toggleSettings(), listenOpts);
 
   providerSelect?.addEventListener("change", () => {
-    liveModelsController?.abort();
-    liveModelsController = null;
+    abortLiveModels();
     activeProviderId = providerSelect.value;
     saveProviderId(activeProviderId);
     activeModelId = getSavedModel(activeProviderId);
@@ -495,23 +516,17 @@ export function createChatSettingsPanel({
     onSettingsChanged?.();
   }, listenOpts);
 
-  modeLocalBtn?.addEventListener("click", () => {
-    setKeyStorageMode("local");
+  function switchKeyStorageMode(mode) {
+    setKeyStorageMode(mode);
     refreshKeyPresenceCache();
     syncStorageModeButtons();
     syncCredentialsBackup();
-    broadcastWorkspaceChange({ type: "KEY_STORAGE_MODE_CHANGED", mode: "local" });
+    broadcastWorkspaceChange({ type: "KEY_STORAGE_MODE_CHANGED", mode });
     onSettingsChanged?.();
-  }, listenOpts);
+  }
 
-  modeSessionBtn?.addEventListener("click", () => {
-    setKeyStorageMode("session");
-    refreshKeyPresenceCache();
-    syncStorageModeButtons();
-    syncCredentialsBackup();
-    broadcastWorkspaceChange({ type: "KEY_STORAGE_MODE_CHANGED", mode: "session" });
-    onSettingsChanged?.();
-  }, listenOpts);
+  modeLocalBtn?.addEventListener("click", () => switchKeyStorageMode("local"), listenOpts);
+  modeSessionBtn?.addEventListener("click", () => switchKeyStorageMode("session"), listenOpts);
 
   // Seguridad: no copiar API keys ni PAT en texto plano al portapapeles; abrir la Bóveda Cifrada AES-GCM.
   exportKeysBtn?.addEventListener("click", () => {
@@ -669,14 +684,7 @@ export function createChatSettingsPanel({
     scheduleKeyValidation,
     preflightAuthCheck,
     handleLiveModelsSynced(syncedProviderId, liveModels) {
-      if (activeProviderId === syncedProviderId && Array.isArray(liveModels) && liveModels.length > 0) {
-        const stillValid = liveModels.some((m) => m.id === activeModelId);
-        if (!stillValid) {
-          activeModelId = liveModels[0].id;
-          saveModel(syncedProviderId, activeModelId);
-        }
-        syncSettingsForm();
-      }
+      applyLiveModelsForProvider(syncedProviderId, liveModels);
     },
     handleFallbackNotice(streamProviderId, safeNotice) {
       if (providerHelpEl && activeProviderId === streamProviderId) {
@@ -713,10 +721,8 @@ export function createChatSettingsPanel({
       if (!visible) {
         syncApiKeyMaskPlaceholder(activeProviderId);
         clearImportKeysSlot();
-        window.clearTimeout(keyCheckTimer);
-        keyCheckTimer = 0;
-        keyCheckController?.abort();
-        keyCheckController = null;
+        clearKeyCheckTimer();
+        abortKeyCheck();
         return;
       }
       refreshKeyPresenceCache();
@@ -729,18 +735,14 @@ export function createChatSettingsPanel({
     onDocumentHidden() {
       syncApiKeyMaskPlaceholder(activeProviderId);
       clearImportKeysSlot();
-      window.clearTimeout(keyCheckTimer);
-      keyCheckTimer = 0;
+      clearKeyCheckTimer();
     },
     onPageHide() {
       syncApiKeyMaskPlaceholder(activeProviderId);
       clearImportKeysSlot();
-      window.clearTimeout(keyCheckTimer);
-      keyCheckTimer = 0;
-      keyCheckController?.abort();
-      keyCheckController = null;
-      liveModelsController?.abort();
-      liveModelsController = null;
+      clearKeyCheckTimer();
+      abortKeyCheck();
+      abortLiveModels();
     },
     onCredentialsUpdated() {
       keyChecks.clear();
@@ -753,14 +755,9 @@ export function createChatSettingsPanel({
       }
     },
     destroy() {
-      if (keyCheckTimer) {
-        window.clearTimeout(keyCheckTimer);
-        keyCheckTimer = 0;
-      }
-      keyCheckController?.abort();
-      keyCheckController = null;
-      liveModelsController?.abort();
-      liveModelsController = null;
+      clearKeyCheckTimer();
+      abortKeyCheck();
+      abortLiveModels();
       keyChecks.clear();
       keyPresenceCache.clear();
       if (apiKeyInput) {

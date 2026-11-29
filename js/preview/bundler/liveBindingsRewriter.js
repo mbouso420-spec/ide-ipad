@@ -9,6 +9,7 @@ import {
   findMatchingDelimiter as findMatchingBrace
 } from "../jsTokenUtils.js";
 import {
+  STMT_POP_KEYWORDS,
   unquoteStringToken,
   canStartTopLevelKeyword,
   consumeImportAttributesAndSemi,
@@ -87,10 +88,6 @@ const LIVE_OBJ_BEFORE_KEYWORD = new Set([
   "delete"
 ]);
 
-function collectPatternInfo(tokens, startIdx, namesOut, nonRefOut) {
-  return traverseBindingPattern(tokens, startIdx, namesOut, nonRefOut);
-}
-
 function collectParamNamesAndNonRefs(tokens, openParenIdx, closeParenIdx, nonRefOut) {
   const names = [];
   let cur = openParenIdx + 1;
@@ -104,7 +101,7 @@ function collectParamNamesAndNonRefs(tokens, openParenIdx, closeParenIdx, nonRef
     if (tokens[cur].type === "punct" && tokens[cur].value === "...") {
       cur = skipTrivia(tokens, cur + 1);
     }
-    cur = collectPatternInfo(tokens, cur, names, nonRefOut);
+    cur = traverseBindingPattern(tokens, cur, names, nonRefOut);
     cur = skipTrivia(tokens, cur);
     if (cur < closeParenIdx && tokens[cur].type === "punct" && tokens[cur].value === "=") {
       cur += 1;
@@ -135,7 +132,7 @@ function collectVarDeclaratorsInfo(tokens, startIdx, namesOut, nonRefOut) {
   while (cur < tokens.length) {
     cur = skipTrivia(tokens, cur);
     if (cur >= tokens.length) break;
-    cur = collectPatternInfo(tokens, cur, namesOut, nonRefOut);
+    cur = traverseBindingPattern(tokens, cur, namesOut, nonRefOut);
     cur = skipTrivia(tokens, cur);
     if (cur >= tokens.length) break;
     const ct = tokens[cur];
@@ -639,14 +636,8 @@ function rewriteLiveExportWritesInCode(code, liveExportNames) {
         const nextB = Math.max(0, brace - 1);
         popConciseArrowsIfNeeded(t, nextB, paren, bracket);
         brace = nextB;
-        while (scopes.length > 1) {
-          const top = scopes[scopes.length - 1];
-          if (top.braceDepth === brace + 1) {
-            scopes.pop();
-            if (top.kind === "forSingle") continue;
-            break;
-          }
-          break;
+        if (scopes.length > 1 && scopes[scopes.length - 1].braceDepth === brace + 1) {
+          scopes.pop();
         }
         const outerFrame = activeBraceFrame();
         if (outerFrame.kind === "class" && outerFrame.braceDepth === brace) {
@@ -663,9 +654,6 @@ function rewriteLiveExportWritesInCode(code, liveExportNames) {
         }
         if (t.value === ";" && curFrame.kind === "class" && curFrame.braceDepth === brace) {
           curFrame.memberExpected = true;
-        }
-        if (t.value === ";" && scopes[scopes.length - 1]?.kind === "for" && scopes[scopes.length - 1].inBody) {
-          scopes.pop();
         }
         prevSig = i;
         continue;
@@ -994,7 +982,6 @@ export function rewriteEsModuleToRegistry(jsCode, resolveDep, options = {}) {
   const tokens = tokenizeJsWithOffsets(source);
   const edits = [];
   const hoistedExports = [];
-  const deferredExports = [];
   const liveExportNames = new Set();
   let tempCounter = 0;
 
@@ -1005,23 +992,6 @@ export function rewriteEsModuleToRegistry(jsCode, resolveDep, options = {}) {
   let hasTopLevelAwait = false;
   const fnBraceDepthStack = [];
   const conciseArrowStack = [];
-  const STMT_POP_KEYWORDS = new Set([
-    "const",
-    "let",
-    "var",
-    "function",
-    "class",
-    "if",
-    "for",
-    "while",
-    "do",
-    "switch",
-    "try",
-    "export",
-    "import",
-    "return",
-    "throw"
-  ]);
 
   const depExpr = (spec) => {
     const dep = resolveDep(spec);
@@ -1487,16 +1457,9 @@ export function rewriteEsModuleToRegistry(jsCode, resolveDep, options = {}) {
   const head = hoistedExports
     .map((e) => `__studioExport(exports, ${JSON.stringify(e.exported)}, function() { return ${e.local}; });`)
     .join(" ");
-  const tail = deferredExports
-    .map((e) => `__studioExport(exports, ${JSON.stringify(e.exported)}, function() { return ${e.local}; });`)
-    .join(" ");
 
-  const parts = [];
-  if (head) parts.push(head);
-  parts.push(rewrittenBody);
-  if (tail) parts.push(tail);
   return {
-    code: parts.join("\n"),
+    code: head ? `${head}\n${rewrittenBody}` : rewrittenBody,
     hasTopLevelAwait
   };
 }

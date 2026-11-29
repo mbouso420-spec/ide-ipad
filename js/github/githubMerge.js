@@ -11,7 +11,7 @@ function normalizeFetchedBlob(fetched) {
       };
     }
     return {
-      isBinary: Boolean(fetched.isBinary),
+      isBinary: false,
       base64: typeof fetched.base64 === "string" ? fetched.base64.replace(/\s+/g, "") : null,
       content: typeof fetched.content === "string" ? fetched.content : ""
     };
@@ -260,6 +260,27 @@ export async function buildRemotePullPlan({
   const blobTasks = [];
   const PULL_BLOB_CONCURRENCY = 6;
 
+  function queueRemoteUpdate(path, blobSha) {
+    const target = {
+      path,
+      blobSha,
+      content: "",
+      isBinary: false,
+      base64: null,
+      contentLoaded: true
+    };
+    updates.push(target);
+    blobTasks.push({
+      blobSha,
+      path,
+      apply(parsed) {
+        target.content = parsed.content;
+        target.isBinary = parsed.isBinary;
+        target.base64 = parsed.base64;
+      }
+    });
+  }
+
   for (const item of classification?.safeUpdates || []) {
     if (!item.blobSha) {
       missingBlobPaths.push(item.path);
@@ -272,24 +293,7 @@ export async function buildRemotePullPlan({
     );
 
     if (shouldFetchContent) {
-      const target = {
-        path: item.path,
-        blobSha: item.blobSha,
-        content: "",
-        isBinary: false,
-        base64: null,
-        contentLoaded: true
-      };
-      updates.push(target);
-      blobTasks.push({
-        blobSha: item.blobSha,
-        path: item.path,
-        apply(parsed) {
-          target.content = parsed.content;
-          target.isBinary = parsed.isBinary;
-          target.base64 = parsed.base64;
-        }
-      });
+      queueRemoteUpdate(item.path, item.blobSha);
     } else {
       updates.push({
         path: item.path,
@@ -315,24 +319,7 @@ export async function buildRemotePullPlan({
             deletions.push(cp);
           }
         }
-        const target = {
-          path: conflict.path,
-          blobSha: conflict.blobSha,
-          content: "",
-          isBinary: false,
-          base64: null,
-          contentLoaded: true
-        };
-        updates.push(target);
-        blobTasks.push({
-          blobSha: conflict.blobSha,
-          path: conflict.path,
-          apply(parsed) {
-            target.content = parsed.content;
-            target.isBinary = parsed.isBinary;
-            target.base64 = parsed.base64;
-          }
-        });
+        queueRemoteUpdate(conflict.path, conflict.blobSha);
       }
       continue;
     }

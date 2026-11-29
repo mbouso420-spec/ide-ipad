@@ -1,3 +1,5 @@
+import { getPathExtension, normalizeSlashPath } from "./languageConfig.js";
+
 /**
  * Diccionario de vocabulario y funciones estándar por lenguaje para autocompletado instantáneo.
  */
@@ -608,20 +610,8 @@ const ASSET_MEDIA_EXTENSIONS = new Set([
 
 const ASSET_SCRIPT_EXTENSIONS = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx"]);
 
-function normalizeSlashPath(rawPath) {
-  return String(rawPath || "")
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/^\/+/, "")
-    .replace(/\/+/g, "/");
-}
-
-function getPathExtension(filePath) {
-  const clean = normalizeSlashPath(filePath).split(/[?#]/)[0].toLowerCase();
-  const dot = clean.lastIndexOf(".");
-  const slash = clean.lastIndexOf("/");
-  if (dot <= slash || dot === clean.length - 1) return "";
-  return clean.slice(dot + 1);
+function compareScoredCompletions(a, b) {
+  return b.score - a.score || a.label.length - b.label.length || a.label.localeCompare(b.label);
 }
 
 /**
@@ -856,7 +846,7 @@ export function getAssetPathCompletions(projectPaths, activeFilePath, pathContex
     });
   }
 
-  scored.sort((a, b) => b.score - a.score || a.label.length - b.label.length || a.label.localeCompare(b.label));
+  scored.sort(compareScoredCompletions);
   return scored.slice(0, Math.max(1, limit));
 }
 
@@ -1003,7 +993,7 @@ export function getLanguageCompletions(lang, query, docTextOrWords = "", limit =
     }
   }
 
-  scored.sort((a, b) => b.score - a.score || a.label.length - b.label.length || a.label.localeCompare(b.label));
+  scored.sort(compareScoredCompletions);
   return scored.slice(0, Math.max(1, limit));
 }
 

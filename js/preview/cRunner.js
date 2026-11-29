@@ -5,11 +5,20 @@
  */
 
 import {
+  C_EXTENSIONS,
+  CPP_EXTENSIONS,
+  RUST_EXTENSIONS,
+  GO_EXTENSIONS,
+  JAVA_EXTENSIONS,
+  CSHARP_EXTENSIONS,
+  TS_EXTENSIONS,
   getFileExtension,
   getParentFolder,
   normalizePath,
-  escapeHtml
+  escapeHtml,
+  sanitizeVirtualSourcePath
 } from "./previewUtils.js";
+import { CONTROL_CHARS_GLOBAL_RE } from "../security/credentialGuard.js";
 import { hydrateIcons } from "../ui/icons.js";
 
 const mountedRunnerInstances = new WeakMap();
@@ -17,15 +26,13 @@ const mountedRunnerInstances = new WeakMap();
 const C_SOURCE_EXTENSIONS = new Set(["c"]);
 const C_HEADER_EXTENSIONS = new Set(["h"]);
 const CPP_SOURCE_EXTENSIONS = new Set(["cpp", "cxx", "cc"]);
-const RUST_SOURCE_EXTENSIONS = new Set(["rs"]);
-const GO_SOURCE_EXTENSIONS = new Set(["go"]);
-const JAVA_SOURCE_EXTENSIONS = new Set(["java"]);
-const CSHARP_SOURCE_EXTENSIONS = new Set(["cs"]);
-const TS_SOURCE_EXTENSIONS = new Set(["ts", "tsx"]);
-
 const ALL_HEADER_EXTENSIONS = new Set(["h", "hpp", "hxx", "hh"]);
-const ALL_C_EXTENSIONS = new Set(["c", "h"]);
-const ALL_CPP_EXTENSIONS = new Set(["cpp", "cxx", "cc", "hpp", "hxx", "hh"]);
+
+function createAbortError(message = "Aborted") {
+  const err = new Error(message);
+  err.name = "AbortError";
+  return err;
+}
 
 /**
  * Detecta si un código fuente en C, C++, Rust, Go, Java o C# define la función de punto de entrada main / Main.
@@ -218,7 +225,7 @@ export function injectInteractiveInputGuard(code, filePath = "main.c", isC = tru
   }
 
   const safeFile = String(filePath || "main.c")
-    .replace(/[\r\n\x00-\x1f\x7f-\x9f\u2028\u2029]/g, "")
+    .replace(CONTROL_CHARS_GLOBAL_RE, "")
     .replace(/\\/g, "/")
     .replace(/"/g, "");
   const lines = [
@@ -297,11 +304,11 @@ export function injectInteractiveInputGuard(code, filePath = "main.c", isC = tru
  */
 function detectRunnerLanguage(filePath, companionFiles = []) {
   const ext = getFileExtension(filePath);
-  const isRust = RUST_SOURCE_EXTENSIONS.has(ext);
-  const isGo = GO_SOURCE_EXTENSIONS.has(ext);
-  const isJava = JAVA_SOURCE_EXTENSIONS.has(ext);
-  const isCSharp = CSHARP_SOURCE_EXTENSIONS.has(ext);
-  const isTypeScript = TS_SOURCE_EXTENSIONS.has(ext);
+  const isRust = RUST_EXTENSIONS.has(ext);
+  const isGo = GO_EXTENSIONS.has(ext);
+  const isJava = JAVA_EXTENSIONS.has(ext);
+  const isCSharp = CSHARP_EXTENSIONS.has(ext);
+  const isTypeScript = TS_EXTENSIONS.has(ext);
   const isCSource = C_SOURCE_EXTENSIONS.has(ext);
   const isCHeader = C_HEADER_EXTENSIONS.has(ext);
   const isHeader = ALL_HEADER_EXTENSIONS.has(ext);
@@ -357,9 +364,6 @@ function detectRunnerLanguage(filePath, companionFiles = []) {
     isJava,
     isCSharp,
     isTypeScript,
-    isCSource,
-    isCHeader,
-    isHeader,
     isC,
     isCppFamily,
     compiler,
@@ -385,8 +389,7 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
     isC,
     isCppFamily,
     compiler,
-    options,
-    langLabel
+    options
   } = detectRunnerLanguage(activeFile.path, companionFiles);
 
   // Si el archivo activo es un header (.h/.hpp) o un módulo auxiliar sin `main()`,
@@ -401,13 +404,13 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
       if (!comp || !comp.path) return false;
       const compExt = getFileExtension(comp.path);
       if (ALL_HEADER_EXTENSIONS.has(compExt)) return false;
-      if (isRust && !RUST_SOURCE_EXTENSIONS.has(compExt)) return false;
-      if (isGo && !GO_SOURCE_EXTENSIONS.has(compExt)) return false;
-      if (isJava && !JAVA_SOURCE_EXTENSIONS.has(compExt)) return false;
-      if (isCSharp && !CSHARP_SOURCE_EXTENSIONS.has(compExt)) return false;
-      if (isTypeScript && !TS_SOURCE_EXTENSIONS.has(compExt)) return false;
+      if (isRust && !RUST_EXTENSIONS.has(compExt)) return false;
+      if (isGo && !GO_EXTENSIONS.has(compExt)) return false;
+      if (isJava && !JAVA_EXTENSIONS.has(compExt)) return false;
+      if (isCSharp && !CSHARP_EXTENSIONS.has(compExt)) return false;
+      if (isTypeScript && !TS_EXTENSIONS.has(compExt)) return false;
       if (isC && !C_SOURCE_EXTENSIONS.has(compExt)) return false;
-      if (isCppFamily && !isC && !ALL_CPP_EXTENSIONS.has(compExt) && !ALL_C_EXTENSIONS.has(compExt)) return false;
+      if (isCppFamily && !isC && !CPP_EXTENSIONS.has(compExt) && !C_EXTENSIONS.has(compExt)) return false;
       return hasMainFunction(comp.content || "");
     });
 
@@ -438,22 +441,22 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
 
     // 1. REGLA ESTRICTA DE LENGUAJE:
     if (isRust) {
-      if (!RUST_SOURCE_EXTENSIONS.has(compExt)) continue;
+      if (!RUST_EXTENSIONS.has(compExt)) continue;
     } else if (isGo) {
-      if (!GO_SOURCE_EXTENSIONS.has(compExt)) continue;
+      if (!GO_EXTENSIONS.has(compExt)) continue;
     } else if (isJava) {
-      if (!JAVA_SOURCE_EXTENSIONS.has(compExt)) continue;
+      if (!JAVA_EXTENSIONS.has(compExt)) continue;
     } else if (isCSharp) {
-      if (!CSHARP_SOURCE_EXTENSIONS.has(compExt)) continue;
+      if (!CSHARP_EXTENSIONS.has(compExt)) continue;
     } else if (isTypeScript) {
-      if (!TS_SOURCE_EXTENSIONS.has(compExt)) continue;
+      if (!TS_EXTENSIONS.has(compExt)) continue;
     } else if (isC) {
       if (!C_SOURCE_EXTENSIONS.has(compExt) && !C_HEADER_EXTENSIONS.has(compExt)) {
         continue;
       }
     } else {
       // Si estamos compilando C++ (gcc-head / g++):
-      if (!ALL_CPP_EXTENSIONS.has(compExt) && !ALL_C_EXTENSIONS.has(compExt)) {
+      if (!CPP_EXTENSIONS.has(compExt) && !C_EXTENSIONS.has(compExt)) {
         continue;
       }
     }
@@ -462,22 +465,8 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
     const rawRelName = prefix && compClean.startsWith(prefix)
       ? compClean.slice(prefix.length)
       : compClean;
-    let relName = String(rawRelName || "companion.c")
-      .replace(/[\r\n\x00-\x1f\x7f-\x9f\u2028\u2029]/g, "")
-      .replace(/\\/g, "/")
-      .replace(/^\/+/, "")
-      .trim();
-    const relSegments = relName.split("/").map((seg) => seg.trim());
-    if (
-      !relName ||
-      relSegments.some((seg) => !seg || seg === "." || seg === ".." || seg.includes(":") || seg === "__proto__" || seg === "constructor" || seg === "prototype")
-    ) {
-      continue;
-    }
-    relName = relSegments.join("/");
-    if (relName.startsWith("-") || relName.startsWith("@")) {
-      relName = `./${relName}`;
-    }
+    const relName = sanitizeVirtualSourcePath(rawRelName || "companion.c", "");
+    if (!relName) continue;
 
     const isHeader = ALL_HEADER_EXTENSIONS.has(compExt);
     const compContent = String(comp.content || "");
@@ -518,8 +507,7 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
     isC,
     isCppFamily,
     compiler,
-    options,
-    langLabel
+    options
   };
 }
 
@@ -584,24 +572,10 @@ export function buildClangWasmPayload({ activeFile, companionFiles = [], stdin =
   const defaultMain = isC ? "main.c" : "main.cpp";
   const cleanMain = normalizePath(effectiveMainFile.path);
   const lastSlash = cleanMain.lastIndexOf("/");
-  let mainFileName = String(lastSlash >= 0 ? cleanMain.slice(lastSlash + 1) : cleanMain || defaultMain)
-    .replace(/[\r\n\x00-\x1f\x7f-\x9f\u2028\u2029]/g, "")
-    .trim();
-  if (
-    !mainFileName ||
-    mainFileName === "." ||
-    mainFileName === ".." ||
-    mainFileName.includes(":") ||
-    mainFileName === "__proto__" ||
-    mainFileName === "constructor" ||
-    mainFileName === "prototype" ||
-    mainFileName.toLowerCase() === "program.wasm"
-  ) {
-    mainFileName = defaultMain;
-  }
-  if (mainFileName.startsWith("-") || mainFileName.startsWith("@")) {
-    mainFileName = `./${mainFileName}`;
-  }
+  const mainFileName = sanitizeVirtualSourcePath(
+    lastSlash >= 0 ? cleanMain.slice(lastSlash + 1) : cleanMain,
+    defaultMain
+  );
 
   const files = Object.create(null);
   files[mainFileName] = String(effectiveMainFile.content || "");
@@ -663,9 +637,7 @@ function compileAndRunClangWorker(
 ) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      const abortErr = new Error("Compilación cancelada.");
-      abortErr.name = "AbortError";
-      reject(abortErr);
+      reject(createAbortError("Compilación cancelada."));
       return;
     }
 
@@ -712,9 +684,7 @@ function compileAndRunClangWorker(
       settled = true;
       cleanup();
       terminateWorker();
-      const abortErr = new Error("Compilación WASM cancelada.");
-      abortErr.name = "AbortError";
-      reject(abortErr);
+      reject(createAbortError("Compilación WASM cancelada."));
     };
 
     const onMessage = (event) => {
@@ -805,9 +775,7 @@ export async function compileAndRunWithFallback({
   onStatus = () => {}
 }) {
   if (signal?.aborted) {
-    const abortErr = new Error("Aborted");
-    abortErr.name = "AbortError";
-    throw abortErr;
+    throw createAbortError("Aborted");
   }
   if (mode === COMPILER_MODES.WASM) {
     if (!isCppFamily) {
@@ -893,9 +861,7 @@ export async function compileAndRunWandbox(
   let data;
   try {
     if (externalSignal?.aborted) {
-      const abortErr = new Error("Compilación cancelada.");
-      abortErr.name = "AbortError";
-      throw abortErr;
+      throw createAbortError("Compilación cancelada.");
     }
     const fetchOpts = {
       method: "POST",
@@ -920,15 +886,11 @@ export async function compileAndRunWandbox(
           jsonPromise,
           new Promise((_, reject) => {
             if (controller.signal.aborted) {
-              const abortErr = new Error("Aborted");
-              abortErr.name = "AbortError";
-              reject(abortErr);
+              reject(createAbortError("Aborted"));
               return;
             }
             onRaceAbort = () => {
-              const abortErr = new Error("Aborted");
-              abortErr.name = "AbortError";
-              reject(abortErr);
+              reject(createAbortError("Aborted"));
             };
             controller.signal.addEventListener("abort", onRaceAbort, { once: true });
           })
@@ -947,9 +909,7 @@ export async function compileAndRunWandbox(
     }
     if (externalSignal?.aborted) {
       if (err && err.name === "AbortError") throw err;
-      const abortErr = new Error("Compilación cancelada.");
-      abortErr.name = "AbortError";
-      throw abortErr;
+      throw createAbortError("Compilación cancelada.");
     }
     if (controller?.signal?.aborted) {
       throw new Error("Tiempo de espera agotado al conectar con el compilador remoto (Wandbox).");
@@ -1519,12 +1479,7 @@ export function mountCRunnerView(containerEl, {
         appendTermNode(userLine);
 
         const fullStdout = cleanResStdout;
-        let newChunk = "";
-        if (fullStdout.startsWith(lastRawStdout)) {
-          newChunk = fullStdout.slice(lastRawStdout.length);
-        } else {
-          newChunk = extractNewOutputDelta(lastRawStdout, fullStdout);
-        }
+        const newChunk = extractNewOutputDelta(lastRawStdout, fullStdout);
         lastRawStdout = fullStdout;
 
         // Truncar reaparición prematura del menú si el programa llegó a un scanf que aún no tiene datos

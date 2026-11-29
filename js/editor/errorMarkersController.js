@@ -6,6 +6,13 @@
 const DEFAULT_ERROR_KEY = "__default__";
 const DEFAULT_MAX_MARKERS_PER_FILE = 50;
 const DEFAULT_MAX_TRACKED_FILES = 50;
+const WARNING_SEVERITY_RE = /warning/i;
+
+function resolveMarkerSeverity(severity, message) {
+  if (severity === "warning") return "warning";
+  if (severity === "error") return "error";
+  return WARNING_SEVERITY_RE.test(message || "") ? "warning" : "error";
+}
 
 /**
  * Renderiza los marcadores de error en la regla visual global (#editor-error-ruler).
@@ -33,7 +40,7 @@ function renderErrorRuler(markers, totalLines, onJump, onOpenDiagnosticsPanel = 
   for (const m of markers) {
     const pill = document.createElement("button");
     pill.type = "button";
-    const isWarn = m.severity === "warning" || (m.severity !== "error" && /warning/i.test(m.errorMessage || ""));
+    const isWarn = resolveMarkerSeverity(m.severity, m.errorMessage) === "warning";
     pill.className = isWarn ? "editor-error-marker-pill is-warning" : "editor-error-marker-pill";
     pill.title = `Línea ${m.lineNum}: ${m.errorMessage} (tocá para ir a la línea)`;
     pill.setAttribute("aria-label", `Línea ${m.lineNum}: ${m.errorMessage}`);
@@ -93,7 +100,7 @@ export function createErrorMarkersController({
     return list.map((m) => ({
       line: m.lineNum,
       column: m.column || 1,
-      severity: m.severity || (/warning/i.test(m.errorMessage || "") ? "warning" : "error"),
+      severity: resolveMarkerSeverity(m.severity, m.errorMessage),
       message: m.errorMessage
     }));
   }
@@ -102,10 +109,7 @@ export function createErrorMarkersController({
     const num = Math.max(1, parseInt(lineNum, 10) || 1);
     const msg = String(errorMessage || "Error de compilación / sintaxis");
     const column = Math.max(1, parseInt(meta?.column, 10) || 1);
-    const severity =
-      meta?.severity === "warning" || (meta?.severity !== "error" && /warning/i.test(msg))
-        ? "warning"
-        : "error";
+    const severity = resolveMarkerSeverity(meta?.severity, msg);
     const key = resolveKey(fileId);
     const existing = markersByFile.get(key) || [];
     const isDuplicate = existing.some((m) => m.lineNum === num && m.errorMessage === msg);
@@ -123,6 +127,40 @@ export function createErrorMarkersController({
       marker,
       isFirstForFile: existing.length === 1 && !isDuplicate
     };
+  }
+
+  function replaceLiveMarkers(fileId, issues = []) {
+    const normalized = [];
+    if (Array.isArray(issues)) {
+      for (const issue of issues) {
+        if (!issue || !(issue.line > 0)) continue;
+        normalized.push({
+          lineNum: Math.max(1, parseInt(issue.line, 10) || 1),
+          column: Math.max(1, parseInt(issue.column, 10) || 1),
+          severity: issue.severity === "warning" ? "warning" : "error",
+          errorMessage: String(issue.message || "Error de sintaxis")
+        });
+      }
+    }
+
+    const prevMarkers = getMarkers(fileId);
+    if (
+      prevMarkers.length === normalized.length &&
+      prevMarkers.every((m, idx) => m.lineNum === normalized[idx].lineNum && m.errorMessage === normalized[idx].errorMessage)
+    ) {
+      return { changed: false, markers: prevMarkers };
+    }
+
+    clearFile(fileId);
+    const added = [];
+    for (const item of normalized) {
+      const { marker } = addMarker(fileId, item.lineNum, item.errorMessage, {
+        column: item.column,
+        severity: item.severity
+      });
+      added.push(marker);
+    }
+    return { changed: true, markers: added };
   }
 
   function clearFile(fileId) {
@@ -171,6 +209,7 @@ export function createErrorMarkersController({
     getMarkers,
     getDiagnostics,
     addMarker,
+    replaceLiveMarkers,
     clearFile,
     dropFile,
     renamePaths,

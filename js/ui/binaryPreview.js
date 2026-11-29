@@ -5,19 +5,9 @@ import {
 } from "../storage/fileImport.js";
 import { formatStorageBytes } from "../storage/storageQuota.js";
 import { sanitizeSvgMarkup, buildSafeImageDataUrl } from "../preview/previewUtils.js";
+import { sanitizeBase64Payload } from "../utils/encoding.js";
 
 export { sanitizeSvgMarkup };
-
-const FLAT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
-
-function sanitizeBase64Payload(raw) {
-  if (typeof raw !== "string") return null;
-  const compact = /\s/.test(raw) ? raw.replace(/\s+/g, "") : raw;
-  if (!compact || compact.length % 4 !== 0 || !FLAT_BASE64_RE.test(compact)) {
-    return null;
-  }
-  return compact;
-}
 
 /**
  * Renderiza la tarjeta de inspección visual para imágenes y archivos binarios
@@ -269,7 +259,7 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
 
       info.appendChild(meta);
       card.appendChild(info);
-    } else if (isImg && !builtImg) {
+    } else if (isImg) {
       // Imagen vacía: asistente para cargar o pegar imagen
       const mark = document.createElement("div");
       mark.className = "editor-empty-mark";

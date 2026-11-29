@@ -24,7 +24,22 @@ import {
   convertResultsToJson
 } from "../js/preview/sqlRunner.js";
 import { encryptKeysPayload, decryptKeysPayload } from "../js/security/keyVaultCrypto.js";
-import { computeTokenFingerprint, redactSensitiveTokens } from "../js/security/credentialGuard.js";
+import {
+  CONTROL_CHARS_GLOBAL_RE,
+  CONTROL_CHARS_RE,
+  CREDENTIALS_UPDATED_EVENT,
+  GITHUB_TOKEN_STORAGE_KEY,
+  computeTokenFingerprint,
+  redactSensitiveTokens
+} from "../js/security/credentialGuard.js";
+import { isAbortError } from "../js/net/networkErrors.js";
+import { isQuotaExceededError } from "../js/utils/storage.js";
+import {
+  FLAT_BASE64_RE,
+  FORBIDDEN_PATH_SEGMENTS,
+  PROTOTYPE_POLLUTION_SEGMENTS,
+  sanitizeBase64Payload
+} from "../js/utils/encoding.js";
 import {
   setKeyStorageMode,
   getKeyStorageMode,
@@ -999,7 +1014,7 @@ describe("Regresiones de Auditoría Integral", () => {
       await assert.rejects(installPromise, /crítico/);
 
       // 2. Fallback navigate offline y 503 offline limpio
-      const shellCache = await ctx.caches.open("studio-ide-shell-v42");
+      const shellCache = await ctx.caches.open("studio-ide-shell-v43");
       await shellCache.put("./index.html", new ctx.Response("<html>cached</html>", { status: 200 }));
 
       let navPromise = null;
@@ -1031,6 +1046,63 @@ describe("Regresiones de Auditoría Integral", () => {
       });
       const assetRes = await assetPromise;
       assert.equal(assetRes.status, 503);
+    });
+  });
+
+  describe("Helpers transversales consolidados (Phase 2)", () => {
+    test("isQuotaExceededError detecta QuotaExceededError, códigos 22/1014 y mensajes de cuota", () => {
+      assert.equal(isQuotaExceededError(new DOMException("Quota", "QuotaExceededError")), true);
+      assert.equal(isQuotaExceededError({ name: "NS_ERROR_DOM_QUOTA_REACHED" }), true);
+      assert.equal(isQuotaExceededError({ code: 22 }), true);
+      assert.equal(isQuotaExceededError({ code: 1014 }), true);
+      assert.equal(isQuotaExceededError(new Error("Storage full on device")), true);
+      assert.equal(isQuotaExceededError(new Error("Insufficient space left")), true);
+      assert.equal(isQuotaExceededError(new Error("exceeded quota limit")), true);
+      assert.equal(isQuotaExceededError(new Error("Network timeout")), false);
+      assert.equal(isQuotaExceededError(null), false);
+      assert.equal(isQuotaExceededError(undefined), false);
+    });
+
+    test("isAbortError detecta AbortError por nombre o por AbortSignal abortado", () => {
+      const controller = new AbortController();
+      assert.equal(isAbortError(new DOMException("Aborted", "AbortError")), true);
+      assert.equal(isAbortError({ name: "AbortError" }), true);
+      assert.equal(isAbortError(new Error("Generic"), controller.signal), false);
+      controller.abort();
+      assert.equal(isAbortError(null, controller.signal), true);
+      assert.equal(isAbortError(new Error("Generic"), controller.signal), true);
+      assert.equal(isAbortError(null), false);
+    });
+
+    test("encoding.js exporta PROTOTYPE_POLLUTION_SEGMENTS, FORBIDDEN_PATH_SEGMENTS, FLAT_BASE64_RE y sanitizeBase64Payload", () => {
+      for (const seg of ["__proto__", "constructor", "prototype"]) {
+        assert.equal(PROTOTYPE_POLLUTION_SEGMENTS.has(seg), true);
+        assert.equal(FORBIDDEN_PATH_SEGMENTS.has(seg), true);
+      }
+      assert.equal(FORBIDDEN_PATH_SEGMENTS.has("."), true);
+      assert.equal(FORBIDDEN_PATH_SEGMENTS.has(".."), true);
+      assert.equal(FORBIDDEN_PATH_SEGMENTS.has("src"), false);
+
+      assert.equal(FLAT_BASE64_RE.test("SGVsbG8="), true);
+      assert.equal(FLAT_BASE64_RE.test("SGVsbG8==="), false);
+      assert.equal(FLAT_BASE64_RE.test("bad!char"), false);
+
+      assert.equal(sanitizeBase64Payload("SGVs\n bG8="), "SGVsbG8=");
+      assert.equal(sanitizeBase64Payload("   "), null);
+      assert.equal(sanitizeBase64Payload("abc"), null);
+      assert.equal(sanitizeBase64Payload("SGVs!G8="), null);
+      assert.equal(sanitizeBase64Payload(123), null);
+    });
+
+    test("credentialGuard.js exporta constantes canónicas de control chars, PAT key y evento de credenciales", () => {
+      assert.equal(GITHUB_TOKEN_STORAGE_KEY, "ide.github.pat");
+      assert.equal(CREDENTIALS_UPDATED_EVENT, "studio-credentials-updated");
+
+      assert.equal(CONTROL_CHARS_RE.test("clean_token-123"), false);
+      for (const bad of ["a\nb", "a\rb", "a\x00b", "a\x1fb", "a\x7fb", "a\u2028b", "a\u2029b"]) {
+        assert.equal(CONTROL_CHARS_RE.test(bad), true);
+      }
+      assert.equal("hi\r\n\x00there\u2028!".replace(CONTROL_CHARS_GLOBAL_RE, ""), "hithere!");
     });
   });
 });

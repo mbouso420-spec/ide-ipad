@@ -279,7 +279,7 @@ export function isArrowGenericAhead(tokens, ltIdx) {
   if (retStart >= tokens.length) return false;
   if (tokens[retStart].value === "=>") return true;
   if (tokens[retStart].value === ":") {
-    const retEnd = skipTypeAnnotation(tokens, retStart + 1, new Set(["=>", ";", "{", ")", "}"]));
+    const retEnd = skipTypeAnnotation(tokens, retStart + 1, ARROW_RET_TYPE_STOP);
     return retEnd < tokens.length && tokens[retEnd].value === "=>";
   }
   return false;
@@ -507,9 +507,7 @@ function classifyParamParen(tokens, openParenIdx, stack) {
       return { isParams: true, isMethodOrFunc: false };
     }
     if (t.type === "punct" && t.value === ":") {
-      const stopSet = isMethodOrFunc
-        ? new Set(["{", ";", ",", ")"])
-        : new Set(["{", "=>", ";", ",", ")"]);
+      const stopSet = isMethodOrFunc ? METHOD_RET_TYPE_STOP : RET_TYPE_STOP;
       const retEnd = skipTypeAnnotation(tokens, afterClose + 1, stopSet);
       if (retEnd < tokens.length && (tokens[retEnd].value === "=>" || tokens[retEnd].value === "{")) {
         return { isParams: true, isMethodOrFunc };
@@ -545,6 +543,171 @@ function looksLikeCallGeneric(tokens, ltIdx) {
   );
 }
 
+const OBJ_BEFORE_PUNCT = new Set([
+  "=",
+  "(",
+  "[",
+  ",",
+  ":",
+  ";",
+  "?",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "<",
+  ">",
+  "!",
+  "&&",
+  "||",
+  "??",
+  "...",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&&=",
+  "||=",
+  "??="
+]);
+const TOP_TYPE_STOP = new Set(["=", ";", ",", "in", "of", ")", "}"]);
+const PARAM_TYPE_STOP = new Set([",", ")", "="]);
+const RET_TYPE_STOP = new Set(["{", "=>", ";", ",", ")"]);
+const METHOD_RET_TYPE_STOP = new Set(["{", ";", ",", ")"]);
+const ARROW_RET_TYPE_STOP = new Set(["=>", ";", "{", ")", "}"]);
+const IMPLEMENTS_TYPE_STOP = new Set(["{"]);
+const OVERLOAD_RET_TYPE_STOP = new Set(["{", ";"]);
+const ABSTRACT_TYPE_STOP = new Set(["{", ";", "}", "="]);
+const THIS_PARAM_TYPE_STOP = new Set([",", ")"]);
+const AS_TYPE_STOP = new Set([
+  ";", ",", ")", "]", "}", ":", "?",
+  "&&", "||", "??",
+  "=", "==", "===", "!=", "!==", "<", ">", "<=", ">=",
+  "+", "-", "*", "/", "%", "**",
+  "instanceof", "in"
+]);
+const DECLARE_FOLLOWERS = new Set([
+  "const",
+  "let",
+  "var",
+  "function",
+  "class",
+  "abstract",
+  "enum",
+  "interface",
+  "type",
+  "namespace",
+  "module",
+  "async",
+  "global"
+]);
+const VAR_INIT_CONT_PREV = new Set([
+  "=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&&=",
+  "||=",
+  "??=",
+  "?",
+  ":",
+  ",",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&&",
+  "||",
+  "??",
+  "==",
+  "===",
+  "!=",
+  "!==",
+  "<",
+  ">",
+  "<=",
+  ">=",
+  "<<",
+  ">>",
+  ">>>",
+  "&",
+  "|",
+  "^",
+  ".",
+  "?.",
+  "=>",
+  "typeof",
+  "await",
+  "yield",
+  "new",
+  "return",
+  "delete",
+  "void",
+  "in",
+  "of",
+  "instanceof"
+]);
+const VAR_INIT_CONT_NEXT = new Set([
+  ".",
+  "?.",
+  "?",
+  ":",
+  ",",
+  "&&",
+  "||",
+  "??",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "==",
+  "===",
+  "!=",
+  "!==",
+  "<",
+  ">",
+  "<=",
+  ">=",
+  "as",
+  "satisfies"
+]);
+
+function isFunctionOverloadStart(tokens, startIdx) {
+  let cur = startIdx;
+  if (tokens[cur]?.value === "export") cur = nextSigIndex(tokens, cur + 1);
+  if (tokens[cur]?.value === "default") cur = nextSigIndex(tokens, cur + 1);
+  if (tokens[cur]?.value === "async") cur = nextSigIndex(tokens, cur + 1);
+  if (tokens[cur]?.type !== "ident" || tokens[cur]?.value !== "function") return -1;
+  cur = nextSigIndex(tokens, cur + 1);
+  if (tokens[cur]?.value === "*") cur = nextSigIndex(tokens, cur + 1);
+  if (cur >= tokens.length || tokens[cur]?.type !== "ident") return -1;
+  cur = nextSigIndex(tokens, cur + 1);
+  if (tokens[cur]?.value === "<") {
+    const gClose = scanBalancedGenericCloseIndex(tokens, cur);
+    if (gClose === -1) return -1;
+    cur = nextSigIndex(tokens, gClose + 1);
+  }
+  if (tokens[cur]?.value !== "(") return -1;
+  cur = skipBalancedPair(tokens, cur, "(", ")");
+  const afterParams = nextSigIndex(tokens, cur);
+  if (afterParams >= tokens.length) return -1;
+  let tailIdx = afterParams;
+  if (tokens[tailIdx]?.value === ":") {
+    tailIdx = skipTypeAnnotation(tokens, tailIdx + 1, OVERLOAD_RET_TYPE_STOP);
+  }
+  if (tailIdx >= tokens.length) return tokens.length;
+  if (tokens[tailIdx]?.value === ";") return tailIdx + 1;
+  if (tokens[tailIdx]?.value === "{") return -1;
+  if (hasNewlineBeforeToken(tokens, tailIdx)) return tailIdx;
+  return -1;
+}
+
 export function stripTypeScriptFromTokens(tokens) {
   let out = "";
   let i = 0;
@@ -562,136 +725,6 @@ export function stripTypeScriptFromTokens(tokens) {
   let superCallClosed = false;
   let lastClosedParen = null;
   const stack = [];
-
-  const OBJ_BEFORE_PUNCT = new Set([
-    "=",
-    "(",
-    "[",
-    ",",
-    ":",
-    ";",
-    "?",
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "<",
-    ">",
-    "!",
-    "&&",
-    "||",
-    "??",
-    "...",
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "%=",
-    "&&=",
-    "||=",
-    "??="
-  ]);
-  const TOP_TYPE_STOP = new Set(["=", ";", ",", "in", "of", ")", "}"]);
-  const PARAM_TYPE_STOP = new Set([",", ")", "="]);
-  const RET_TYPE_STOP = new Set(["{", "=>", ";", ",", ")"]);
-  const METHOD_RET_TYPE_STOP = new Set(["{", ";", ",", ")"]);
-  const DECLARE_FOLLOWERS = new Set([
-    "const",
-    "let",
-    "var",
-    "function",
-    "class",
-    "abstract",
-    "enum",
-    "interface",
-    "type",
-    "namespace",
-    "module",
-    "async",
-    "global"
-  ]);
-  const VAR_INIT_CONT_PREV = new Set([
-    "=",
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "%=",
-    "&&=",
-    "||=",
-    "??=",
-    "?",
-    ":",
-    ",",
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "&&",
-    "||",
-    "??",
-    "==",
-    "===",
-    "!=",
-    "!==",
-    "<",
-    ">",
-    "<=",
-    ">=",
-    "<<",
-    ">>",
-    ">>>",
-    "&",
-    "|",
-    "^",
-    ".",
-    "?.",
-    "=>",
-    "typeof",
-    "await",
-    "yield",
-    "new",
-    "return",
-    "delete",
-    "void",
-    "in",
-    "of",
-    "instanceof"
-  ]);
-  const VAR_INIT_CONT_NEXT = new Set([
-    ".",
-    "?.",
-    "?",
-    ":",
-    ",",
-    "&&",
-    "||",
-    "??",
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "==",
-    "===",
-    "!=",
-    "!==",
-    "<",
-    ">",
-    "<=",
-    ">=",
-    "as",
-    "satisfies"
-  ]);
-
-  function currentBrace() {
-    for (let s = stack.length - 1; s >= 0; s -= 1) {
-      if (stack[s].kind === "brace") return stack[s];
-    }
-    return null;
-  }
 
   function currentParen() {
     for (let s = stack.length - 1; s >= 0; s -= 1) {
@@ -929,48 +962,18 @@ export function stripTypeScriptFromTokens(tokens) {
     }
 
     if (tok.type === "ident" && tok.value === "implements") {
-      const braceIdx = skipTypeAnnotation(tokens, i + 1, new Set(["{"]));
+      const braceIdx = skipTypeAnnotation(tokens, i + 1, IMPLEMENTS_TYPE_STOP);
       i = braceIdx;
       continue;
     }
 
     // Omitir sobrecargas de función sin cuerpo: `[export] [async] function foo<T>(a: number): void;`
-    const isFunctionOverloadStart = (startIdx) => {
-      let cur = startIdx;
-      if (tokens[cur]?.value === "export") cur = nextSigIndex(tokens, cur + 1);
-      if (tokens[cur]?.value === "default") cur = nextSigIndex(tokens, cur + 1);
-      if (tokens[cur]?.value === "async") cur = nextSigIndex(tokens, cur + 1);
-      if (tokens[cur]?.type !== "ident" || tokens[cur]?.value !== "function") return -1;
-      cur = nextSigIndex(tokens, cur + 1);
-      if (tokens[cur]?.value === "*") cur = nextSigIndex(tokens, cur + 1);
-      if (cur >= tokens.length || tokens[cur]?.type !== "ident") return -1;
-      cur = nextSigIndex(tokens, cur + 1);
-      if (tokens[cur]?.value === "<") {
-        const gClose = scanBalancedGenericCloseIndex(tokens, cur);
-        if (gClose === -1) return -1;
-        cur = nextSigIndex(tokens, gClose + 1);
-      }
-      if (tokens[cur]?.value !== "(") return -1;
-      cur = skipBalancedPair(tokens, cur, "(", ")");
-      const afterParams = nextSigIndex(tokens, cur);
-      if (afterParams >= tokens.length) return -1;
-      let tailIdx = afterParams;
-      if (tokens[tailIdx]?.value === ":") {
-        tailIdx = skipTypeAnnotation(tokens, tailIdx + 1, new Set(["{", ";"]));
-      }
-      if (tailIdx >= tokens.length) return tokens.length;
-      if (tokens[tailIdx]?.value === ";") return tailIdx + 1;
-      if (tokens[tailIdx]?.value === "{") return -1;
-      if (hasNewlineBeforeToken(tokens, tailIdx)) return tailIdx;
-      return -1;
-    };
-
     if (
       tok.type === "ident" &&
       startsTsStmt &&
       (tok.value === "function" || tok.value === "async" || tok.value === "export")
     ) {
-      const overloadEnd = isFunctionOverloadStart(i);
+      const overloadEnd = isFunctionOverloadStart(tokens, i);
       if (overloadEnd !== -1) {
         i = overloadEnd;
         continue;
@@ -978,7 +981,7 @@ export function stripTypeScriptFromTokens(tokens) {
     }
 
     if (tok.type === "ident" && MODIFIER_KEYWORDS.has(tok.value)) {
-      const brace = currentBrace();
+      const brace = findTopBrace(stack);
       const paren = currentParen();
       const inClassScope = Boolean(brace?.inClass) || (paren?.isParams && pendingConstructorParams !== null);
       const nextTokIdx = nextSigIndex(tokens, i + 1);
@@ -1013,7 +1016,7 @@ export function stripTypeScriptFromTokens(tokens) {
               }
             }
             if (st.value === ":") {
-              scan = skipTypeAnnotation(tokens, scan + 1, new Set(["{", ";", "}", "="]));
+              scan = skipTypeAnnotation(tokens, scan + 1, ABSTRACT_TYPE_STOP);
               continue;
             }
             if (st.value === "{") {
@@ -1051,7 +1054,7 @@ export function stripTypeScriptFromTokens(tokens) {
       }
     }
 
-    if (tok.type === "ident" && tok.value === "constructor" && currentBrace()?.inClass) {
+    if (tok.type === "ident" && tok.value === "constructor" && findTopBrace(stack)?.inClass) {
       pendingConstructorParams = [];
       constructorParenDepth = stack.length;
     }
@@ -1087,17 +1090,7 @@ export function stripTypeScriptFromTokens(tokens) {
           nTok.value === "[" ||
           nTok.value === "(");
       if (startsType) {
-        const afterType = skipTypeAnnotation(
-          tokens,
-          i + 1,
-          new Set([
-            ";", ",", ")", "]", "}", ":", "?",
-            "&&", "||", "??",
-            "=", "==", "===", "!=", "!==", "<", ">", "<=", ">=",
-            "+", "-", "*", "/", "%", "**",
-            "instanceof", "in"
-          ])
-        );
+        const afterType = skipTypeAnnotation(tokens, i + 1, AS_TYPE_STOP);
         i = afterType;
         continue;
       }
@@ -1159,7 +1152,7 @@ export function stripTypeScriptFromTokens(tokens) {
       }
 
       const top = stack[stack.length - 1];
-      const brace = currentBrace();
+      const brace = findTopBrace(stack);
       const paren = currentParen();
 
       if (top?.kind === "paren" && top.isParams) {
@@ -1267,7 +1260,7 @@ export function stripTypeScriptFromTokens(tokens) {
         if (firstParam < tokens.length && tokens[firstParam].type === "ident" && tokens[firstParam].value === "this") {
           const afterThis = nextSigIndex(tokens, firstParam + 1);
           if (afterThis < tokens.length && tokens[afterThis].type === "punct" && tokens[afterThis].value === ":") {
-            let afterThisType = skipTypeAnnotation(tokens, afterThis + 1, new Set([",", ")"]));
+            let afterThisType = skipTypeAnnotation(tokens, afterThis + 1, THIS_PARAM_TYPE_STOP);
             if (afterThisType < tokens.length && tokens[afterThisType].type === "punct" && tokens[afterThisType].value === ",") {
               afterThisType += 1;
               while (afterThisType < tokens.length && tokens[afterThisType].type === "ws") {
@@ -1317,7 +1310,7 @@ export function stripTypeScriptFromTokens(tokens) {
         i += 1;
         continue;
       }
-      const parentBrace = currentBrace();
+      const parentBrace = findTopBrace(stack);
       const parentParen = currentParen();
       const isPattern = Boolean(
         !inImportExportClause &&

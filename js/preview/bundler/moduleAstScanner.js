@@ -33,6 +33,24 @@ const CONTINUATION_PREV_TOKENS = new Set([
   "in", "of", "instanceof"
 ]);
 
+export const STMT_POP_KEYWORDS = new Set([
+  "const",
+  "let",
+  "var",
+  "function",
+  "class",
+  "if",
+  "for",
+  "while",
+  "do",
+  "switch",
+  "try",
+  "export",
+  "import",
+  "return",
+  "throw"
+]);
+
 export function unquoteStringToken(tok) {
   if (!tok || tok.type !== "string" || tok.value.length < 2) return "";
   return tok.value.slice(1, -1).replace(/\\(.)/g, "$1");
@@ -404,23 +422,6 @@ export function inspectModuleUsage(jsCode) {
   // Rastreo liviano de si estamos en ámbito superior (fuera de function/arrow/class) para detectar top-level await
   const fnBraceDepthStack = [];
   const conciseArrowStack = [];
-  const STMT_POP_KEYWORDS = new Set([
-    "const",
-    "let",
-    "var",
-    "function",
-    "class",
-    "if",
-    "for",
-    "while",
-    "do",
-    "switch",
-    "try",
-    "export",
-    "import",
-    "return",
-    "throw"
-  ]);
 
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];

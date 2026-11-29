@@ -1,6 +1,6 @@
 import { inferFileMeta } from "../storage/workspaceDb.js";
 import { readStoredBool, readStoredValue, saveStoredValue } from "../utils/storage.js";
-import { createMinimapController } from "./minimap.js";
+import { createMinimapController, isDocumentThemeLight } from "./minimap.js";
 import { computeSmartReplacement } from "./smartReplace.js";
 import {
   ASSET_IMAGE_EXTENSIONS,
@@ -15,7 +15,12 @@ import {
 import { getIndentSize } from "./languageConfig.js";
 import { createErrorMarkersController } from "./errorMarkersController.js";
 import { createFallbackEditor } from "./fallbackEditor.js";
-import { isLiveLintablePath, lintDocument, LIVE_LINT_DEBOUNCE_MS } from "./liveLinter.js";
+import {
+  isLiveLintablePath,
+  lintDocument,
+  LIVE_LINT_DEBOUNCE_MS,
+  MAX_LIVE_LINT_CHARS
+} from "./liveLinter.js";
 
 export { scoreLineSimilarity, computeSmartReplacement } from "./smartReplace.js";
 export {
@@ -28,7 +33,6 @@ export {
 } from "./autocompleteCatalog.js";
 
 const MAX_IDENT_SLICE_CHARS = 120000;
-const MAX_LIVE_LINT_CHARS = 350000;
 
 const CM_LANG_IMPORTERS = {
   cpp: () => import("@codemirror/lang-cpp").then((m) => m?.cpp ?? null),
@@ -227,10 +231,14 @@ export function wrapTextWithDelimiters(text, selectedText, cursorBack) {
 }
 
 
-function isDocumentThemeLight() {
-  if (typeof document === "undefined") return false;
-  const theme = document.documentElement?.dataset?.theme || "";
-  return theme === "studio-light" || theme === "solarized-light";
+function resolveProjectPathsList(getProjectFilePaths) {
+  if (typeof getProjectFilePaths !== "function") return null;
+  try {
+    const list = getProjectFilePaths();
+    return Array.isArray(list) ? list : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 function isImageFileCandidate(file) {
@@ -295,6 +303,77 @@ function formatImageInsertSnippet(savedPath, activeFilePath, lang, fallbackName 
   return `"${safePath}"`;
 }
 
+function bindImageDropAndPaste({
+  targetEl,
+  mountEl,
+  listenerOpts,
+  onImportDroppedImage,
+  getActiveFileId,
+  getActiveLang,
+  isReady,
+  onInsertText
+}) {
+  if (!targetEl || typeof targetEl.addEventListener !== "function") return;
+
+  const handleImportedImages = async (imgFiles) => {
+    const fileId = getActiveFileId();
+    if (typeof onImportDroppedImage !== "function" || !fileId || imgFiles.length === 0) return;
+    const snippets = [];
+    for (const imgFile of imgFiles) {
+      try {
+        const savedPath = await onImportDroppedImage(imgFile);
+        if (!isReady() || !getActiveFileId()) return;
+        if (savedPath) {
+          const snippet = formatImageInsertSnippet(savedPath, getActiveFileId(), getActiveLang(), imgFile.name);
+          if (snippet) snippets.push(snippet);
+        }
+      } catch (_) {
+        /* error ya reportado por onImportDroppedImage */
+      }
+    }
+    if (snippets.length > 0 && isReady()) {
+      onInsertText(snippets.join("\n"));
+    }
+  };
+
+  targetEl.addEventListener("dragover", (event) => {
+    if (typeof onImportDroppedImage !== "function" || !getActiveFileId()) return;
+    const dt = event.dataTransfer;
+    const hasImage =
+      extractImageFilesFromDataTransfer(dt).length > 0 ||
+      (dt?.types && Array.from(dt.types).includes("Files"));
+    if (!hasImage) return;
+    event.preventDefault();
+    if (dt) dt.dropEffect = "copy";
+    mountEl?.classList?.add("is-image-drag-over");
+  }, listenerOpts);
+
+  targetEl.addEventListener("dragleave", (event) => {
+    if (!targetEl.contains?.(event.relatedTarget)) {
+      mountEl?.classList?.remove("is-image-drag-over");
+    }
+  }, listenerOpts);
+
+  targetEl.addEventListener("drop", async (event) => {
+    mountEl?.classList?.remove("is-image-drag-over");
+    if (typeof onImportDroppedImage !== "function" || !getActiveFileId()) return;
+    const imgFiles = extractImageFilesFromDataTransfer(event.dataTransfer);
+    if (imgFiles.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    await handleImportedImages(imgFiles);
+  }, listenerOpts);
+
+  targetEl.addEventListener("paste", async (event) => {
+    if (typeof onImportDroppedImage !== "function" || !getActiveFileId()) return;
+    const imgFiles = extractImageFilesFromDataTransfer(event.clipboardData);
+    if (imgFiles.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    await handleImportedImages(imgFiles);
+  }, listenerOpts);
+}
+
 /**
  * Gestor del motor de código principal basado en CodeMirror 6 vía ES Modules,
  * con caché de estado (historial Undo/Redo y cursor por archivo), indentación inteligente,
@@ -348,8 +427,8 @@ export async function createEditorManager({
       applyFontSize,
       applyHardwareKeyboardAttributes,
       wrapTextWithDelimiters,
-      extractImageFilesFromDataTransfer,
-      formatImageInsertSnippet,
+      resolveProjectPathsList,
+      bindImageDropAndPaste,
       isDocumentThemeLight,
       onDocChange,
       onSelectionChange,
@@ -413,13 +492,7 @@ export async function createEditorManager({
   let isDestroyed = false;
 
   function resolveProjectPaths() {
-    if (typeof getProjectFilePaths !== "function") return null;
-    try {
-      const list = getProjectFilePaths();
-      return Array.isArray(list) ? list : null;
-    } catch (_) {
-      return null;
-    }
+    return resolveProjectPathsList(getProjectFilePaths);
   }
 
   function setCachedState(fileId, state, prefs = { wordWrap, hardwareKeyboard, isLightTheme }) {
@@ -642,38 +715,15 @@ export async function createEditorManager({
 
   function setLiveMarkers(fileId, issues = []) {
     if (!fileId || fileId !== activeFileId) return;
-    const normalized = [];
-    if (Array.isArray(issues)) {
-      for (const issue of issues) {
-        if (!issue || !(issue.line > 0)) continue;
-        normalized.push({
-          lineNum: Math.max(1, parseInt(issue.line, 10) || 1),
-          column: Math.max(1, parseInt(issue.column, 10) || 1),
-          severity: issue.severity === "warning" ? "warning" : "error",
-          errorMessage: String(issue.message || "Error de sintaxis")
-        });
-      }
-    }
+    const { changed, markers } = errorMarkers.replaceLiveMarkers(fileId, issues);
+    if (!changed) return;
 
-    const prevMarkers = errorMarkers.getMarkers(fileId);
-    if (
-      prevMarkers.length === normalized.length &&
-      prevMarkers.every((m, idx) => m.lineNum === normalized[idx].lineNum && m.errorMessage === normalized[idx].errorMessage)
-    ) {
-      return;
-    }
-
-    errorMarkers.clearFile(fileId);
     const effects = [];
     if (clearErrorEffect) {
       effects.push(clearErrorEffect.of(null));
     }
-    for (const item of normalized) {
-      const { marker } = errorMarkers.addMarker(fileId, item.lineNum, item.errorMessage, {
-        column: item.column,
-        severity: item.severity
-      });
-      if (addErrorEffect) {
+    if (addErrorEffect) {
+      for (const marker of markers) {
         effects.push(addErrorEffect.of({ lineNum: marker.lineNum, errorMessage: marker.errorMessage }));
       }
     }
@@ -1123,62 +1173,16 @@ export async function createEditorManager({
           }
         }, editorListenOpts);
 
-        const handleImportedImages = async (imgFiles) => {
-          if (typeof onImportDroppedImage !== "function" || !activeFileId || imgFiles.length === 0) return;
-          const snippets = [];
-          for (const imgFile of imgFiles) {
-            try {
-              const savedPath = await onImportDroppedImage(imgFile);
-              if (isDestroyed || !view || !activeFileId) return;
-              if (savedPath) {
-                const snippet = formatImageInsertSnippet(savedPath, activeFileId, activeLang, imgFile.name);
-                if (snippet) snippets.push(snippet);
-              }
-            } catch (_) {
-              /* error ya reportado por onImportDroppedImage */
-            }
-          }
-          if (snippets.length > 0 && !isDestroyed && view) {
-            insertAtCursor(snippets.join("\n"), 0);
-          }
-        };
-
-        view.dom.addEventListener("dragover", (event) => {
-          if (typeof onImportDroppedImage !== "function" || !activeFileId) return;
-          const dt = event.dataTransfer;
-          const hasImage =
-            extractImageFilesFromDataTransfer(dt).length > 0 ||
-            (dt?.types && Array.from(dt.types).includes("Files"));
-          if (!hasImage) return;
-          event.preventDefault();
-          if (dt) dt.dropEffect = "copy";
-          mountEl?.classList?.add("is-image-drag-over");
-        }, editorListenOpts);
-
-        view.dom.addEventListener("dragleave", (event) => {
-          if (!view?.dom?.contains?.(event.relatedTarget)) {
-            mountEl?.classList?.remove("is-image-drag-over");
-          }
-        }, editorListenOpts);
-
-        view.dom.addEventListener("drop", async (event) => {
-          mountEl?.classList?.remove("is-image-drag-over");
-          if (typeof onImportDroppedImage !== "function" || !activeFileId) return;
-          const imgFiles = extractImageFilesFromDataTransfer(event.dataTransfer);
-          if (imgFiles.length === 0) return;
-          event.preventDefault();
-          event.stopPropagation();
-          await handleImportedImages(imgFiles);
-        }, editorListenOpts);
-
-        view.dom.addEventListener("paste", async (event) => {
-          if (typeof onImportDroppedImage !== "function" || !activeFileId) return;
-          const imgFiles = extractImageFilesFromDataTransfer(event.clipboardData);
-          if (imgFiles.length === 0) return;
-          event.preventDefault();
-          event.stopPropagation();
-          await handleImportedImages(imgFiles);
-        }, editorListenOpts);
+        bindImageDropAndPaste({
+          targetEl: view.dom,
+          mountEl,
+          listenerOpts: editorListenOpts,
+          onImportDroppedImage,
+          getActiveFileId: () => activeFileId,
+          getActiveLang: () => activeLang,
+          isReady: () => !isDestroyed && Boolean(view),
+          onInsertText: (snippet) => insertAtCursor(snippet, 0)
+        });
       }
     } else {
       view.setState(nextState);
@@ -1217,13 +1221,7 @@ export async function createEditorManager({
     }
   }
 
-  function clearActiveFile() {
-    cancelLiveLint();
-    cancelPendingSelectionEmit();
-    autocompleteBar.hide();
-    clearErrorMarkers();
-    activeFileId = null;
-    notifyDiagnosticsChange(null);
+  function resetDocVocab() {
     if (docVocabTimer) {
       clearTimeout(docVocabTimer);
       docVocabTimer = null;
@@ -1232,10 +1230,24 @@ export async function createEditorManager({
     docVocabWords = [];
     docVocabDocRef = null;
     docVocabHasComputed = false;
+  }
+
+  function resetActiveFileView() {
+    cancelLiveLint();
+    cancelPendingSelectionEmit();
+    autocompleteBar.hide();
+    clearErrorMarkers();
+    activeFileId = null;
+    notifyDiagnosticsChange(null);
     purgeViewDocument();
     minimap?.render();
     minimap?.updateSlider();
     onSelectionChange({ text: "", lineCount: 0, cursorLine: 1, cursorCol: 1 });
+  }
+
+  function clearActiveFile() {
+    resetDocVocab();
+    resetActiveFileView();
   }
 
   function dropFileState(fileId, isFolder = false) {
@@ -1251,27 +1263,11 @@ export async function createEditorManager({
     }
     const affectsVocab = docVocabFileId === fileId || Boolean(folderPrefix && docVocabFileId?.startsWith(folderPrefix));
     if (affectsVocab) {
-      if (docVocabTimer) {
-        clearTimeout(docVocabTimer);
-        docVocabTimer = null;
-      }
-      docVocabFileId = null;
-      docVocabWords = [];
-      docVocabDocRef = null;
-      docVocabHasComputed = false;
+      resetDocVocab();
     }
     const affectsActive = activeFileId === fileId || Boolean(folderPrefix && activeFileId?.startsWith(folderPrefix));
     if (affectsActive) {
-      cancelLiveLint();
-      cancelPendingSelectionEmit();
-      autocompleteBar.hide();
-      clearErrorMarkers();
-      activeFileId = null;
-      notifyDiagnosticsChange(null);
-      purgeViewDocument();
-      minimap?.render();
-      minimap?.updateSlider();
-      onSelectionChange({ text: "", lineCount: 0, cursorLine: 1, cursorCol: 1 });
+      resetActiveFileView();
     }
   }
 
@@ -1626,9 +1622,7 @@ export async function createEditorManager({
           explicit: true
         }).items;
       }
-      const query = prefix !== undefined
-        ? prefix
-        : (view ? extractPrefixWordFromDoc(view.state.doc, view.state.selection.main.head).word : "");
+      const query = prefix ?? "";
       const words = view ? getCachedDocWords(view.state.doc, { immediate: true }) : [];
       return getLanguageCompletions(activeLang, query, words);
     },
@@ -1640,14 +1634,7 @@ export async function createEditorManager({
       cancelLiveLint();
       cancelPendingSelectionEmit();
       editorListenerController?.abort();
-      if (docVocabTimer) {
-        clearTimeout(docVocabTimer);
-        docVocabTimer = null;
-      }
-      docVocabWords = [];
-      docVocabDocRef = null;
-      docVocabFileId = null;
-      docVocabHasComputed = false;
+      resetDocVocab();
       errorMarkers.destroy();
       if (view && clearErrorEffect) {
         try {

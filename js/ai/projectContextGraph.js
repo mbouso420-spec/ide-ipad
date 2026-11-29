@@ -11,13 +11,13 @@ import {
   resolveRelativePath
 } from "../preview/previewUtils.js";
 
-export const MAX_SCAN_CHARS_PER_FILE = 60_000;
-export const MAX_REVERSE_SCAN_FILES = 150;
-export const MAX_REVERSE_SCAN_CHARS = 500_000;
+const MAX_SCAN_CHARS_PER_FILE = 60_000;
+const MAX_REVERSE_SCAN_FILES = 150;
+const MAX_REVERSE_SCAN_CHARS = 500_000;
 export const MAX_PROJECT_TREE_ENTRIES = 80;
-export const MAX_SAME_FOLDER_ENTRIES = 40;
-export const MAX_AUTO_RELATED_FILES = 3;
-export const MAX_RELATION_LIST_ITEMS = 12;
+const MAX_SAME_FOLDER_ENTRIES = 40;
+const MAX_AUTO_RELATED_FILES = 3;
+const MAX_RELATION_LIST_ITEMS = 12;
 
 const EXTERNAL_SCHEME_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 const C_SOURCE_EXTS = new Set(["c", "cpp", "cc", "cxx"]);
@@ -27,7 +27,7 @@ const HTML_EXTS = new Set(["html", "htm", "svg"]);
 const CSS_EXTS = new Set(["css", "scss", "less"]);
 const PY_EXTS = new Set(["py", "pyw", "python"]);
 const RS_EXTS = new Set(["rs", "rust"]);
-const C_CPP_ALL_EXTS = new Set(["c", "h", "cpp", "cxx", "cc", "hpp", "hxx", "hh"]);
+const C_CPP_ALL_EXTS = new Set([...C_SOURCE_EXTS, ...C_HEADER_EXTS]);
 
 const GENERIC_EXTENSIONS = [
   ".js",
@@ -345,7 +345,7 @@ export function resolveSpecifierToProjectPath(spec, sourceFilePath, pathIndex) {
  * @param {{ exactSet: Set<string>, lowerMap: Map<string, string>, byBasename: Map<string, string[]> }} pathIndex
  * @returns {string[]}
  */
-export function findPairedHeaderOrSourcePaths(activePath, pathIndex) {
+function findPairedHeaderOrSourcePaths(activePath, pathIndex) {
   const norm = normalizePath(activePath);
   if (!norm || !pathIndex || pathIndex.exactSet.size === 0) return [];
   const base = norm.split("/").pop() || "";
@@ -479,10 +479,7 @@ export function analyzeProjectRelationships(snapshot, { excludeIds } = {}) {
   const outgoing = [];
   const outgoingSet = new Set();
   if (activePath && typeof snapshot?.activeFile?.content === "string") {
-    const specs = extractFileReferenceSpecifiers(
-      snapshot.activeFile.content,
-      activePath || snapshot.activeFile.lang
-    );
+    const specs = extractFileReferenceSpecifiers(snapshot.activeFile.content, activePath);
     for (const spec of specs) {
       const resolved = resolveSpecifierToProjectPath(spec, activePath, pathIndex);
       if (resolved && resolved !== activePath && !outgoingSet.has(resolved)) {
@@ -517,7 +514,7 @@ export function analyzeProjectRelationships(snapshot, { excludeIds } = {}) {
       if (!content) continue;
       scannedFiles += 1;
       scannedChars += Math.min(content.length, MAX_SCAN_CHARS_PER_FILE);
-      const specs = extractFileReferenceSpecifiers(content, candidatePath || rec.lang);
+      const specs = extractFileReferenceSpecifiers(content, candidatePath);
       for (const spec of specs) {
         const resolved = resolveSpecifierToProjectPath(spec, candidatePath, pathIndex);
         if (resolved === activePath) {

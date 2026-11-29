@@ -368,6 +368,17 @@ export function createChatPromptContext({
     }
   }
 
+  async function resolveLazyFileContent(fileId) {
+    if (typeof onResolveFileContent !== "function") return false;
+    try {
+      const resolved = await onResolveFileContent(fileId);
+      const fresh = getContextSnapshot?.()?.projectFiles?.find((f) => f.id === fileId);
+      return Boolean(resolved) && fresh?.contentLoaded !== false;
+    } catch {
+      return false;
+    }
+  }
+
   async function resolveExplicitMentionsInPrompt(userText, snapshot, signal = null) {
     const mentionedRefs = userText.match(/@([^\s@"'`]+)/g);
     if (!mentionedRefs || mentionedRefs.length === 0) return [];
@@ -383,16 +394,7 @@ export function createChatPromptContext({
       if (!matched || matched.isBinary) continue;
       if (!tryAttachFileId(matched.id, mentionedFileIds)) continue;
       if (matched.contentLoaded === false) {
-        let ok = false;
-        if (typeof onResolveFileContent === "function") {
-          try {
-            const resolved = await onResolveFileContent(matched.id);
-            const fresh = getContextSnapshot?.()?.projectFiles?.find((f) => f.id === matched.id);
-            ok = Boolean(resolved) && fresh?.contentLoaded !== false;
-          } catch {
-            ok = false;
-          }
-        }
+        const ok = await resolveLazyFileContent(matched.id);
         if (!ok) {
           mentionedFileIds.delete(matched.id);
           failedPaths.push(matched.path || matched.id);
@@ -533,14 +535,8 @@ export function createChatPromptContext({
       if (!file || !file.id) return;
       if (tryAttachFileId(file.id, mentionedFileIds)) {
         if (file.contentLoaded === false && typeof onResolveFileContent === "function") {
-          try {
-            const resolved = await onResolveFileContent(file.id);
-            const latest = getContextSnapshot?.()?.projectFiles?.find((f) => f.id === file.id);
-            if (!resolved || latest?.contentLoaded === false) {
-              mentionedFileIds.delete(file.id);
-              showAttachmentNotice(`No se pudo cargar ${file.path || file.id} desde GitHub.`);
-            }
-          } catch {
+          const ok = await resolveLazyFileContent(file.id);
+          if (!ok) {
             mentionedFileIds.delete(file.id);
             showAttachmentNotice(`No se pudo cargar ${file.path || file.id} desde GitHub.`);
           }

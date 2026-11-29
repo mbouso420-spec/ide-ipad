@@ -56,7 +56,6 @@ export function createChatMessageView({
   scrollBody?.addEventListener?.(
     "scroll",
     () => {
-      if (!scrollBody) return;
       const gap = (scrollBody.scrollHeight || 0) - (scrollBody.scrollTop || 0) - (scrollBody.clientHeight || 0);
       autoScrollPinned = gap <= 48;
     },
@@ -90,10 +89,11 @@ export function createChatMessageView({
     planBadge.className = "chat-multi-file-plan-badge";
     planBadge.innerHTML = `${icon("sparkles")}<span>Plan multi-archivo detectado (${multiFiles.length} archivos)</span>`;
 
+    const defaultApplyAllHtml = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
     const btnApplyAll = document.createElement("button");
     btnApplyAll.type = "button";
     btnApplyAll.className = "btn btn-primary btn-sm chat-multi-apply-all-btn";
-    btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
+    btnApplyAll.innerHTML = defaultApplyAllHtml;
     btnApplyAll.addEventListener("click", async () => {
       btnApplyAll.disabled = true;
       btnApplyAll.innerHTML = `${icon("refreshCw")}<span>Revisando lote…</span>`;
@@ -107,7 +107,7 @@ export function createChatMessageView({
             btnApplyAll.innerHTML = `${icon("x")}<span>Sin cambios aplicados</span>`;
             scheduleTransientReset(() => {
               if (!btnApplyAll.isConnected) return;
-              btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
+              btnApplyAll.innerHTML = defaultApplyAllHtml;
             }, 1500);
           } else {
             const countLabel = typeof applied === "number" ? applied : multiFiles.length;
@@ -115,7 +115,7 @@ export function createChatMessageView({
             scheduleTransientReset(() => {
               if (!btnApplyAll.isConnected) return;
               btnApplyAll.disabled = false;
-              btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
+              btnApplyAll.innerHTML = defaultApplyAllHtml;
             }, 2500);
           }
         } catch {
@@ -123,7 +123,7 @@ export function createChatMessageView({
           btnApplyAll.innerHTML = `${icon("x")}<span>Error al aplicar</span>`;
           scheduleTransientReset(() => {
             if (!btnApplyAll.isConnected) return;
-            btnApplyAll.innerHTML = `${icon("gitCompare")}<span>Revisar y aplicar cambios</span>`;
+            btnApplyAll.innerHTML = defaultApplyAllHtml;
           }, 1500);
         }
       } else {
@@ -232,7 +232,6 @@ export function createChatMessageView({
       }
     );
     btnReplace.dataset.action = "replace-selection";
-    btnReplace.disabled = false;
 
     let btnApplyAction;
     if (filePath && typeof onApplyToFile === "function") {
@@ -476,22 +475,14 @@ export function createChatMessageView({
       container.appendChild(buildMultiFilePlanElement(multiFiles));
     }
 
-    let lastProseContent = "";
-    let previousCodeBlock = "";
-    for (const seg of segments) {
-      if (seg.type === "prose") {
-        lastProseContent += (lastProseContent ? "\n" : "") + (seg.content || "");
-        appendSegmentNodes(container, seg, null, null);
-      } else {
-        const contextHint = {
-          precedingProse: lastProseContent,
-          previousCodeBlock
-        };
-        appendSegmentNodes(container, seg, contextHint, null);
-        previousCodeBlock = seg.code || "";
-        lastProseContent = "";
-      }
-    }
+    const freshState = {
+      closedCount: 0,
+      closedFileSegments: [],
+      lastProseContent: "",
+      previousCodeBlock: "",
+      tailHost: null
+    };
+    appendClosedSegmentsRange(container, freshState, segments, segments.length);
   }
 
   function appendConversationTurnToDom(userText, assistantIndex) {

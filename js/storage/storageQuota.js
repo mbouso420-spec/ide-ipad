@@ -102,7 +102,7 @@ function isCleanEvictableGithubEntry(entry, excludeProjectId) {
  * (evicción LRU por `updatedAt`), marcándolos como `contentLoaded = false` para re-descarga bajo demanda.
  * Nunca toca ediciones sin sincronizar ni proyectos locales.
  * @param {{ excludeProjectId?: string | null, targetBytes?: number }} [options]
- * @returns {Promise<{ evictedCount: number, freedBytes: number }>}
+ * @returns {Promise<{ evictedCount: number, freedBytes: number, affectedProjectIds: string[] }>}
  */
 export async function evictCleanGithubCache({ excludeProjectId = null, targetBytes = 0 } = {}) {
   const candidates = await openDbTransaction(

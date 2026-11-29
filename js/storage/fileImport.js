@@ -11,12 +11,6 @@ function extractBaseAndExtension(filePathOrName) {
   return { base, ext };
 }
 
-/**
- * Rechaza cargas con extensión de imagen/PDF cuyo encabezado sea claramente marcado activo (HTML/SVG/script)
- * para mitigar spoofing de MIME/extensión sin bloquear binarios sintéticos de prueba.
- * @param {Uint8Array} view
- * @returns {boolean}
- */
 function stripLeadingPrologue(text) {
   let cursor = String(text || "").replace(/^\uFEFF|^\xEF\xBB\xBF/, "");
   let idx = 0;
@@ -38,6 +32,12 @@ function stripLeadingPrologue(text) {
   return cursor.slice(idx);
 }
 
+/**
+ * Rechaza cargas con extensión de imagen/PDF cuyo encabezado sea claramente marcado activo (HTML/SVG/script)
+ * para mitigar spoofing de MIME/extensión sin bloquear binarios sintéticos de prueba.
+ * @param {Uint8Array} view
+ * @returns {boolean}
+ */
 function hasDisguisedActiveMarkup(view) {
   const probeLen = Math.min(view.length, 1024);
   if (probeLen === 0) return false;

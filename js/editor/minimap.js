@@ -7,13 +7,19 @@ import { readStoredBool, saveStoredValue } from "../utils/storage.js";
 
 const PREF_MINIMAP_KEY = "ide.editor.minimap";
 
-const safeRequestAnim = typeof requestAnimationFrame === "function"
+export const safeRequestAnim = typeof requestAnimationFrame === "function"
   ? requestAnimationFrame
   : (cb) => setTimeout(cb, 16);
 
-const safeCancelAnim = typeof cancelAnimationFrame === "function"
+export const safeCancelAnim = typeof cancelAnimationFrame === "function"
   ? cancelAnimationFrame
   : (id) => clearTimeout(id);
+
+export function isDocumentThemeLight() {
+  if (typeof document === "undefined") return false;
+  const theme = document.documentElement?.dataset?.theme || "";
+  return theme === "studio-light" || theme === "solarized-light";
+}
 
 /**
  * Crea y administra el minimapa del editor.
@@ -134,14 +140,8 @@ export function createMinimapController({
     window.addEventListener("pointercancel", handlePointerUp);
   };
 
-  const isLightThemeActive = () => {
-    if (typeof document === "undefined") return false;
-    const theme = document.documentElement?.dataset?.theme || "";
-    return theme === "studio-light" || theme === "solarized-light";
-  };
-
   const resolveMinimapInkStyle = () => {
-    const isLight = isLightThemeActive();
+    const isLight = isDocumentThemeLight();
     if (typeof document !== "undefined" && typeof getComputedStyle === "function" && document.documentElement) {
       try {
         const token = getComputedStyle(document.documentElement).getPropertyValue("--color-muted")?.trim();
@@ -158,6 +158,28 @@ export function createMinimapController({
     };
   };
 
+  function cancelPendingFrames({ includeDrag = true, markPendingWhileHidden = false } = {}) {
+    if (renderDebounceTimer !== null) {
+      clearTimeout(renderDebounceTimer);
+      renderDebounceTimer = null;
+      if (markPendingWhileHidden) pendingRenderWhileHidden = true;
+    }
+    if (animFrameId) {
+      safeCancelAnim(animFrameId);
+      animFrameId = null;
+      if (markPendingWhileHidden) pendingRenderWhileHidden = true;
+    }
+    if (sliderRaf) {
+      safeCancelAnim(sliderRaf);
+      sliderRaf = null;
+      if (markPendingWhileHidden) pendingSliderWhileHidden = true;
+    }
+    if (includeDrag && dragRaf) {
+      safeCancelAnim(dragRaf);
+      dragRaf = null;
+    }
+  }
+
   const handleThemeChanged = () => {
     if (!isVisible) return;
     if (isDocumentHidden()) {
@@ -169,21 +191,7 @@ export function createMinimapController({
 
   const handleVisibilityChange = () => {
     if (isDocumentHidden()) {
-      if (renderDebounceTimer !== null) {
-        clearTimeout(renderDebounceTimer);
-        renderDebounceTimer = null;
-        pendingRenderWhileHidden = true;
-      }
-      if (animFrameId) {
-        safeCancelAnim(animFrameId);
-        animFrameId = null;
-        pendingRenderWhileHidden = true;
-      }
-      if (sliderRaf) {
-        safeCancelAnim(sliderRaf);
-        sliderRaf = null;
-        pendingSliderWhileHidden = true;
-      }
+      cancelPendingFrames({ includeDrag: false, markPendingWhileHidden: true });
       resizeObserver?.disconnect();
       return;
     }
@@ -260,11 +268,8 @@ export function createMinimapController({
 
   let cachedCssHidden = false;
 
-  function isElementHidden(el, { skipStyleCheck = false } = {}) {
+  function isElementHidden(el) {
     if (!el || el.hidden || el.isConnected === false) return true;
-    if (skipStyleCheck) {
-      return cachedCssHidden;
-    }
     if (typeof getComputedStyle === "function") {
       try {
         const style = getComputedStyle(el);
@@ -380,40 +385,14 @@ export function createMinimapController({
     ctx.clearRect(0, 0, width, height);
 
     let totalLines = 1;
+    let sampled = null;
     let lines = null;
-    if (typeof sampleDocLines === "function") {
-      const sampled = sampleDocLines(Math.max(1, Math.round(height)));
+    const useSampled = typeof sampleDocLines === "function";
+    const useIndexed = !useSampled && typeof getLineCount === "function" && typeof getLine === "function";
+    if (useSampled) {
+      sampled = sampleDocLines(Math.max(1, Math.round(height)));
       totalLines = Math.max(1, sampled?.totalLines || 1);
-      const lineHeight = Math.min(3, Math.max(1, height / totalLines));
-      const effectiveHeight = Math.min(height, totalLines * (lineHeight + 3));
-      const maxChars = 80;
-      const barHeight = Math.max(0.8, lineHeight - 0.5);
-      const ink = resolveMinimapInkStyle();
-      const prevAlpha = typeof ctx.globalAlpha === "number" ? ctx.globalAlpha : 1;
-      ctx.fillStyle = ink.fillStyle;
-      if (ink.alpha !== 1) ctx.globalAlpha = ink.alpha;
-
-      for (const sample of sampled?.samples || []) {
-        const line = sample?.text || "";
-        const span = measureLineSpan(line);
-        if (!span) continue;
-        const y = (sample.index / totalLines) * effectiveHeight;
-        const startX = Math.min(width - 6, span.indent * 1.5);
-        const textLen = Math.min(maxChars, span.trimmedLen);
-        const lineWidth = Math.max(2, Math.min(width - startX - 2, textLen * 0.8));
-        ctx.fillRect(startX, y, lineWidth, barHeight);
-      }
-      if (ink.alpha !== 1) ctx.globalAlpha = prevAlpha;
-      if (sliderRaf) {
-        safeCancelAnim(sliderRaf);
-        sliderRaf = null;
-      }
-      applySliderPosition(height);
-      return;
-    }
-
-    const useIndexed = typeof getLineCount === "function" && typeof getLine === "function";
-    if (useIndexed) {
+    } else if (useIndexed) {
       totalLines = Math.max(1, getLineCount());
     } else {
       lines = typeof getDocLines === "function" ? getDocLines() : [];
@@ -431,19 +410,25 @@ export function createMinimapController({
     ctx.fillStyle = ink.fillStyle;
     if (ink.alpha !== 1) ctx.globalAlpha = ink.alpha;
 
-    const step = totalLines > height * 2 ? Math.max(1, Math.floor(totalLines / height)) : 1;
-
-    for (let i = 0; i < totalLines; i += step) {
-      const line = (useIndexed ? getLine(i) : lines[i]) || "";
-      const span = measureLineSpan(line);
-      if (!span) continue;
-
-      const y = (i / totalLines) * effectiveHeight;
+    const drawBar = (lineIndex, lineText) => {
+      const span = measureLineSpan(lineText);
+      if (!span) return;
+      const y = (lineIndex / totalLines) * effectiveHeight;
       const startX = Math.min(width - 6, span.indent * 1.5);
       const textLen = Math.min(maxChars, span.trimmedLen);
       const lineWidth = Math.max(2, Math.min(width - startX - 2, textLen * 0.8));
-
       ctx.fillRect(startX, y, lineWidth, barHeight);
+    };
+
+    if (useSampled) {
+      for (const sample of sampled?.samples || []) {
+        drawBar(sample.index, sample?.text || "");
+      }
+    } else {
+      const step = totalLines > height * 2 ? Math.max(1, Math.floor(totalLines / height)) : 1;
+      for (let i = 0; i < totalLines; i += step) {
+        drawBar(i, (useIndexed ? getLine(i) : lines[i]) || "");
+      }
     }
     if (ink.alpha !== 1) ctx.globalAlpha = prevAlpha;
 
@@ -516,22 +501,7 @@ export function createMinimapController({
     if (!isVisible) {
       pendingRenderWhileHidden = false;
       pendingSliderWhileHidden = false;
-      if (renderDebounceTimer !== null) {
-        clearTimeout(renderDebounceTimer);
-        renderDebounceTimer = null;
-      }
-      if (animFrameId) {
-        safeCancelAnim(animFrameId);
-        animFrameId = null;
-      }
-      if (sliderRaf) {
-        safeCancelAnim(sliderRaf);
-        sliderRaf = null;
-      }
-      if (dragRaf) {
-        safeCancelAnim(dragRaf);
-        dragRaf = null;
-      }
+      cancelPendingFrames();
       resizeObserver?.disconnect();
     } else {
       hasMeasuredStyle = false;
@@ -542,22 +512,7 @@ export function createMinimapController({
   }
 
   function destroy() {
-    if (renderDebounceTimer !== null) {
-      clearTimeout(renderDebounceTimer);
-      renderDebounceTimer = null;
-    }
-    if (animFrameId) {
-      safeCancelAnim(animFrameId);
-      animFrameId = null;
-    }
-    if (sliderRaf) {
-      safeCancelAnim(sliderRaf);
-      sliderRaf = null;
-    }
-    if (dragRaf) {
-      safeCancelAnim(dragRaf);
-      dragRaf = null;
-    }
+    cancelPendingFrames();
     if (resizeObserver) {
       resizeObserver.disconnect();
       resizeObserver = null;

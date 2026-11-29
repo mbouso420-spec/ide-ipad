@@ -1,22 +1,11 @@
-import { getIndentSize, normalizeLanguageId } from "./languageConfig.js";
+import {
+  getIndentSize,
+  HTML_VOID_TAGS,
+  JS_REGEX_PREFIX_KEYWORDS,
+  normalizeLanguageId
+} from "./languageConfig.js";
 
-const VOID_HTML_TAGS = new Set([
-  "!doctype",
-  "area",
-  "base",
-  "br",
-  "col",
-  "embed",
-  "hr",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "param",
-  "source",
-  "track",
-  "wbr"
-]);
+const VOID_HTML_TAGS = new Set(["!doctype", ...HTML_VOID_TAGS]);
 
 const RAW_HTML_TAGS = new Set(["pre", "textarea", "script", "style"]);
 const RAW_HTML_CLOSE_REGEXES = new Map(
@@ -112,7 +101,7 @@ function normalizeLineEndings(text) {
   return String(text ?? "").replace(/\r\n?/g, "\n");
 }
 
-function finalizeOutput(lines, rawLineIndices = null) {
+function finalizeOutput(lines, rawLineIndices = null, maxConsecutiveBlanks = 1) {
   const out = [];
   let consecutiveBlanks = 0;
   for (let i = 0; i < lines.length; i += 1) {
@@ -122,7 +111,7 @@ function finalizeOutput(lines, rawLineIndices = null) {
       out.push(line);
     } else if (line === "") {
       consecutiveBlanks += 1;
-      if (consecutiveBlanks <= 1) {
+      if (consecutiveBlanks <= maxConsecutiveBlanks) {
         out.push("");
       }
     } else {
@@ -136,29 +125,11 @@ function finalizeOutput(lines, rawLineIndices = null) {
   return `${out.join("\n")}\n`;
 }
 
-const REGEX_PREFIX_KEYWORDS = new Set([
-  "return",
-  "case",
-  "throw",
-  "await",
-  "typeof",
-  "void",
-  "delete",
-  "in",
-  "instanceof",
-  "new",
-  "yield",
-  "else",
-  "do",
-  "of",
-  "default"
-]);
-
 function canStartRegexLiteral(prevNonSpace, prevWord = "") {
   return (
     prevNonSpace === "" ||
     "=([,:;!&|?~^+-*/%<>{}\n".includes(prevNonSpace) ||
-    REGEX_PREFIX_KEYWORDS.has(prevWord)
+    JS_REGEX_PREFIX_KEYWORDS.has(prevWord)
   );
 }
 
@@ -890,6 +861,14 @@ function formatHtml(code, indentSize) {
   let rawTag = null;
   let pendingOpenTag = null;
 
+  const applyHtmlScan = (str, startIdx = 0, pending = null) => {
+    const scanned = scanHtmlTagsInLine(str, startIdx, pending);
+    depth = Math.max(0, depth + scanned.delta);
+    inComment = scanned.inComment;
+    rawTag = scanned.rawTag;
+    pendingOpenTag = scanned.pendingOpenTag;
+  };
+
   for (const rawLine of lines) {
     if (rawTag) {
       const closeRe = RAW_HTML_CLOSE_REGEXES.get(rawTag);
@@ -902,11 +881,7 @@ function formatHtml(code, indentSize) {
         if (afterCloseIdx < rawLine.length) {
           const rest = rawLine.slice(afterCloseIdx).trim();
           if (rest) {
-            const scannedAfter = scanHtmlTagsInLine(rest, 0, null);
-            depth = Math.max(0, depth + scannedAfter.delta);
-            inComment = scannedAfter.inComment;
-            rawTag = scannedAfter.rawTag;
-            pendingOpenTag = scannedAfter.pendingOpenTag;
+            applyHtmlScan(rest);
           }
         }
       } else {
@@ -923,12 +898,7 @@ function formatHtml(code, indentSize) {
       out.push(trimmed ? `${unit.repeat(depth)}${trimmed}` : "");
       const endIdx = trimmed.indexOf("-->");
       if (endIdx !== -1) {
-        inComment = false;
-        const scannedAfter = scanHtmlTagsInLine(trimmed, endIdx + 3, null);
-        depth = Math.max(0, depth + scannedAfter.delta);
-        inComment = scannedAfter.inComment;
-        rawTag = scannedAfter.rawTag;
-        pendingOpenTag = scannedAfter.pendingOpenTag;
+        applyHtmlScan(trimmed, endIdx + 3);
       }
       continue;
     }
@@ -942,11 +912,7 @@ function formatHtml(code, indentSize) {
     if (pendingOpenTag) {
       const attrIndent = trimmed.startsWith(">") || trimmed.startsWith("/>") ? depth : depth + 1;
       out.push(`${unit.repeat(attrIndent)}${trimmed}`);
-      const scannedOpen = scanHtmlTagsInLine(trimmed, 0, pendingOpenTag);
-      inComment = scannedOpen.inComment;
-      rawTag = scannedOpen.rawTag;
-      pendingOpenTag = scannedOpen.pendingOpenTag;
-      depth = Math.max(0, depth + scannedOpen.delta);
+      applyHtmlScan(trimmed, 0, pendingOpenTag);
       continue;
     }
 
@@ -956,11 +922,7 @@ function formatHtml(code, indentSize) {
       if (endIdx === -1) {
         inComment = true;
       } else {
-        const scannedAfter = scanHtmlTagsInLine(trimmed, endIdx + 3, null);
-        depth = Math.max(0, depth + scannedAfter.delta);
-        inComment = scannedAfter.inComment;
-        rawTag = scannedAfter.rawTag;
-        pendingOpenTag = scannedAfter.pendingOpenTag;
+        applyHtmlScan(trimmed, endIdx + 3);
       }
       continue;
     }
@@ -973,11 +935,7 @@ function formatHtml(code, indentSize) {
     const lineDepth = Math.max(0, depth - leadingCloses);
     out.push(`${unit.repeat(lineDepth)}${trimmed}`);
 
-    const scanned = scanHtmlTagsInLine(trimmed, 0, null);
-    inComment = scanned.inComment;
-    rawTag = scanned.rawTag;
-    pendingOpenTag = scanned.pendingOpenTag;
-    depth = Math.max(0, depth + scanned.delta);
+    applyHtmlScan(trimmed);
   }
 
   return finalizeOutput(out, rawLineIndices);
@@ -1066,20 +1024,7 @@ function formatPythonSafe(code) {
     const rest = line.slice(leadingMatch ? leadingMatch[0].length : 0).replace(/[ \t]+$/, "");
     return rest === "" ? "" : `${leading}${rest}`;
   });
-  const out = [];
-  let blanks = 0;
-  for (const line of lines) {
-    if (line === "") {
-      blanks += 1;
-      if (blanks <= 2) out.push("");
-    } else {
-      blanks = 0;
-      out.push(line);
-    }
-  }
-  while (out.length > 0 && out[0] === "") out.shift();
-  while (out.length > 0 && out[out.length - 1] === "") out.pop();
-  return out.length === 0 ? "" : `${out.join("\n")}\n`;
+  return finalizeOutput(lines, null, 2);
 }
 
 function formatMarkdownOrText(code, preserveMarkdownBreaks = false) {

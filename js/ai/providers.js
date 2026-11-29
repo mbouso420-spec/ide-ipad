@@ -1,6 +1,9 @@
-import { toFriendlyNetworkError } from "../net/networkErrors.js";
+import { isAbortError, toFriendlyNetworkError } from "../net/networkErrors.js";
 import {
   AuthLockoutError,
+  CONTROL_CHARS_RE,
+  CREDENTIALS_UPDATED_EVENT,
+  GITHUB_TOKEN_STORAGE_KEY,
   assertNotLockedOut,
   checkAuthLockout,
   clearRejectedTokenInSession,
@@ -17,8 +20,35 @@ import {
 } from "../security/credentialGuard.js";
 import { saveCredentialsBackup } from "../storage/workspaceDb.js";
 
+export { isAbortError };
+
 function aiScope(providerId) {
   return `ai:${providerId || "unknown"}`;
+}
+
+function createAbortError() {
+  return new DOMException("Aborted", "AbortError");
+}
+
+function getTimerApi() {
+  return typeof window !== "undefined" ? window : globalThis;
+}
+
+function dispatchStudioWindowEvent(type, detail = undefined) {
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+  try {
+    const evt =
+      typeof CustomEvent === "function"
+        ? detail === undefined
+          ? new CustomEvent(type)
+          : new CustomEvent(type, { detail })
+        : detail === undefined
+          ? { type }
+          : { type, detail };
+    window.dispatchEvent(evt);
+  } catch {
+    // Entorno sin soporte completo de eventos DOM
+  }
 }
 
 const STORAGE_MODE_KEY = "ide.ai.storageMode";
@@ -27,14 +57,13 @@ const CUSTOM_MODEL_PREFIX = "ide.ai.model.";
 const KEY_PREFIX = "ide.ai.key.";
 const RATE_LIMIT_PREFIX = "ide.ai.rateLimit.";
 const LOCAL_USAGE_PREFIX = "ide.ai.localUsage.";
-const GH_TOKEN_STORAGE_KEY = "ide.github.pat";
+const GH_TOKEN_STORAGE_KEY = GITHUB_TOKEN_STORAGE_KEY;
 const GH_REPOS_CACHE_KEY = "ide.github.reposCache";
 const GH_USER_CACHE_KEY = "ide.github.userLogin";
 
 const liveSyncedByProvider = new Map();
 const liveModelsByProvider = new Map();
 
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 const NON_BYTE_STRING_RE = /[^\x00-\xff]/;
 const MAX_KEY_BUNDLE_JSON_BYTES = 1024 * 1024;
 const MAX_SSE_BUFFER_CHARS = 2 * 1024 * 1024;
@@ -314,16 +343,7 @@ export function getApiKey(providerId) {
 }
 
 export function notifyCredentialsUpdated() {
-  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
-  try {
-    const evt =
-      typeof CustomEvent === "function"
-        ? new CustomEvent("studio-credentials-updated")
-        : { type: "studio-credentials-updated" };
-    window.dispatchEvent(evt);
-  } catch {
-    // Entorno sin soporte completo de eventos DOM
-  }
+  dispatchStudioWindowEvent(CREDENTIALS_UPDATED_EVENT);
 }
 
 export function saveApiKey(providerId, apiKey) {
@@ -517,7 +537,7 @@ export function getSavedProviderId() {
     if (saved && Object.hasOwn(AI_PROVIDERS, saved)) {
       return saved;
     }
-    if (saved && !Object.hasOwn(AI_PROVIDERS, saved)) {
+    if (saved) {
       local?.setItem(ACTIVE_PROVIDER_KEY, "gemini");
     }
     return "gemini";
@@ -589,16 +609,7 @@ function getQuotaStorageArea() {
 }
 
 function notifyQuotaUpdated(providerId) {
-  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
-  try {
-    const evt =
-      typeof CustomEvent === "function"
-        ? new CustomEvent("studio-quota-updated", { detail: { providerId } })
-        : { type: "studio-quota-updated", detail: { providerId } };
-    window.dispatchEvent(evt);
-  } catch {
-    // Entorno sin soporte completo de eventos DOM
-  }
+  dispatchStudioWindowEvent("studio-quota-updated", { providerId });
 }
 
 /**
@@ -767,21 +778,20 @@ function sanitizeQuotaRecord(raw, nowMs = Date.now()) {
   return hasAny ? clean : null;
 }
 
-function readRawQuotaRecord(providerId, nowMs = Date.now()) {
+function readProviderScopedRecord(prefix, providerId, sanitizer, nowMs = Date.now()) {
   if (!Object.hasOwn(AI_PROVIDERS, providerId)) return null;
   try {
-    const raw = getQuotaStorageArea()?.getItem(`${RATE_LIMIT_PREFIX}${providerId}`);
+    const raw = getQuotaStorageArea()?.getItem(`${prefix}${providerId}`);
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return sanitizeQuotaRecord(parsed, nowMs);
+    return sanitizer(JSON.parse(raw), nowMs);
   } catch {
     return null;
   }
 }
 
-function writeRawQuotaRecord(providerId, record) {
+function writeProviderScopedRecord(prefix, providerId, record) {
   if (!Object.hasOwn(AI_PROVIDERS, providerId)) return;
-  const key = `${RATE_LIMIT_PREFIX}${providerId}`;
+  const key = `${prefix}${providerId}`;
   try {
     const local = getStorageArea("localStorage");
     const session = getStorageArea("sessionStorage");
@@ -801,7 +811,15 @@ function writeRawQuotaRecord(providerId, record) {
   }
 }
 
-export function clearProviderQuotaStatus(providerId) {
+function readRawQuotaRecord(providerId, nowMs = Date.now()) {
+  return readProviderScopedRecord(RATE_LIMIT_PREFIX, providerId, sanitizeQuotaRecord, nowMs);
+}
+
+function writeRawQuotaRecord(providerId, record) {
+  writeProviderScopedRecord(RATE_LIMIT_PREFIX, providerId, record);
+}
+
+function clearProviderQuotaStatus(providerId) {
   if (!Object.hasOwn(AI_PROVIDERS, providerId)) return;
   writeRawQuotaRecord(providerId, null);
   notifyQuotaUpdated(providerId);
@@ -1135,42 +1153,11 @@ function sanitizeLocalUsageRecord(raw, nowMs = Date.now()) {
 }
 
 function readRawLocalUsageRecord(providerId, nowMs = Date.now()) {
-  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return null;
-  try {
-    const raw = getQuotaStorageArea()?.getItem(`${LOCAL_USAGE_PREFIX}${providerId}`);
-    if (!raw) return null;
-    return sanitizeLocalUsageRecord(JSON.parse(raw), nowMs);
-  } catch {
-    return null;
-  }
+  return readProviderScopedRecord(LOCAL_USAGE_PREFIX, providerId, sanitizeLocalUsageRecord, nowMs);
 }
 
 function writeRawLocalUsageRecord(providerId, record) {
-  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return;
-  const key = `${LOCAL_USAGE_PREFIX}${providerId}`;
-  try {
-    const local = getStorageArea("localStorage");
-    const session = getStorageArea("sessionStorage");
-    if (!record) {
-      local?.removeItem(key);
-      session?.removeItem(key);
-      return;
-    }
-    const target = getQuotaStorageArea();
-    if (!target) return;
-    target.setItem(key, JSON.stringify(record));
-    if (getKeyStorageMode() === "session") {
-      local?.removeItem(key);
-    }
-  } catch {
-    // Entorno restringido
-  }
-}
-
-export function clearProviderLocalUsage(providerId) {
-  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return;
-  writeRawLocalUsageRecord(providerId, null);
-  notifyQuotaUpdated(providerId);
+  writeProviderScopedRecord(LOCAL_USAGE_PREFIX, providerId, record);
 }
 
 /**
@@ -1235,43 +1222,28 @@ export function recordProviderLocalUsage(
 export function getProviderLocalUsage(providerId, nowMs = Date.now()) {
   const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
   const schedule = getNextOfficialQuotaResetAt(providerId, safeNow);
+  const emptyUsage = (periodKey, periodResetAt) => ({
+    requests: 0,
+    tokens: 0,
+    periodKey,
+    periodResetAt,
+    periodLabel: schedule.periodLabel,
+    resetKind: schedule.resetKind,
+    updatedAt: 0
+  });
   if (!Object.hasOwn(AI_PROVIDERS, providerId)) {
-    return {
-      requests: 0,
-      tokens: 0,
-      periodKey: "",
-      periodResetAt: null,
-      periodLabel: schedule.periodLabel,
-      resetKind: schedule.resetKind,
-      updatedAt: 0
-    };
+    return emptyUsage("", null);
   }
   const prev = readRawLocalUsageRecord(providerId, safeNow);
-  if (!prev) {
-    return {
-      requests: 0,
-      tokens: 0,
-      periodKey: schedule.periodKey,
-      periodResetAt: schedule.resetAt,
-      periodLabel: schedule.periodLabel,
-      resetKind: schedule.resetKind,
-      updatedAt: 0
-    };
-  }
   const expired =
-    (prev.periodResetAt && prev.periodResetAt <= safeNow) ||
-    (schedule.periodKey && prev.periodKey && prev.periodKey !== schedule.periodKey);
+    prev &&
+    ((prev.periodResetAt && prev.periodResetAt <= safeNow) ||
+      (schedule.periodKey && prev.periodKey && prev.periodKey !== schedule.periodKey));
   if (expired) {
     writeRawLocalUsageRecord(providerId, null);
-    return {
-      requests: 0,
-      tokens: 0,
-      periodKey: schedule.periodKey,
-      periodResetAt: schedule.resetAt,
-      periodLabel: schedule.periodLabel,
-      resetKind: schedule.resetKind,
-      updatedAt: 0
-    };
+  }
+  if (!prev || expired) {
+    return emptyUsage(schedule.periodKey, schedule.resetAt);
   }
   return {
     requests: prev.requests,
@@ -1567,6 +1539,19 @@ export function getProviderQuotaStatus(providerId, nowMs = Date.now()) {
   return status;
 }
 
+function classifyGeminiHttpError(status, detail = "") {
+  const mentionsApiKey = /api key|api_key|apikey/i.test(detail);
+  const isNonKey403 =
+    status === 403 &&
+    /location|country|region|billing|tier|quota|disabled|not been used/i.test(detail) &&
+    !mentionsApiKey;
+  const isKeyRejected =
+    status === 401 ||
+    (status === 403 && !isNonKey403) ||
+    (status === 400 && mentionsApiKey);
+  return { isNonKey403, isKeyRejected };
+}
+
 /**
  * Consulta en vivo los modelos gratuitos vigentes directamente desde el servidor del proveedor.
  */
@@ -1678,11 +1663,8 @@ export async function validateApiKey(providerId, apiKey, signal, { forceRevalida
       // Sin cuerpo JSON
     }
 
-    const isNonKey403 =
-      providerId === "gemini" &&
-      res.status === 403 &&
-      /location|country|region|billing|tier|quota|disabled|not been used/i.test(detail) &&
-      !/api key|api_key|apikey/i.test(detail);
+    const geminiClassification = providerId === "gemini" ? classifyGeminiHttpError(res.status, detail) : null;
+    const isNonKey403 = Boolean(geminiClassification?.isNonKey403);
     const safeDetail = detail
       ? redactSensitiveTokens(detail.replace(/\s+/g, " ").trim().slice(0, 160), [cleanKey])
       : "";
@@ -1698,10 +1680,11 @@ export async function validateApiKey(providerId, apiKey, signal, { forceRevalida
       };
     }
 
-    const keyRejected =
-      res.status === 401 ||
-      res.status === 403 ||
-      (res.status === 400 && /api key|api_key|apikey/i.test(detail));
+    const keyRejected = geminiClassification
+      ? geminiClassification.isKeyRejected
+      : res.status === 401 ||
+        res.status === 403 ||
+        (res.status === 400 && /api key|api_key|apikey/i.test(detail));
     if (keyRejected) {
       markTokenRejectedInSession(scope, cleanKey);
       const failure = recordAuthFailure(scope);
@@ -1723,10 +1706,6 @@ export async function validateApiKey(providerId, apiKey, signal, { forceRevalida
   } finally {
     connect.cleanup();
   }
-}
-
-export function isAbortError(error) {
-  return Boolean(error && typeof error === "object" && error.name === "AbortError");
 }
 
 function sanitizePropagatedError(error, providerId, apiKey = "") {
@@ -1756,7 +1735,7 @@ export async function fetchLiveFreeModels(providerId, apiKey, signal, options = 
     return await fetchLiveFreeModelsRaw(providerId, apiKey, signal, options);
   } catch (error) {
     if (signal?.aborted && !error?.httpStatus) {
-      throw isAbortError(error) ? error : new DOMException("Aborted", "AbortError");
+      throw isAbortError(error) ? error : createAbortError();
     }
     throw sanitizePropagatedError(error, providerId, apiKey);
   }
@@ -1802,9 +1781,6 @@ async function fetchLiveFreeModelsRaw(
   }
 
   if (providerId === "gemini") {
-    if (!apiKey) {
-      throw new Error("Pegá primero tu API Key de Google AI Studio.");
-    }
     // La clave viaja en cabecera (no en la URL) para que no quede en historiales, logs ni cachés intermedias.
     const url = "https://generativelanguage.googleapis.com/v1beta/models";
     const data = await fetchModelsJson(
@@ -1826,15 +1802,8 @@ async function fetchLiveFreeModelsRaw(
         } else {
           res.body?.cancel?.().catch(() => {});
         }
-        const isNonKey403 =
-          res.status === 403 &&
-          /location|country|region|billing|tier|quota|disabled|not been used/i.test(detail) &&
-          !/api key|api_key|apikey/i.test(detail);
-        const isBadKey =
-          res.status === 401 ||
-          (res.status === 403 && !isNonKey403) ||
-          (res.status === 400 && /api key|api_key|apikey/i.test(detail));
-        if (trackAuthFailure && isBadKey) {
+        const { isNonKey403, isKeyRejected } = classifyGeminiHttpError(res.status, detail);
+        if (trackAuthFailure && isKeyRejected) {
           markTokenRejectedInSession(scope, apiKey);
           recordAuthFailure(scope);
         }
@@ -1872,9 +1841,6 @@ async function fetchLiveFreeModelsRaw(
   }
 
   if (providerId === "groq") {
-    if (!apiKey) {
-      throw new Error("Pegá primero tu API Key gratuita de Groq.");
-    }
     const data = await fetchModelsJson(
       "https://api.groq.com/openai/v1/models",
       { headers: { Authorization: `Bearer ${apiKey}` } },
@@ -1945,9 +1911,6 @@ async function fetchLiveFreeModelsRaw(
   }
 
   if (providerId === "mistral") {
-    if (!apiKey) {
-      throw new Error("Pegá primero tu clave gratuita de Mistral.");
-    }
     const data = await fetchModelsJson(
       "https://api.mistral.ai/v1/models",
       { headers: { Authorization: `Bearer ${apiKey}` } },
@@ -2086,6 +2049,28 @@ export async function streamAiCompletion({
   });
 }
 
+async function ensureLiveModelsSynced(providerId, syncToken, apiKey, signal, onModelsSynced) {
+  if (liveSyncedByProvider.get(providerId) === syncToken) return;
+  try {
+    const live = await fetchLiveFreeModels(providerId, apiKey, signal, { trackAuthFailure: false });
+    if (live.length > 0) {
+      onModelsSynced?.(providerId, live);
+    }
+  } catch (err) {
+    if (isAbortError(err) || signal?.aborted) {
+      throw isAbortError(err) ? err : createAbortError();
+    }
+    // Continuar con lista base; el endpoint de generación validará la clave
+  }
+}
+
+function estimatePromptChars(systemPrompt, history) {
+  return (
+    (systemPrompt ? systemPrompt.length : 0) +
+    history.reduce((sum, m) => sum + (typeof m?.content === "string" ? m.content.length : 0), 0)
+  );
+}
+
 async function streamGeminiWithFallback({
   model,
   apiKey,
@@ -2099,19 +2084,7 @@ async function streamGeminiWithFallback({
   let cleanRequested = String(model || "").replace(/^models\//, "");
   const keyFp = computeTokenFingerprint(aiScope("gemini"), apiKey);
 
-  if (liveSyncedByProvider.get("gemini") !== keyFp) {
-    try {
-      const live = await fetchLiveFreeModels("gemini", apiKey, signal, { trackAuthFailure: false });
-      if (live.length > 0) {
-        onModelsSynced?.("gemini", live);
-      }
-    } catch (err) {
-      if (isAbortError(err) || signal?.aborted) {
-        throw isAbortError(err) ? err : new DOMException("Aborted", "AbortError");
-      }
-      // Seguimos con los modelos 3.x precargados; el endpoint de generación validará la clave
-    }
-  }
+  await ensureLiveModelsSynced("gemini", keyFp, apiKey, signal, onModelsSynced);
 
   const activeIds = getProviderModels("gemini").map((m) => m.id);
   if (
@@ -2134,14 +2107,14 @@ async function streamGeminiWithFallback({
 
   for (let i = 0; i < candidates.length; i += 1) {
     if (signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
+      throw createAbortError();
     }
     const candidateModel = candidates[i];
     const maxAttempts = i === 0 ? 3 : 2;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       if (signal?.aborted) {
-        throw new DOMException("Aborted", "AbortError");
+        throw createAbortError();
       }
       try {
         if (i > 0 && attempt === 1) {
@@ -2167,7 +2140,7 @@ async function streamGeminiWithFallback({
         return;
       } catch (rawError) {
         if (isAbortError(rawError) || (signal?.aborted && !rawError?.httpStatus)) {
-          throw isAbortError(rawError) ? rawError : new DOMException("Aborted", "AbortError");
+          throw isAbortError(rawError) ? rawError : createAbortError();
         }
         const error = sanitizePropagatedError(rawError, "gemini", apiKey);
         if (emittedAnyChunk || error?.isNetworkFailure) {
@@ -2215,18 +2188,8 @@ async function streamOpenAiWithFallback({
   signal
 }) {
   const syncToken = provider.id === "openrouter" ? "public" : computeTokenFingerprint(aiScope(provider.id), apiKey);
-  if (provider.supportsLiveModels && liveSyncedByProvider.get(provider.id) !== syncToken) {
-    try {
-      const live = await fetchLiveFreeModels(provider.id, apiKey, signal, { trackAuthFailure: false });
-      if (live.length > 0) {
-        onModelsSynced?.(provider.id, live);
-      }
-    } catch (err) {
-      if (isAbortError(err) || signal?.aborted) {
-        throw isAbortError(err) ? err : new DOMException("Aborted", "AbortError");
-      }
-      // Continuar con lista base
-    }
+  if (provider.supportsLiveModels) {
+    await ensureLiveModelsSynced(provider.id, syncToken, apiKey, signal, onModelsSynced);
   }
 
   const activeIds = getProviderModels(provider.id).map((m) => m.id);
@@ -2254,7 +2217,7 @@ async function streamOpenAiWithFallback({
 
   for (let i = 0; i < candidates.length; i += 1) {
     if (signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
+      throw createAbortError();
     }
     const candidateModel = candidates[i];
     try {
@@ -2274,7 +2237,7 @@ async function streamOpenAiWithFallback({
       return;
     } catch (rawError) {
       if (isAbortError(rawError) || (signal?.aborted && !rawError?.httpStatus)) {
-        throw isAbortError(rawError) ? rawError : new DOMException("Aborted", "AbortError");
+        throw isAbortError(rawError) ? rawError : createAbortError();
       }
       const error = sanitizePropagatedError(rawError, provider.id, apiKey);
       if (emittedAnyChunk || error?.isNetworkFailure) {
@@ -2308,9 +2271,9 @@ async function streamOpenAiWithFallback({
 
 function waitAbortable(ms, signal) {
   if (signal?.aborted) {
-    return Promise.reject(new DOMException("Aborted", "AbortError"));
+    return Promise.reject(createAbortError());
   }
-  const timerApi = typeof window !== "undefined" ? window : globalThis;
+  const timerApi = getTimerApi();
   return new Promise((resolve, reject) => {
     let onAbort = null;
     const timer = timerApi.setTimeout(() => {
@@ -2322,7 +2285,7 @@ function waitAbortable(ms, signal) {
     if (signal) {
       onAbort = () => {
         timerApi.clearTimeout(timer);
-        reject(new DOMException("Aborted", "AbortError"));
+        reject(createAbortError());
       };
       signal.addEventListener("abort", onAbort, { once: true });
     }
@@ -2330,12 +2293,12 @@ function waitAbortable(ms, signal) {
 }
 
 function createFetchConnectSignal(parentSignal, timeoutMs = 45000) {
-  const timerApi = typeof window !== "undefined" ? window : globalThis;
+  const timerApi = getTimerApi();
   const controller = new AbortController();
   let onParentAbort = null;
   const abort = (reason) => {
     if (!controller.signal.aborted) {
-      controller.abort(reason || new DOMException("Aborted", "AbortError"));
+      controller.abort(reason || createAbortError());
     }
   };
   if (parentSignal?.aborted) {
@@ -2374,7 +2337,7 @@ function createFetchConnectSignal(parentSignal, timeoutMs = 45000) {
 
 async function cancelReaderBounded(reader, timeoutMs = 1000) {
   if (!reader || typeof reader.cancel !== "function") return;
-  const timerApi = typeof window !== "undefined" ? window : globalThis;
+  const timerApi = getTimerApi();
   let timerId = 0;
   try {
     await Promise.race([
@@ -2450,13 +2413,8 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
           errorMessage: errMsg
         });
       }
-      const isNonKey403 =
-        res.status === 403 && /location|country|region|billing|tier|quota/i.test(errMsg) && !/api key|api_key|apikey/i.test(errMsg);
-      const keyInvalid =
-        res.status === 401 ||
-        (res.status === 403 && !isNonKey403) ||
-        (res.status === 400 && /api key|api_key|apikey/i.test(errMsg));
-      if (keyInvalid) {
+      const { isNonKey403, isKeyRejected } = classifyGeminiHttpError(res.status, errMsg);
+      if (isKeyRejected) {
         const scope = aiScope("gemini");
         markTokenRejectedInSession(scope, apiKey);
         recordAuthFailure(scope);
@@ -2472,9 +2430,7 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
 
     let lastUsage = null;
     let outputChars = 0;
-    const promptChars =
-      (systemPrompt ? systemPrompt.length : 0) +
-      history.reduce((sum, m) => sum + (typeof m?.content === "string" ? m.content.length : 0), 0);
+    const promptChars = estimatePromptChars(systemPrompt, history);
 
     await consumeSseStream(
       res.body,
@@ -2582,9 +2538,7 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
 
     let lastUsage = null;
     let outputChars = 0;
-    const promptChars =
-      (systemPrompt ? systemPrompt.length : 0) +
-      history.reduce((sum, m) => sum + (typeof m?.content === "string" ? m.content.length : 0), 0);
+    const promptChars = estimatePromptChars(systemPrompt, history);
 
     await consumeSseStream(
       res.body,
@@ -2626,10 +2580,10 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
 
 function readChunkWithAbortAndTimeout(reader, signal, chunkTimeoutMs) {
   if (signal?.aborted) {
-    const reason = signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
+    const reason = signal.reason instanceof Error ? signal.reason : createAbortError();
     return Promise.reject(reason);
   }
-  const timerApi = typeof window !== "undefined" ? window : globalThis;
+  const timerApi = getTimerApi();
   return new Promise((resolve, reject) => {
     let settled = false;
     let timerId = 0;
@@ -2652,7 +2606,7 @@ function readChunkWithAbortAndTimeout(reader, signal, chunkTimeoutMs) {
     };
     if (signal) {
       onAbort = () => {
-        const reason = signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
+        const reason = signal.reason instanceof Error ? signal.reason : createAbortError();
         fail(reason);
       };
       signal.addEventListener("abort", onAbort, { once: true });

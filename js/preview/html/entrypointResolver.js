@@ -3,30 +3,23 @@
  */
 
 import { normalizePath } from "../../storage/workspaceDb.js";
+import { readStoredValue, saveStoredValue } from "../../utils/storage.js";
 import {
   HTML_EXTENSIONS,
   getFileExtension,
   getParentFolder,
   isIgnoredPreviewPath,
-  resolveRelativePath
+  resolveRelativePath,
+  escapeRegExp
 } from "../previewUtils.js";
 
 export function getSavedPreviewHtml(projectId) {
-  if (typeof localStorage === "undefined") return null;
-  try {
-    return localStorage.getItem(`studio_preview_last_html:${projectId || "default"}`) || null;
-  } catch (_) {
-    return null;
-  }
+  return readStoredValue(`studio_preview_last_html:${projectId || "default"}`, null) || null;
 }
 
 export function savePreviewHtml(projectId, htmlPath) {
-  if (typeof localStorage === "undefined" || !htmlPath) return;
-  try {
-    localStorage.setItem(`studio_preview_last_html:${projectId || "default"}`, htmlPath);
-  } catch (_) {
-    /* localStorage no disponible o cuota agotada */
-  }
+  if (!htmlPath) return;
+  saveStoredValue(`studio_preview_last_html:${projectId || "default"}`, htmlPath);
 }
 
 /**
@@ -44,7 +37,7 @@ export function findBestHtmlEntrypoint(allFiles, activeFile, preferredHtmlPath =
   const activePath = normalizePath(activeFile.path);
   const activeShort = activeFile.shortName || activePath.split("/").pop();
   const activeFolder = getParentFolder(activePath);
-  const escapedName = activeShort.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedName = escapeRegExp(activeShort);
 
   const scriptRegex = new RegExp(`<script[^>]+\\bsrc\\s*=\\s*["'][^"']*(?:^|[\\/"'])${escapedName}(?:[?#][^"']*)?["']`, "i");
   const linkRegex = new RegExp(`<link[^>]+\\bhref\\s*=\\s*["'][^"']*(?:^|[\\/"'])${escapedName}(?:[?#][^"']*)?["']`, "i");
@@ -182,7 +175,7 @@ export function findSiblingHtmlInSameFolder(scopeFiles, folder, targetFile) {
     htmlInSameDir.find((f) => (f.shortName || "").toLowerCase() === "index.html") || htmlInSameDir[0];
 
   const targetName = targetFile.shortName || String(targetFile.path || "").split("/").pop() || "";
-  const escapedName = targetName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedName = escapeRegExp(targetName);
   const linksThisJs = Boolean(
     escapedName &&
     typeof preferred.content === "string" &&

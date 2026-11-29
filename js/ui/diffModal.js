@@ -18,16 +18,7 @@ export function initDiffModal() {
   let pendingCancelAction = null;
   let multiState = null;
 
-  closeBtn?.addEventListener("click", () => close(true), listenOpts);
-  cancelBtn?.addEventListener("click", () => close(true), listenOpts);
-  dialog?.addEventListener("click", (event) => {
-    if (event.target === dialog) {
-      close(true);
-    }
-  }, listenOpts);
-  dialog?.addEventListener("close", () => {
-    if (dialog.open) return;
-    const cancelCb = pendingCancelAction;
+  function resetModalState() {
     pendingConfirmAction = null;
     pendingCancelAction = null;
     multiState = null;
@@ -38,6 +29,19 @@ export function initDiffModal() {
     if (bodyEl) {
       bodyEl.innerHTML = "";
     }
+  }
+
+  closeBtn?.addEventListener("click", () => close(true), listenOpts);
+  cancelBtn?.addEventListener("click", () => close(true), listenOpts);
+  dialog?.addEventListener("click", (event) => {
+    if (event.target === dialog) {
+      close(true);
+    }
+  }, listenOpts);
+  dialog?.addEventListener("close", () => {
+    if (dialog.open) return;
+    const cancelCb = pendingCancelAction;
+    resetModalState();
     if (typeof cancelCb === "function") {
       cancelCb();
     }
@@ -60,16 +64,7 @@ export function initDiffModal() {
 
   function close(invokeCancel = false) {
     const cancelCb = invokeCancel ? pendingCancelAction : null;
-    pendingConfirmAction = null;
-    pendingCancelAction = null;
-    multiState = null;
-    if (multiBarEl) {
-      multiBarEl.hidden = true;
-      multiBarEl.innerHTML = "";
-    }
-    if (bodyEl) {
-      bodyEl.innerHTML = "";
-    }
+    resetModalState();
     dialog?.close();
     if (typeof cancelCb === "function") {
       cancelCb();
@@ -390,16 +385,7 @@ export function initDiffModal() {
       });
     },
     destroy() {
-      pendingConfirmAction = null;
-      pendingCancelAction = null;
-      multiState = null;
-      if (multiBarEl) {
-        multiBarEl.hidden = true;
-        multiBarEl.innerHTML = "";
-      }
-      if (bodyEl) {
-        bodyEl.innerHTML = "";
-      }
+      resetModalState();
       listenerController?.abort();
     }
   };

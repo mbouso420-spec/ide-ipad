@@ -408,15 +408,14 @@ export function createProjectLifecycle({
         clearDiagnosticsUi();
         if (editorMountEl) editorMountEl.hidden = true;
         binaryPreview.render(activeFile);
-        symbolBar.setLanguage(activeFile.lang);
         statusBar.setEditorToolbarDisabled(false, true);
       } else {
         binaryPreview.hide();
         if (editorMountEl) editorMountEl.hidden = false;
         editor.openFile(activeFile);
-        symbolBar.setLanguage(activeFile.lang);
         statusBar.setEditorToolbarDisabled(false, false);
       }
+      symbolBar.setLanguage(activeFile.lang);
     } else {
       binaryPreview.hide();
       editor.clearActiveFile();

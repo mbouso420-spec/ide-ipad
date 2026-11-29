@@ -9,6 +9,7 @@ import {
   TS_EXTENSIONS,
   buildSafeImageDataUrl,
   escapeCloseScript,
+  escapeJsonForInlineScript,
   getFileExtension,
   getParentFolder,
   resolveRelativePath
@@ -265,28 +266,25 @@ export function buildVirtualModuleBundle({
       anyTopLevelAwait = true;
     }
 
+    const enqueueLocalDep = (spec) => {
+      const target = resolveLocalModuleEntry(spec, node.id, exactMap, { allowParentTraversal });
+      if (!target) return;
+      const targetId = normalizePath(target.path);
+      if (!visited.has(targetId)) {
+        queue.push({ id: targetId, content: target.content, ext: getFileExtension(targetId), entry: target });
+      }
+    };
+
     for (const spec of usage.staticImports) {
       if (isRelativeModuleSpecifier(spec)) {
-        const target = resolveLocalModuleEntry(spec, node.id, exactMap, { allowParentTraversal });
-        if (target) {
-          const targetId = normalizePath(target.path);
-          if (!visited.has(targetId)) {
-            queue.push({ id: targetId, content: target.content, ext: getFileExtension(targetId), entry: target });
-          }
-        }
+        enqueueLocalDep(spec);
       } else if (/^(?:https?:|data:|blob:)/i.test(spec)) {
         externalSet.add(spec);
       }
     }
     for (const spec of usage.dynamicLocalImports) {
       if (isRelativeModuleSpecifier(spec)) {
-        const target = resolveLocalModuleEntry(spec, node.id, exactMap, { allowParentTraversal });
-        if (target) {
-          const targetId = normalizePath(target.path);
-          if (!visited.has(targetId)) {
-            queue.push({ id: targetId, content: target.content, ext: getFileExtension(targetId), entry: target });
-          }
-        }
+        enqueueLocalDep(spec);
       }
     }
 
@@ -299,7 +297,7 @@ export function buildVirtualModuleBundle({
 
     if (node.kind === "css") {
       const processedCss = safeTransformCss(node.content, node.id);
-      const cssLit = JSON.stringify(processedCss).replace(/</g, "\\u003c");
+      const cssLit = escapeJsonForInlineScript(processedCss);
       compiledModules.push(
         `__studioDefine(${idLit}, function (__studioRequire, module, exports) {\n` +
           `  var __st = document.createElement("style");\n` +
@@ -313,7 +311,7 @@ export function buildVirtualModuleBundle({
     }
 
     if (node.kind === "asset") {
-      const urlLit = JSON.stringify(String(node.assetUrl || "")).replace(/</g, "\\u003c");
+      const urlLit = escapeJsonForInlineScript(String(node.assetUrl || ""));
       compiledModules.push(
         `__studioDefine(${idLit}, function (__studioRequire, module, exports) {\n` +
           `  exports.default = ${urlLit};\n` +
@@ -323,7 +321,7 @@ export function buildVirtualModuleBundle({
     }
 
     if (node.kind === "text") {
-      const textLit = JSON.stringify(String(node.content ?? "")).replace(/</g, "\\u003c");
+      const textLit = escapeJsonForInlineScript(String(node.content ?? ""));
       compiledModules.push(
         `__studioDefine(${idLit}, function (__studioRequire, module, exports) {\n` +
           `  exports.default = ${textLit};\n` +
@@ -336,9 +334,9 @@ export function buildVirtualModuleBundle({
       let jsonLiteral = "null";
       try {
         const cleanJson = String(node.content || "").replace(/^\uFEFF/, "");
-        jsonLiteral = JSON.stringify(JSON.parse(cleanJson)).replace(/</g, "\\u003c");
+        jsonLiteral = escapeJsonForInlineScript(JSON.parse(cleanJson));
       } catch {
-        jsonLiteral = JSON.stringify(node.content).replace(/</g, "\\u003c");
+        jsonLiteral = escapeJsonForInlineScript(node.content);
       }
       compiledModules.push(
         `__studioDefine(${idLit}, function (__studioRequire, module, exports) {\n` +
@@ -396,7 +394,7 @@ export function formatVirtualModuleExecution(bundle) {
 
   if (bundle.externalSpecifiers && bundle.externalSpecifiers.length > 0) {
     const extLines = bundle.externalSpecifiers.map((url, idx) => {
-      const lit = JSON.stringify(url).replace(/</g, "\\u003c");
+      const lit = escapeJsonForInlineScript(url);
       return `import * as __studio_ext_${idx} from ${lit};\n(window.__studioExt = window.__studioExt || Object.create(null))[${lit}] = __studio_ext_${idx};`;
     });
     extParts.push(extLines.join("\n"));

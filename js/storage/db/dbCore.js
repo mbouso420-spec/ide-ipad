@@ -2,6 +2,11 @@
  * Núcleo de IndexedDB, validación de rutas, metadatos de archivos, canal BroadcastChannel y respaldo de credenciales.
  */
 
+import {
+  FLAT_BASE64_RE,
+  FORBIDDEN_PATH_SEGMENTS,
+  PROTOTYPE_POLLUTION_SEGMENTS
+} from "../../utils/encoding.js";
 import { readStoredValue, saveStoredValue } from "../../utils/storage.js";
 
 const DB_NAME = "studio_ide_db";
@@ -16,7 +21,6 @@ export const MAX_GIST_RESTORE_ENTRY_BYTES = 5 * 1024 * 1024;
 
 const INVALID_PATH_CHARS = /[:*?"<>|\u0000-\u001f\u007f]/;
 const INVALID_REMOTE_CONTROL_CHARS = /[\u0080-\u009f\u2028\u2029]/;
-const FLAT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /**
  * Solicita almacenamiento persistente al navegador (evita el borrado automático tras 7 días en Safari iPadOS).
@@ -144,7 +148,7 @@ export function validateUserPath(rawPath) {
     if (trimmedSeg === "." || trimmedSeg === "..") {
       throw new Error('El nombre no puede contener referencias relativas "." o "..".');
     }
-    if (trimmedSeg === "__proto__" || trimmedSeg === "constructor" || trimmedSeg === "prototype") {
+    if (PROTOTYPE_POLLUTION_SEGMENTS.has(trimmedSeg)) {
       throw new Error(`El nombre reservado "${trimmedSeg}" no está permitido.`);
     }
     if (seg.length > 255) {
@@ -156,16 +160,8 @@ export function validateUserPath(rawPath) {
   if (!clean) {
     throw new Error("Escribí un nombre válido.");
   }
-  const badChar = clean.match(INVALID_PATH_CHARS);
-  if (badChar) {
-    const code = badChar[0].charCodeAt(0);
-    const shown = code < 32 || code === 127 ? "caracteres de control" : `"${badChar[0]}"`;
-    throw new Error(`El nombre no puede contener ${shown}. Evitá : * ? " < > |`);
-  }
   return clean;
 }
-
-const FORBIDDEN_REMOTE_SEGMENTS = new Set(["..", ".", "__proto__", "constructor", "prototype"]);
 
 /**
  * Sanea una ruta entrante proveniente de APIs remotas (GitHub Trees/Compare/Gists),
@@ -186,7 +182,7 @@ export function sanitizeRemoteRepoPath(rawPath) {
     return "";
   }
   const segs = raw.split("/");
-  if (segs.some((s) => !s || s.trim() !== s || FORBIDDEN_REMOTE_SEGMENTS.has(s) || s.length > 255)) {
+  if (segs.some((s) => !s || s.trim() !== s || FORBIDDEN_PATH_SEGMENTS.has(s) || s.length > 255)) {
     return "";
   }
   return segs.join("/");
@@ -194,6 +190,20 @@ export function sanitizeRemoteRepoPath(rawPath) {
 
 export function makeFileKey(projectId, path) {
   return `${projectId}::${path}`;
+}
+
+export function createFolderRecord(projectId, path, now = Date.now()) {
+  return {
+    key: makeFileKey(projectId, path),
+    projectId,
+    path,
+    isFolder: true,
+    content: "",
+    baseContent: "",
+    contentLoaded: true,
+    deleted: false,
+    updatedAt: now
+  };
 }
 
 let dbPromise = null;

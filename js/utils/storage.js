@@ -4,10 +4,26 @@
 
 function getLocalStorageSafe() {
   try {
-    return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
+    if (typeof window !== "undefined") {
+      return window.localStorage || null;
+    }
+    return typeof localStorage !== "undefined" ? localStorage : null;
   } catch (_) {
     return null;
   }
+}
+
+/**
+ * Detecta si un error de almacenamiento corresponde a cuota excedida (localStorage o IndexedDB).
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+export function isQuotaExceededError(err) {
+  if (!err) return false;
+  const e = /** @type {any} */ (err);
+  if (e.name === "QuotaExceededError" || e.name === "NS_ERROR_DOM_QUOTA_REACHED") return true;
+  if (e.code === 22 || e.code === 1014) return true;
+  return /quota|storage\s*full|insufficient\s*space/i.test(String(e.message || ""));
 }
 
 /**

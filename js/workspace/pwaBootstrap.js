@@ -250,14 +250,7 @@ export function registerPwaServiceWorker() {
         swContainer.addEventListener("controllerchange", () => {
           if ((!hadController && !updateRequested) || swReloading) return;
           swReloading = true;
-          try {
-            if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
-              window.dispatchEvent(new CustomEvent("studio-pwa-before-reload"));
-            }
-          } catch {
-            // Continuar con la recarga aunque falle algún listener
-          }
-          window.location?.reload?.();
+          reloadPwaApp();
         });
       }
 

@@ -2,10 +2,11 @@
  * Constantes, utilidades de rutas y escapado HTML compartidas entre los empaquetadores de vista previa.
  */
 
+import { CONTROL_CHARS_GLOBAL_RE } from "../security/credentialGuard.js";
 import { normalizePath } from "../storage/workspaceDb.js";
 import { getImageMimeType } from "../storage/fileImport.js";
 import { escapeHtml } from "../utils/dom.js";
-import { base64ToBytes } from "../utils/encoding.js";
+import { base64ToBytes, FORBIDDEN_PATH_SEGMENTS } from "../utils/encoding.js";
 
 export { normalizePath, escapeHtml };
 
@@ -94,6 +95,79 @@ export function escapeHtmlText(str) {
   return escapeHtml(str ?? "");
 }
 
+export function escapeRegExp(str) {
+  return String(str ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function normalizeNfc(value) {
+  const str = String(value ?? "");
+  return typeof str.normalize === "function" ? str.normalize("NFC") : str;
+}
+
+export const FORBIDDEN_VIRTUAL_SEGMENTS = FORBIDDEN_PATH_SEGMENTS;
+
+/**
+ * Normaliza un nombre de archivo para el sistema de archivos virtual de Clang WASI / Wandbox.
+ * @param {string} rawPath
+ * @param {string} [fallback="main.c"]
+ * @returns {string}
+ */
+export function sanitizeVirtualSourcePath(rawPath, fallback = "main.c") {
+  let clean = String(rawPath || "")
+    .replace(CONTROL_CHARS_GLOBAL_RE, "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .trim();
+  const segments = clean ? clean.split("/").map((seg) => seg.trim()) : [];
+  if (
+    !clean ||
+    segments.some((seg) => !seg || seg.includes(":") || FORBIDDEN_VIRTUAL_SEGMENTS.has(seg)) ||
+    segments.join("/").toLowerCase() === "program.wasm"
+  ) {
+    clean = fallback;
+  } else {
+    clean = segments.join("/");
+  }
+  if (clean && (clean.startsWith("-") || clean.startsWith("@"))) {
+    clean = `./${clean}`;
+  }
+  return clean;
+}
+
+/**
+ * Decodifica entidades HTML/XML numéricas y básicas (preservando espacios), con límite de pasadas
+ * para neutralizar ofuscación multi-codificada en atributos HTML y estilos SVG.
+ * @param {string} value
+ * @param {number} [maxPasses=3]
+ * @returns {string}
+ */
+export function decodeHtmlEntities(value, maxPasses = 3) {
+  let out = String(value || "");
+  if (!out.includes("&")) return out;
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    const next = out
+      .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+        const cp = Number.parseInt(hex, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&#(\d+);?/g, (_, dec) => {
+        const cp = Number.parseInt(dec, 10);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      })
+      .replace(/&colon;/gi, ":")
+      .replace(/&tab;/gi, "\t")
+      .replace(/&newline;/gi, "\n")
+      .replace(/&quot;/gi, '"')
+      .replace(/&apos;/gi, "'")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&amp;/gi, "&");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
 /**
  * Normaliza una referencia URL antes de evaluar esquemas peligrosos en previews.
  * Elimina caracteres de control ASCII que podrían evadir regex simples en navegadores.
@@ -169,43 +243,8 @@ function getSvgLocalName(rawName) {
   return colonIdx !== -1 ? lower.slice(colonIdx + 1) : lower;
 }
 
-function decodeSvgEntitiesPreserveWs(val) {
-  let out = String(val || "");
-  for (let pass = 0; pass < 3; pass += 1) {
-    const next = out
-      .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
-        const cp = Number.parseInt(hex, 16);
-        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-      })
-      .replace(/&#(\d+);?/g, (_, dec) => {
-        const cp = Number.parseInt(dec, 10);
-        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-      })
-      .replace(/&colon;/gi, ":")
-      .replace(/&tab;/gi, "\t")
-      .replace(/&newline;/gi, "\n")
-      .replace(/&quot;/gi, '"')
-      .replace(/&apos;/gi, "'")
-      .replace(/&lt;/gi, "<")
-      .replace(/&gt;/gi, ">")
-      .replace(/&amp;/gi, "&");
-    if (next === out) break;
-    out = next;
-  }
-  return out;
-}
-
-function escapeSvgAttrValue(val) {
-  return String(val || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 function decodeSvgAttrValue(val) {
-  return decodeSvgEntitiesPreserveWs(val).replace(/[\u0000-\u0020\u007f]+/g, "").toLowerCase();
+  return decodeHtmlEntities(val).replace(/[\u0000-\u0020\u007f]+/g, "").toLowerCase();
 }
 
 function isDangerousSvgUri(rawVal) {
@@ -225,7 +264,7 @@ function isExternalHttpSvgUri(rawVal) {
 }
 
 function unescapeCssText(css) {
-  const entitiesDecoded = decodeSvgEntitiesPreserveWs(css)
+  const entitiesDecoded = decodeHtmlEntities(css)
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\\(?:\r\n|[\n\r\f])/g, "");
   const cssDecoded = entitiesDecoded.replace(/\\([0-9a-f]{1,6})[\t\n\f\r ]?|\\([^\n\r\f])/gi, (_, hex, ch) => {
@@ -239,42 +278,32 @@ function unescapeCssText(css) {
 const DANGEROUS_CSS_RESIDUAL_RE =
   /(?:javascript|vbscript|blob|file|filesystem):|data:(?!image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)[;,])|url\(["']?(?:https?:)?\/\/|expression\(|-moz-binding|behavior:|@import/i;
 
-function sanitizeSvgStyleBlock(css, { forStyleTag = false } = {}) {
-  let safe = decodeSvgEntitiesPreserveWs(css)
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\\(?:\r\n|[\n\r\f])/g, "")
+function stripDangerousSvgCssRules(css) {
+  return css
     .replace(/@import\b[^;]*(?:;|$)/gi, "")
     .replace(/expression\s*\([^)]*\)/gi, "")
-    .replace(/(?:-moz-binding|behavior)\s*:[^;}]*/gi, "");
+    .replace(/(?:-moz-binding|behavior)\s*:[^;}]*/gi, "")
+    .replace(/url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi, (full, q1, q2, bare) => {
+      const raw = q1 ?? q2 ?? bare ?? "";
+      const decodedCss = unescapeCssText(raw);
+      if (isDangerousSvgUri(decodedCss) || isExternalHttpSvgUri(decodedCss)) {
+        return "url(#)";
+      }
+      return full;
+    });
+}
 
-  safe = safe.replace(/url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi, (full, q1, q2, bare) => {
-    const raw = q1 ?? q2 ?? bare ?? "";
-    const decodedCss = unescapeCssText(raw);
-    if (
-      isDangerousSvgUri(decodedCss) ||
-      isExternalHttpSvgUri(decodedCss) ||
-      /^(?:javascript|vbscript|blob|file|filesystem):|^(?:https?:)?\/\/|^data:(?!image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)[;,])/i.test(
-        decodedCss
-      )
-    ) {
-      return "url(#)";
-    }
-    return full;
-  });
+function sanitizeSvgStyleBlock(css, { forStyleTag = false } = {}) {
+  let safe = stripDangerousSvgCssRules(
+    decodeHtmlEntities(css)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\\(?:\r\n|[\n\r\f])/g, "")
+  );
 
   if (DANGEROUS_CSS_RESIDUAL_RE.test(unescapeCssText(safe))) {
-    safe = safe.replace(/\\(?:\r\n|[\n\r\f])|\\([0-9a-f]{1,6}[\t\n\f\r ]?|.)/gi, "");
-    safe = safe
-      .replace(/@import\b[^;]*(?:;|$)/gi, "")
-      .replace(/expression\s*\([^)]*\)/gi, "")
-      .replace(/(?:-moz-binding|behavior)\s*:[^;}]*/gi, "")
-      .replace(/url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi, (full, q1, q2, bare) => {
-        const raw = q1 ?? q2 ?? bare ?? "";
-        const decodedCss = unescapeCssText(raw);
-        if (isDangerousSvgUri(decodedCss) || isExternalHttpSvgUri(decodedCss)) return "url(#)";
-        return full;
-      })
-      .replace(/(?:javascript|vbscript|blob|file|filesystem)\s*:/gi, "");
+    safe = stripDangerousSvgCssRules(
+      safe.replace(/\\(?:\r\n|[\n\r\f])|\\([0-9a-f]{1,6}[\t\n\f\r ]?|.)/gi, "")
+    ).replace(/(?:javascript|vbscript|blob|file|filesystem)\s*:/gi, "");
     if (DANGEROUS_CSS_RESIDUAL_RE.test(unescapeCssText(safe))) {
       return "";
     }
@@ -372,10 +401,10 @@ function sanitizeSvgOpeningTag(tagSource) {
     if (rawAttrVal !== null && (attrLocal === "style" || SVG_URL_REF_ATTR_NAMES.has(attrLocal))) {
       const needsStyleSanitize =
         attrLocal === "style" ||
-        /url\s*\(/i.test(decodeSvgEntitiesPreserveWs(rawAttrVal)) ||
+        /url\s*\(/i.test(decodeHtmlEntities(rawAttrVal)) ||
         /url\s*\(/i.test(unescapeCssText(rawAttrVal));
       if (needsStyleSanitize) {
-        const cleanedAttrVal = escapeSvgAttrValue(sanitizeSvgStyleBlock(rawAttrVal));
+        const cleanedAttrVal = escapeHtml(sanitizeSvgStyleBlock(rawAttrVal));
         if (quote) {
           keptAttrs.push(`${attrName}=${quote}${cleanedAttrVal}${quote}`);
         } else {

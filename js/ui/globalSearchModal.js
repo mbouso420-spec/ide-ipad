@@ -25,7 +25,6 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
   let isRegex = false;
   let debounceTimer = null;
   let focusRaf = 0;
-  let currentResults = [];
   let flatMatchItems = [];
   let renderedRows = [];
   let selectedIndex = 0;
@@ -37,7 +36,6 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
     if (input) {
       input.value = "";
     }
-    currentResults = [];
     flatMatchItems = [];
     renderedRows = [];
     selectedIndex = 0;
@@ -60,7 +58,6 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
   }
 
   function clearSearchCache() {
-    currentResults = [];
     flatMatchItems = [];
     renderedRows = [];
     selectedIndex = 0;
@@ -86,7 +83,6 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
   function performSearch() {
     const query = input ? input.value : "";
     if (!query.trim()) {
-      currentResults = [];
       flatMatchItems = [];
       renderedRows = [];
       selectedIndex = 0;
@@ -107,9 +103,8 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
       return;
     }
 
-    currentResults = searchRes.results;
     flatMatchItems = [];
-    for (const fileRes of currentResults) {
+    for (const fileRes of searchRes.results) {
       for (const m of fileRes.matches) {
         flatMatchItems.push({
           path: fileRes.path,
@@ -293,26 +288,27 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
     }
   }, listenOpts);
 
-  btnCase?.addEventListener("click", () => {
+  const bindToggleOption = (btn, toggle) => {
+    btn?.addEventListener("click", () => {
+      const next = toggle();
+      btn.setAttribute("aria-pressed", String(next));
+      btn.classList.toggle("is-active", next);
+      performSearch();
+    }, listenOpts);
+  };
+
+  bindToggleOption(btnCase, () => {
     isCaseSensitive = !isCaseSensitive;
-    btnCase.setAttribute("aria-pressed", String(isCaseSensitive));
-    btnCase.classList.toggle("is-active", isCaseSensitive);
-    performSearch();
-  }, listenOpts);
-
-  btnWord?.addEventListener("click", () => {
+    return isCaseSensitive;
+  });
+  bindToggleOption(btnWord, () => {
     isMatchWholeWord = !isMatchWholeWord;
-    btnWord.setAttribute("aria-pressed", String(isMatchWholeWord));
-    btnWord.classList.toggle("is-active", isMatchWholeWord);
-    performSearch();
-  }, listenOpts);
-
-  btnRegex?.addEventListener("click", () => {
+    return isMatchWholeWord;
+  });
+  bindToggleOption(btnRegex, () => {
     isRegex = !isRegex;
-    btnRegex.setAttribute("aria-pressed", String(isRegex));
-    btnRegex.classList.toggle("is-active", isRegex);
-    performSearch();
-  }, listenOpts);
+    return isRegex;
+  });
 
   return {
     open,

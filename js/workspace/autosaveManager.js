@@ -4,20 +4,9 @@ import {
   getTabInstanceId
 } from "../storage/emergencyBackup.js";
 import { evictCleanGithubCache } from "../storage/storageQuota.js";
-import { readStoredValue } from "../utils/storage.js";
+import { isQuotaExceededError, readStoredValue } from "../utils/storage.js";
 
-const AUTOSAVE_STORAGE_KEY = "studio_autosave_delay";
-
-function isQuotaError(err) {
-  if (!err) return false;
-  return (
-    err.name === "QuotaExceededError" ||
-    err.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
-    err.code === 22 ||
-    err.code === 1014 ||
-    /quota/i.test(String(err.message || ""))
-  );
-}
+export const AUTOSAVE_STORAGE_KEY = "studio_autosave_delay";
 
 /**
  * Administra temporizadores de autoguardado por archivo, volcado síncrono de emergencia
@@ -101,7 +90,7 @@ export function createAutosaveManager({
       try {
         await updateFileContent(item.projectId, item.filePath, item.content);
       } catch (saveErr) {
-        if (isQuotaError(saveErr)) {
+        if (isQuotaExceededError(saveErr)) {
           let freed = 0;
           try {
             const targetBytes = Math.max(512 * 1024, String(item.content || "").length * 4);
@@ -169,7 +158,7 @@ export function createAutosaveManager({
         await refreshTopbarBadge?.();
       } catch (err) {
         if (destroyed) return;
-        const isQuota = isQuotaError(err);
+        const isQuota = isQuotaExceededError(err);
         setAutosaveStatus?.(
           isQuota ? "Error: Almacenamiento local lleno" : "Error al guardar en IndexedDB"
         );
@@ -205,7 +194,7 @@ export function createAutosaveManager({
       await refreshTopbarBadge?.();
       return true;
     } catch (err) {
-      const isQuota = isQuotaError(err);
+      const isQuota = isQuotaExceededError(err);
       setAutosaveStatus?.(
         isQuota
           ? "Almacenamiento lleno (QuotaExceededError). Exportá tu proyecto o liberá espacio."
@@ -234,7 +223,7 @@ export function createAutosaveManager({
           flushedProjectIds.add(item.projectId);
         } catch (err) {
           hadError = true;
-          if (isQuotaError(err)) {
+          if (isQuotaExceededError(err)) {
             hadQuotaError = true;
           }
           failedProjectIds.add(item.projectId);

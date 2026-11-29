@@ -10,6 +10,7 @@ import {
   normalizePath,
   sanitizeRemoteRepoPath,
   makeFileKey,
+  createFolderRecord,
   resolveEntryBaselineBase64
 } from "./dbCore.js";
 import { upsertEntry } from "./workspaceEntries.js";
@@ -39,17 +40,7 @@ function buildGithubFileRecords(projectId, files, now) {
         break;
       }
       if (!existingAncestor) {
-        records.set(prefix, {
-          key: makeFileKey(projectId, prefix),
-          projectId,
-          path: prefix,
-          isFolder: true,
-          content: "",
-          baseContent: "",
-          contentLoaded: true,
-          deleted: false,
-          updatedAt: now
-        });
+        records.set(prefix, createFolderRecord(projectId, prefix, now));
       }
     }
     if (blockedByFile) continue;
@@ -96,7 +87,7 @@ export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha,
       new Promise((resolve, reject) => {
         const projectsStore = tx.objectStore(STORE_PROJECTS);
         const fileStore = tx.objectStore(STORE_FILES);
-        let existingProject = null;
+        let existingProject = undefined;
         let oldEntries = null;
         let finished = false;
 
@@ -119,13 +110,12 @@ export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha,
               if (!clean) return null;
               validPaths.add(clean);
               const prev = reusableByPath.get(clean);
-              const prevClean = Boolean(
+              const canReuse = Boolean(
                 prev &&
                   prev.blobSha === item.blobSha &&
                   prev.content === prev.baseContent &&
                   (prev.isBinary ? (prev.base64 ?? null) : null) === resolveEntryBaselineBase64(prev)
               );
-              const canReuse = prevClean;
               if (!canReuse) {
                 allLoaded = false;
               }
@@ -171,7 +161,6 @@ export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha,
           projectsStore.put(hydratedProject);
         };
 
-        existingProject = undefined;
         const projReq = projectsStore.get(projectId);
         projReq.onsuccess = () => {
           existingProject = projReq.result || null;
@@ -195,11 +184,64 @@ export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha,
   return hydratedProject;
 }
 
+function applyCachedPayloadToEntry(existing, contentOrBlob, blobSha, now) {
+  const alreadyHasPayload = existing.contentLoaded !== false && (!existing.isBinary || Boolean(existing.base64));
+  if (
+    existing.deleted ||
+    alreadyHasPayload ||
+    (blobSha && existing.blobSha && existing.blobSha !== blobSha)
+  ) {
+    return false;
+  }
+  const isBlobObj = Boolean(contentOrBlob && typeof contentOrBlob === "object");
+  const nextIsBinary = isBlobObj ? Boolean(contentOrBlob.isBinary) : Boolean(existing.isBinary);
+  const nextBase64 = nextIsBinary
+    ? (isBlobObj
+      ? (contentOrBlob.base64 ?? null)
+      : (typeof contentOrBlob === "string" ? contentOrBlob : null))
+    : null;
+  const nextText = nextIsBinary
+    ? ""
+    : (isBlobObj ? String(contentOrBlob.content ?? "") : String(contentOrBlob ?? ""));
+
+  existing.isBinary = nextIsBinary;
+  existing.content = nextText;
+  existing.baseContent = nextText;
+  existing.base64 = nextBase64;
+  existing.baseBase64 = nextBase64;
+  existing.contentLoaded = true;
+  if (blobSha) {
+    existing.blobSha = blobSha;
+  }
+  existing.updatedAt = now;
+  return true;
+}
+
+function upsertMissingCachedGithubEntry(projectId, cleanPath, contentOrBlob, blobSha) {
+  const isBlobObj = Boolean(contentOrBlob && typeof contentOrBlob === "object");
+  const nextIsBinary = isBlobObj && Boolean(contentOrBlob.isBinary);
+  const nextBase64 = nextIsBinary ? (contentOrBlob.base64 ?? null) : null;
+  const nextText = nextIsBinary
+    ? ""
+    : (isBlobObj ? String(contentOrBlob.content ?? "") : String(contentOrBlob ?? ""));
+  return upsertEntry(projectId, cleanPath, {
+    isFolder: false,
+    content: nextText,
+    baseContent: nextText,
+    fromGithub: true,
+    blobSha,
+    isBinary: nextIsBinary,
+    base64: nextBase64,
+    baseBase64: nextBase64,
+    contentLoaded: true,
+    skipIfDeleted: true
+  });
+}
+
 export async function cacheSingleGithubFileContent(projectId, path, contentOrBlob, blobSha = null) {
   const cleanPath = normalizePath(path);
   if (!cleanPath) return null;
   const key = makeFileKey(projectId, cleanPath);
-  const isBlobObj = Boolean(contentOrBlob && typeof contentOrBlob === "object");
 
   let resultRecord = null;
   let needsUpsert = false;
@@ -224,37 +266,10 @@ export async function cacheSingleGithubFileContent(projectId, path, contentOrBlo
             projReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error verificando proyecto en caché."));
             return;
           }
-          const alreadyHasPayload = existing.contentLoaded !== false && (!existing.isBinary || Boolean(existing.base64));
-          if (
-            existing.deleted ||
-            alreadyHasPayload ||
-            (blobSha && existing.blobSha && existing.blobSha !== blobSha)
-          ) {
-            resultRecord = existing;
-            return;
+          if (applyCachedPayloadToEntry(existing, contentOrBlob, blobSha, Date.now())) {
+            store.put(existing);
           }
-          const nextIsBinary = isBlobObj ? Boolean(contentOrBlob.isBinary) : Boolean(existing.isBinary);
-          const nextBase64 = nextIsBinary
-            ? (isBlobObj
-              ? (contentOrBlob.base64 ?? null)
-              : (typeof contentOrBlob === "string" ? contentOrBlob : null))
-            : null;
-          const nextText = nextIsBinary
-            ? ""
-            : (isBlobObj ? String(contentOrBlob.content ?? "") : String(contentOrBlob ?? ""));
-
-          existing.isBinary = nextIsBinary;
-          existing.content = nextText;
-          existing.baseContent = nextText;
-          existing.base64 = nextBase64;
-          existing.baseBase64 = nextBase64;
-          existing.contentLoaded = true;
-          if (blobSha) {
-            existing.blobSha = blobSha;
-          }
-          existing.updatedAt = Date.now();
           resultRecord = existing;
-          store.put(existing);
         };
         req.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo archivo en caché."));
         tx.oncomplete = () => resolve();
@@ -264,23 +279,7 @@ export async function cacheSingleGithubFileContent(projectId, path, contentOrBlo
   );
 
   if (needsUpsert) {
-    const nextIsBinary = isBlobObj && Boolean(contentOrBlob.isBinary);
-    const nextBase64 = nextIsBinary ? (contentOrBlob.base64 ?? null) : null;
-    const nextText = nextIsBinary
-      ? ""
-      : (isBlobObj ? String(contentOrBlob.content ?? "") : String(contentOrBlob ?? ""));
-    return upsertEntry(projectId, cleanPath, {
-      isFolder: false,
-      content: nextText,
-      baseContent: nextText,
-      fromGithub: true,
-      blobSha,
-      isBinary: nextIsBinary,
-      base64: nextBase64,
-      baseBase64: nextBase64,
-      contentLoaded: true,
-      skipIfDeleted: true
-    });
+    return upsertMissingCachedGithubEntry(projectId, cleanPath, contentOrBlob, blobSha);
   }
 
   return resultRecord;
@@ -318,7 +317,6 @@ export async function cacheBatchGithubFileContents(projectId, items) {
           const key = makeFileKey(projectId, cleanPath);
           const contentOrBlob = item?.payload;
           const blobSha = item?.blobSha || null;
-          const isBlobObj = Boolean(contentOrBlob && typeof contentOrBlob === "object");
 
           const req = store.get(key);
           req.onsuccess = () => {
@@ -327,37 +325,10 @@ export async function cacheBatchGithubFileContents(projectId, items) {
               missingItems.push({ idx, cleanPath, contentOrBlob, blobSha });
               return;
             }
-            const alreadyHasPayload = existing.contentLoaded !== false && (!existing.isBinary || Boolean(existing.base64));
-            if (
-              existing.deleted ||
-              alreadyHasPayload ||
-              (blobSha && existing.blobSha && existing.blobSha !== blobSha)
-            ) {
-              savedResults[idx] = existing;
-              return;
+            if (applyCachedPayloadToEntry(existing, contentOrBlob, blobSha, now)) {
+              store.put(existing);
             }
-            const nextIsBinary = isBlobObj ? Boolean(contentOrBlob.isBinary) : Boolean(existing.isBinary);
-            const nextBase64 = nextIsBinary
-              ? (isBlobObj
-                ? (contentOrBlob.base64 ?? null)
-                : (typeof contentOrBlob === "string" ? contentOrBlob : null))
-              : null;
-            const nextText = nextIsBinary
-              ? ""
-              : (isBlobObj ? String(contentOrBlob.content ?? "") : String(contentOrBlob ?? ""));
-
-            existing.isBinary = nextIsBinary;
-            existing.content = nextText;
-            existing.baseContent = nextText;
-            existing.base64 = nextBase64;
-            existing.baseBase64 = nextBase64;
-            existing.contentLoaded = true;
-            if (blobSha) {
-              existing.blobSha = blobSha;
-            }
-            existing.updatedAt = now;
             savedResults[idx] = existing;
-            store.put(existing);
           };
           req.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo archivo en batch de caché."));
         });
@@ -370,24 +341,12 @@ export async function cacheBatchGithubFileContents(projectId, items) {
 
   if (projectExists) {
     for (const miss of missingItems) {
-      const isBlobObj = Boolean(miss.contentOrBlob && typeof miss.contentOrBlob === "object");
-      const nextIsBinary = isBlobObj && Boolean(miss.contentOrBlob.isBinary);
-      const nextBase64 = nextIsBinary ? (miss.contentOrBlob.base64 ?? null) : null;
-      const nextText = nextIsBinary
-        ? ""
-        : (isBlobObj ? String(miss.contentOrBlob.content ?? "") : String(miss.contentOrBlob ?? ""));
-      savedResults[miss.idx] = await upsertEntry(projectId, miss.cleanPath, {
-        isFolder: false,
-        content: nextText,
-        baseContent: nextText,
-        fromGithub: true,
-        blobSha: miss.blobSha,
-        isBinary: nextIsBinary,
-        base64: nextBase64,
-        baseBase64: nextBase64,
-        contentLoaded: true,
-        skipIfDeleted: true
-      });
+      savedResults[miss.idx] = await upsertMissingCachedGithubEntry(
+        projectId,
+        miss.cleanPath,
+        miss.contentOrBlob,
+        miss.blobSha
+      );
     }
   }
 
@@ -777,17 +736,7 @@ export async function applyRemotePullPlan(
                 }
                 if ((!prevFolder || prevFolder.deleted || keysToDelete.has(prevKey)) && !recordsToPut.has(prefix)) {
                   keysToDelete.delete(prevKey);
-                  recordsToPut.set(prefix, {
-                    key: makeFileKey(projectId, prefix),
-                    projectId,
-                    path: prefix,
-                    isFolder: true,
-                    content: "",
-                    baseContent: "",
-                    contentLoaded: true,
-                    deleted: false,
-                    updatedAt: now
-                  });
+                  recordsToPut.set(prefix, createFolderRecord(projectId, prefix, now));
                 }
               }
               return true;

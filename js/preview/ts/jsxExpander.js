@@ -74,6 +74,21 @@ function __studioAppendChildren(parent, list) {
 }
 `;
 
+function skipQuoted(src, idx, quote) {
+  let j = idx + 1;
+  while (j < src.length) {
+    if (src[j] === "\\") {
+      j += 2;
+      continue;
+    }
+    if (src[j] === quote) {
+      return j + 1;
+    }
+    j += 1;
+  }
+  return src.length;
+}
+
 export function expandJsxInSource(source, fileName, transpileExprFn) {
   let usedJsx = false;
 
@@ -106,21 +121,6 @@ export function expandJsxInSource(source, fileName, transpileExprFn) {
     const setLast = (tok, wasProp = false) => {
       lastSig = tok;
       lastSigWasProp = wasProp;
-    };
-
-    const skipQuoted = (idx, quote) => {
-      let j = idx + 1;
-      while (j < src.length) {
-        if (src[j] === "\\") {
-          j += 2;
-          continue;
-        }
-        if (src[j] === quote) {
-          return j + 1;
-        }
-        j += 1;
-      }
-      return src.length;
     };
 
     const skipTemplate = (idx) => {
@@ -169,7 +169,7 @@ export function expandJsxInSource(source, fileName, transpileExprFn) {
       }
 
       if (ch === "'" || ch === '"') {
-        p = skipQuoted(p, ch);
+        p = skipQuoted(src, p, ch);
         setLast({ type: "string", value: ch }, false);
         continue;
       }
@@ -327,19 +327,7 @@ export function expandJsxInSource(source, fileName, transpileExprFn) {
         continue;
       }
       if (ch === "'" || ch === '"' || ch === "`") {
-        const q = ch;
-        p += 1;
-        while (p < src.length) {
-          if (src[p] === "\\") {
-            p += 2;
-            continue;
-          }
-          if (src[p] === q) {
-            p += 1;
-            break;
-          }
-          p += 1;
-        }
+        p = skipQuoted(src, p, ch);
         continue;
       }
       if (ch === "<") {
@@ -428,17 +416,10 @@ export function expandJsxInSource(source, fileName, transpileExprFn) {
           while (p < src.length && /\s/.test(src[p])) p += 1;
           if (src[p] === '"' || src[p] === "'") {
             const q = src[p];
-            let endQ = p + 1;
-            while (endQ < src.length) {
-              if (src[endQ] === "\\") endQ += 2;
-              else if (src[endQ] === q) {
-                endQ += 1;
-                break;
-              } else endQ += 1;
-            }
+            const endQ = skipQuoted(src, p, q);
             const rawStrVal = src.slice(p, endQ);
             const strVal = rawStrVal.includes("\n") || rawStrVal.includes("\r")
-              ? `${q}${rawStrVal.slice(1, -1).replace(/\r\n?/g, "\\n").replace(/\n/g, "\\n")}${q}`
+              ? `${q}${rawStrVal.slice(1, -1).replace(/\r\n?|\n/g, "\\n")}${q}`
               : rawStrVal;
             propParts.push(`${JSON.stringify(attrName)}: ${strVal}`);
             p = endQ;
@@ -512,7 +493,6 @@ export function expandJsxInSource(source, fileName, transpileExprFn) {
         p += 1;
       }
       if (!closedTag) return null;
-      flushText();
     }
 
     usedJsx = true;

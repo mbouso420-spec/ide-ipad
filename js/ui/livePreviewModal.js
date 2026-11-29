@@ -1,6 +1,10 @@
 import { loadAcornModule } from "../editor/liveLinter.js";
 import { normalizePath } from "../storage/workspaceDb.js";
-import { redactSensitiveTokens } from "../security/credentialGuard.js";
+import {
+  CREDENTIALS_UPDATED_EVENT,
+  GITHUB_TOKEN_STORAGE_KEY,
+  redactSensitiveTokens
+} from "../security/credentialGuard.js";
 import { instrumentLoops } from "../preview/loopGuard.js";
 import { isBlockedPreviewUrlScheme, isIgnoredPreviewPath, buildSafeImageDataUrl } from "../preview/previewUtils.js";
 import { downloadBlob } from "../utils/dom.js";
@@ -260,37 +264,50 @@ export function initLivePreviewModal({
   }, listenOpts);
 
   const MAX_TRANSITIVE_DEPS = 400;
-  const MAX_PROJECT_IMAGE_PRELOADS_STATIC_DESKTOP = 24;
-  const MAX_PROJECT_IMAGE_PRELOADS_STATIC_MOBILE = 24;
+  const MAX_PROJECT_IMAGE_PRELOADS_STATIC = 24;
   const MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP = 96;
   const MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_MOBILE = 64;
 
   function getProjectImagePreloadLimit(hasDynamicScripts = false) {
+    if (!hasDynamicScripts) {
+      return MAX_PROJECT_IMAGE_PRELOADS_STATIC;
+    }
     const isTouchOrMobile = Boolean(
       (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
         (typeof navigator !== "undefined" &&
           (/iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent || "") ||
             (Number(navigator.maxTouchPoints) > 1 && /Macintosh/i.test(navigator.userAgent || ""))))
     );
-    if (hasDynamicScripts) {
-      return isTouchOrMobile ? MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_MOBILE : MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP;
-    }
-    return isTouchOrMobile ? MAX_PROJECT_IMAGE_PRELOADS_STATIC_MOBILE : MAX_PROJECT_IMAGE_PRELOADS_STATIC_DESKTOP;
+    return isTouchOrMobile ? MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_MOBILE : MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP;
   }
 
   function isFileContentUnloaded(file) {
     if (!file) return false;
     if (file.isLoaded === false || file.contentLoaded === false) return true;
-    if (file.contentLoaded === true || file.isLoaded === true) {
-      if (file.isBinary) {
-        return !file.base64 && Boolean(file.blobSha);
-      }
-      return false;
-    }
     if (file.isBinary) {
       return !file.base64 && Boolean(file.blobSha);
     }
+    if (file.contentLoaded === true || file.isLoaded === true) {
+      return false;
+    }
     return file.content === "" && Boolean(file.blobSha);
+  }
+
+  async function loadFilesBatch(list) {
+    if (!list || list.length === 0) return;
+    if (typeof ensureFilesLoaded === "function") {
+      await ensureFilesLoaded(list);
+    } else if (typeof ensureFileLoaded === "function") {
+      await Promise.all(list.map((f) => ensureFileLoaded(f)));
+    }
+  }
+
+  function resetPreviewHistory(files, htmlPath) {
+    currentPreviewPath = htmlPath;
+    historyStack = [htmlPath];
+    historyIndex = 0;
+    updateNavButtons();
+    syncPageSelect(files, htmlPath);
   }
 
   function normalizeLookupNfc(str) {
@@ -420,11 +437,7 @@ export function initLivePreviewModal({
       const unloaded = wave.filter(isFileContentUnloaded);
       if (unloaded.length > 0) {
         try {
-          if (typeof ensureFilesLoaded === "function") {
-            await ensureFilesLoaded(unloaded);
-          } else if (typeof ensureFileLoaded === "function") {
-            await Promise.all(unloaded.map((f) => ensureFileLoaded(f)));
-          }
+          await loadFilesBatch(unloaded);
         } catch (_) {
           /* continuar con el resto de assets aunque falle alguna descarga transitoria */
         }
@@ -495,11 +508,7 @@ export function initLivePreviewModal({
     );
     if (unloadedProjectImages.length > 0) {
       try {
-        if (typeof ensureFilesLoaded === "function") {
-          await ensureFilesLoaded(unloadedProjectImages);
-        } else if (typeof ensureFileLoaded === "function") {
-          await Promise.all(unloadedProjectImages.map((f) => ensureFileLoaded(f)));
-        }
+        await loadFilesBatch(unloadedProjectImages);
       } catch (_) {
         /* Continuar con los assets ya disponibles si alguna imagen falla */
       }
@@ -907,7 +916,7 @@ export function initLivePreviewModal({
     const secrets = [];
     if (typeof window === "undefined") return secrets;
     const keyNames = [
-      "ide.github.pat",
+      GITHUB_TOKEN_STORAGE_KEY,
       "ide.ai.key.gemini",
       "ide.ai.key.groq",
       "ide.ai.key.openrouter",
@@ -942,7 +951,7 @@ export function initLivePreviewModal({
       cachedKnownSecrets = collectActiveKnownSecrets();
     }
   };
-  window?.addEventListener?.("studio-credentials-updated", refreshCachedKnownSecrets, listenOpts);
+  window?.addEventListener?.(CREDENTIALS_UPDATED_EVENT, refreshCachedKnownSecrets, listenOpts);
   window?.addEventListener?.("storage", refreshCachedKnownSecrets, listenOpts);
 
   function appendConsoleLine(level, text) {
@@ -1205,12 +1214,8 @@ export function initLivePreviewModal({
 
     // 1. Pestaña HTML: ensambla recursos relativos de todo el proyecto web
     if (HTML_EXTENSIONS.has(ext)) {
-      currentPreviewPath = activeFile.path;
       savePreviewHtml(projectId, activeFile.path);
-      historyStack = [activeFile.path];
-      historyIndex = 0;
-      updateNavButtons();
-      syncPageSelect(files, activeFile.path);
+      resetPreviewHistory(files, activeFile.path);
 
       const { html, assetMap } = await prepareHtmlForPreview(activeFile, files);
       if (isStale()) return;
@@ -1239,11 +1244,7 @@ export function initLivePreviewModal({
       }
 
       if (jsRunOverride === "folder" && bestHtml) {
-        currentPreviewPath = bestHtml.path;
-        historyStack = [bestHtml.path];
-        historyIndex = 0;
-        updateNavButtons();
-        syncPageSelect(files, bestHtml.path);
+        resetPreviewHistory(files, bestHtml.path);
 
         const { html, assetMap } = await prepareHtmlForPreview(bestHtml, files);
         if (isStale()) return;
@@ -1295,11 +1296,7 @@ export function initLivePreviewModal({
       const savedHtml = getSavedPreviewHtml(projectId);
       const bestHtml = findBestHtmlEntrypoint(files, activeFile, savedHtml);
       if (bestHtml) {
-        currentPreviewPath = bestHtml.path;
-        historyStack = [bestHtml.path];
-        historyIndex = 0;
-        updateNavButtons();
-        syncPageSelect(files, bestHtml.path);
+        resetPreviewHistory(files, bestHtml.path);
 
         const { html, assetMap } = await prepareHtmlForPreview(bestHtml, files);
         if (isStale()) return;
@@ -1352,11 +1349,7 @@ export function initLivePreviewModal({
       return !folderPrefix || clean.startsWith(folderPrefix);
     }).slice(0, MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP);
     if (unloadedFolderCompanions.length > 0) {
-      if (typeof ensureFilesLoaded === "function") {
-        await ensureFilesLoaded(unloadedFolderCompanions);
-      } else if (typeof ensureFileLoaded === "function") {
-        await Promise.all(unloadedFolderCompanions.map((f) => ensureFileLoaded(f)));
-      }
+      await loadFilesBatch(unloadedFolderCompanions);
       if (isStale()) return;
     }
     const hydratedSameFolderFiles = filterFolderScopeFiles(files, folder);
@@ -1427,11 +1420,7 @@ export function initLivePreviewModal({
       const savedHtml = getSavedPreviewHtml(projectId);
       const bestHtml = findBestHtmlEntrypoint(files, activeFile, savedHtml);
       if (bestHtml) {
-        currentPreviewPath = bestHtml.path;
-        historyStack = [bestHtml.path];
-        historyIndex = 0;
-        updateNavButtons();
-        syncPageSelect(files, bestHtml.path);
+        resetPreviewHistory(files, bestHtml.path);
 
         const { html, assetMap } = await prepareHtmlForPreview(bestHtml, files);
         if (isStale()) return;
@@ -1501,11 +1490,7 @@ export function initLivePreviewModal({
       }
 
       if (imageRunOverride === "folder" && bestHtml) {
-        currentPreviewPath = bestHtml.path;
-        historyStack = [bestHtml.path];
-        historyIndex = 0;
-        updateNavButtons();
-        syncPageSelect(files, bestHtml.path);
+        resetPreviewHistory(files, bestHtml.path);
 
         const { html, assetMap } = await prepareHtmlForPreview(bestHtml, files);
         if (isStale()) return;

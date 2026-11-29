@@ -169,7 +169,7 @@ export function createMentionPopover({
 
     const head = document.createElement("div");
     head.className = "chat-mention-head";
-    head.textContent = "Mencionar archivo (@) — máx. 8 adjuntos";
+    head.textContent = `Mencionar archivo (@) — máx. ${MAX_AI_ATTACHMENTS} adjuntos`;
     popoverEl.appendChild(head);
 
     items.forEach((file, idx) => {
@@ -268,7 +268,7 @@ export function createMentionPopover({
     blurTimer = window.setTimeout(() => {
       blurTimer = 0;
       if (destroyed) return;
-      if (typeof document !== "undefined" && document.activeElement && popoverEl.contains(document.activeElement)) {
+      if (document.activeElement && popoverEl.contains(document.activeElement)) {
         return;
       }
       close();

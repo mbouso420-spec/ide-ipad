@@ -1,4 +1,7 @@
 import { runWasiModule } from "./wasiRunner.js";
+import { FORBIDDEN_VIRTUAL_SEGMENTS, sanitizeVirtualSourcePath } from "./previewUtils.js";
+
+export { sanitizeVirtualSourcePath };
 
 const YOWASP_CLANG_CDN_URL = "https://cdn.jsdelivr.net/npm/@yowasp/clang@22.0.0-git20542-10/gen/bundle.js";
 
@@ -18,36 +21,7 @@ async function loadClangToolchain() {
   return clangModulePromise;
 }
 
-const FORBIDDEN_VIRTUAL_SEGMENTS = new Set([".", "..", "__proto__", "constructor", "prototype"]);
 const MAX_COMPILER_LOG_CHARS = 512 * 1024;
-
-/**
- * Normaliza un nombre de archivo para el sistema de archivos virtual de Clang WASI.
- * @param {string} rawPath
- * @param {string} fallback
- * @returns {string}
- */
-export function sanitizeVirtualSourcePath(rawPath, fallback = "main.c") {
-  let clean = String(rawPath || "")
-    .replace(/[\r\n\x00-\x1f\x7f-\x9f\u2028\u2029]/g, "")
-    .replace(/\\/g, "/")
-    .replace(/^\/+/, "")
-    .trim();
-  const segments = clean ? clean.split("/").map((seg) => seg.trim()) : [];
-  if (
-    !clean ||
-    segments.some((seg) => !seg || seg.includes(":") || FORBIDDEN_VIRTUAL_SEGMENTS.has(seg)) ||
-    segments.join("/").toLowerCase() === "program.wasm"
-  ) {
-    clean = fallback;
-  } else {
-    clean = segments.join("/");
-  }
-  if (clean && (clean.startsWith("-") || clean.startsWith("@"))) {
-    clean = `./${clean}`;
-  }
-  return clean;
-}
 
 /**
  * Inserta una entrada en el árbol virtual jerárquico esperado por `@yowasp/clang`,

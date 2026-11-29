@@ -24,7 +24,8 @@ import {
   getFileExtension,
   getParentFolder,
   resolveRelativePath,
-  escapeAttr
+  escapeAttr,
+  decodeHtmlEntities
 } from "./previewUtils.js";
 import {
   buildExactModuleMap,
@@ -55,7 +56,9 @@ import {
   buildRuntimeAssetsBridgeScript,
   extractTextAssetPaths,
   parseSrcsetAttribute,
-  isSensitivePreviewAssetPath
+  isSensitivePreviewAssetPath,
+  readOpenTagAttr,
+  normalizeProtocolRelativeUrl
 } from "./html/assetResolver.js";
 import {
   getSavedPreviewHtml,
@@ -411,75 +414,6 @@ function maskHtmlScripts(src) {
   return { maskedHtml: chunks.join(""), entries, prefix };
 }
 
-function decodeHtmlAttrEntities(value) {
-  let out = String(value || "");
-  for (let pass = 0; pass < 3; pass += 1) {
-    const next = out
-      .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
-        const cp = Number.parseInt(hex, 16);
-        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-      })
-      .replace(/&#(\d+);?/g, (_, dec) => {
-        const cp = Number.parseInt(dec, 10);
-        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-      })
-      .replace(/&colon;/gi, ":")
-      .replace(/&tab;/gi, "\t")
-      .replace(/&newline;/gi, "\n")
-      .replace(/&quot;/gi, '"')
-      .replace(/&apos;/gi, "'")
-      .replace(/&lt;/gi, "<")
-      .replace(/&gt;/gi, ">")
-      .replace(/&amp;/gi, "&");
-    if (next === out) break;
-    out = next;
-  }
-  return out;
-}
-
-function readTagAttrQuoteAware(tagSource, targetName) {
-  const wanted = String(targetName || "").toLowerCase();
-  const len = tagSource.length;
-  let i = 1;
-  while (i < len && !/[\s/>]/.test(tagSource[i])) i += 1;
-  while (i < len) {
-    while (i < len && (tagSource[i] === "/" || /\s/.test(tagSource[i]))) i += 1;
-    if (i >= len || tagSource[i] === ">") break;
-    const nameStart = i;
-    while (i < len && !/[\s=/>"']/.test(tagSource[i])) i += 1;
-    const name = tagSource.slice(nameStart, i).toLowerCase();
-    if (!name) {
-      i += 1;
-      continue;
-    }
-    while (i < len && /\s/.test(tagSource[i])) i += 1;
-    let val = "";
-    if (i < len && tagSource[i] === "=") {
-      i += 1;
-      while (i < len && /\s/.test(tagSource[i])) i += 1;
-      if (i < len && (tagSource[i] === '"' || tagSource[i] === "'")) {
-        const q = tagSource[i];
-        i += 1;
-        const valStart = i;
-        while (i < len && tagSource[i] !== q) i += 1;
-        val = tagSource.slice(valStart, i);
-        if (i < len && tagSource[i] === q) i += 1;
-      } else {
-        const valStart = i;
-        while (i < len && !/[\s>]/.test(tagSource[i])) {
-          if (tagSource[i] === "/" && i + 1 < len && tagSource[i + 1] === ">") break;
-          i += 1;
-        }
-        val = tagSource.slice(valStart, i);
-      }
-    }
-    if (name === wanted) {
-      return val;
-    }
-  }
-  return null;
-}
-
 function replaceTagAttrsQuoteAware(tagSource, targetAttrSet, transformFn) {
   const len = tagSource.length;
   let i = 1;
@@ -654,9 +588,9 @@ function stripDangerousMetaAndBaseTags(src) {
     if (isBase) {
       continue;
     }
-    const rawHttpEquiv = readTagAttrQuoteAware(fullTag, "http-equiv");
+    const rawHttpEquiv = readOpenTagAttr(fullTag, "http-equiv", { emptyBoolean: true });
     if (rawHttpEquiv !== null) {
-      const normalizedEquiv = decodeHtmlAttrEntities(rawHttpEquiv)
+      const normalizedEquiv = decodeHtmlEntities(rawHttpEquiv)
         .replace(/[\u0000-\u0020\u007f]+/g, "")
         .toLowerCase();
       if (normalizedEquiv === "refresh") {
@@ -762,13 +696,13 @@ export function bundleHtmlWithFolderAssets(
 
   const linkTagSet = new Set(["link"]);
   html = replaceHtmlOpenTags(html, linkTagSet, (tag) => {
-    const rawRel = readTagAttrQuoteAware(tag, "rel");
+    const rawRel = readOpenTagAttr(tag, "rel", { emptyBoolean: true });
     if (rawRel === null) return tag;
-    const relTokens = decodeHtmlAttrEntities(rawRel).trim().toLowerCase().split(/\s+/);
+    const relTokens = decodeHtmlEntities(rawRel).trim().toLowerCase().split(/\s+/);
     if (!relTokens.includes("stylesheet")) return tag;
-    const rawHref = readTagAttrQuoteAware(tag, "href");
+    const rawHref = readOpenTagAttr(tag, "href");
     if (!rawHref) return tag;
-    const asset = resolveAsset(decodeHtmlAttrEntities(rawHref));
+    const asset = resolveAsset(decodeHtmlEntities(rawHref));
     if (!asset) return tag;
     if (ensureCssFile && normalizePath(asset.path) === normalizePath(ensureCssFile.path)) {
       inlinedActiveCss = true;
@@ -784,7 +718,7 @@ export function bundleHtmlWithFolderAssets(
 
     addInlinedCssBytes(asset.content.length);
     const safeCss = escapeCloseStyle(inlineCssImports(asset.content, asset.path));
-    const mediaVal = readTagAttrQuoteAware(tag, "media");
+    const mediaVal = readOpenTagAttr(tag, "media");
     const mediaAttr = mediaVal && mediaVal.trim() ? ` media="${escapeAttr(mediaVal.trim())}"` : "";
     return `<style${mediaAttr} data-source="${escapeAttr(asset.path)}">\n${safeCss}\n</style>`;
   });
@@ -809,10 +743,11 @@ export function bundleHtmlWithFolderAssets(
   let hasUnresolvedLocalMedia = false;
   function resolveEntryToDataUrl(rawUrl, baseDir = dir) {
     if (!rawUrl || typeof rawUrl !== "string") return null;
-    const cleanUrl = decodeHtmlAttrEntities(rawUrl).trim();
+    const cleanUrl = decodeHtmlEntities(rawUrl).trim();
     if (!cleanUrl) return null;
-    if (/^\/\/[^/\s]/.test(cleanUrl)) {
-      return `https:${cleanUrl}`;
+    const protoHttps = normalizeProtocolRelativeUrl(cleanUrl);
+    if (protoHttps) {
+      return protoHttps;
     }
     if (/^(https?:|data:|blob:|#|\/\/)/i.test(cleanUrl)) return null;
     const entry = resolveEntryFromDir(cleanUrl, baseDir);
@@ -859,8 +794,8 @@ export function bundleHtmlWithFolderAssets(
       });
     }
     if (tagLower === "input") {
-      const rawType = readTagAttrQuoteAware(fullTag, "type");
-      if (!rawType || decodeHtmlAttrEntities(rawType).trim().toLowerCase() !== "image") {
+      const rawType = readOpenTagAttr(fullTag, "type");
+      if (!rawType || decodeHtmlEntities(rawType).trim().toLowerCase() !== "image") {
         return fullTag;
       }
       return replaceTagAttrsQuoteAware(fullTag, mediaSrcOnlyAttrs, (_attrName, val) => {
@@ -869,9 +804,9 @@ export function bundleHtmlWithFolderAssets(
       });
     }
     if (tagLower === "link") {
-      const rawRel = readTagAttrQuoteAware(fullTag, "rel");
+      const rawRel = readOpenTagAttr(fullTag, "rel");
       if (!rawRel) return fullTag;
-      const normRel = decodeHtmlAttrEntities(rawRel).trim().toLowerCase().replace(/\s+/g, " ");
+      const normRel = decodeHtmlEntities(rawRel).trim().toLowerCase().replace(/\s+/g, " ");
       if (!/^(?:shortcut icon|icon|apple-touch-icon(?:-precomposed)?|mask-icon)$/.test(normRel)) {
         return fullTag;
       }
@@ -891,7 +826,7 @@ export function bundleHtmlWithFolderAssets(
 
   html = html.replace(/\bstyle\s*=\s*(["'])([\s\S]*?)\1/gi, (fullAttr, quote, styleBody) => {
     if (!styleBody || !/url\s*\(/i.test(styleBody)) return fullAttr;
-    const decodedStyle = decodeHtmlAttrEntities(styleBody);
+    const decodedStyle = decodeHtmlEntities(styleBody);
     const inlined = inlineCssUrls(decodedStyle, dir);
     const safeInlined = quote === '"' ? inlined.replace(/"/g, "'") : inlined.replace(/'/g, '"');
     return `style=${quote}${safeInlined}${quote}`;

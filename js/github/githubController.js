@@ -39,6 +39,7 @@ import { initGithubHistoryPanel } from "./githubHistoryPanel.js";
 import { initGithubLocalBackupPanel, setGithubStatus as setStatus } from "./githubLocalBackupPanel.js";
 import { syncCredentialsBackup } from "../ai/providers.js";
 import {
+  CREDENTIALS_UPDATED_EVENT,
   checkAuthLockout,
   formatRemainingCooldown,
   formatSafeErrorMessage,
@@ -47,7 +48,7 @@ import {
 } from "../security/credentialGuard.js";
 
 /**
- * Controlador del flujo de conexión con GitHub (PAT local + Octokit),
+ * Controlador del flujo de conexión con GitHub (PAT local + REST API nativa),
  * apertura instantánea bajo demanda sin descargar todo, copia offline opcional para iPad,
  * previsualización de Diff por archivo y Commit + Push atómico.
  */
@@ -142,7 +143,7 @@ export function initGithubController({
     }, 50);
   }, listenOpts);
 
-  window?.addEventListener?.("studio-credentials-updated", () => {
+  window?.addEventListener?.(CREDENTIALS_UPDATED_EVENT, () => {
     const updatedToken = getGithubToken();
     syncTokenPlaceholder(updatedToken);
     if (updatedToken) hideTokenWarning();
@@ -263,6 +264,30 @@ export function initGithubController({
 
   function isSyncBusy() {
     return isPulling || isPushing || isSwitchingBranch;
+  }
+
+  function showBranchStatus(text) {
+    if (branchStatusEl) {
+      branchStatusEl.hidden = false;
+      branchStatusEl.textContent = text;
+    }
+  }
+
+  async function syncRemoteBranchSnapshot({ token, owner, repo, branch, offlineCached }) {
+    if (offlineCached) {
+      const { commitSha, files, isTruncated } = await downloadRepoFiles({ token, owner, repo, branch });
+      const updated = await hydrateGithubProject({ owner, repo, branch, commitSha, files });
+      return { updated, wasTruncated: Boolean(isTruncated) };
+    }
+    const index = await fetchRepoTreeIndex({ token, owner, repo, branch });
+    const updated = await hydrateLazyGithubProject({
+      owner,
+      repo,
+      branch: index.branch || branch,
+      commitSha: index.commitSha,
+      entries: index.entries
+    });
+    return { updated, wasTruncated: Boolean(index.isTruncated) };
   }
 
   function cleanupDialogTransientState() {
@@ -633,23 +658,13 @@ export function initGithubController({
       const { owner, repo, branch } = project.github;
       setStatus(pushStatusEl, `Actualizando ${owner}/${repo} (${branch}) desde GitHub…`, "neutral");
 
-      let updated;
-      let wasTruncated = false;
-      if (project.offlineCached) {
-        const { commitSha, files, isTruncated } = await downloadRepoFiles({ token, owner, repo, branch });
-        wasTruncated = Boolean(isTruncated);
-        updated = await hydrateGithubProject({ owner, repo, branch, commitSha, files });
-      } else {
-        const index = await fetchRepoTreeIndex({ token, owner, repo, branch });
-        wasTruncated = Boolean(index.isTruncated);
-        updated = await hydrateLazyGithubProject({
-          owner,
-          repo,
-          branch: index.branch || branch,
-          commitSha: index.commitSha,
-          entries: index.entries
-        });
-      }
+      const { updated, wasTruncated } = await syncRemoteBranchSnapshot({
+        token,
+        owner,
+        repo,
+        branch,
+        offlineCached: project.offlineCached
+      });
       hideConflictBox();
       historyPanel.reset();
       isPulling = false;
@@ -1326,34 +1341,22 @@ export function initGithubController({
     if (!project || !project.github) return;
     const branchName = String(newBranchInput?.value || "").trim().replace(/^refs\/heads\//, "");
     if (!branchName) {
-      if (branchStatusEl) {
-        branchStatusEl.hidden = false;
-        branchStatusEl.textContent = "Escribí un nombre para la nueva rama.";
-      }
+      showBranchStatus("Escribí un nombre para la nueva rama.");
       return;
     }
     if (!project.github.commitSha) {
-      if (branchStatusEl) {
-        branchStatusEl.hidden = false;
-        branchStatusEl.textContent = "El repositorio aún no tiene commits base; hacé un primer Commit antes de crear ramas.";
-      }
+      showBranchStatus("El repositorio aún no tiene commits base; hacé un primer Commit antes de crear ramas.");
       return;
     }
     const token = getGithubToken();
     if (!token) {
-      if (branchStatusEl) {
-        branchStatusEl.hidden = false;
-        branchStatusEl.textContent = "Conectá tu token de GitHub antes de crear ramas.";
-      }
+      showBranchStatus("Conectá tu token de GitHub antes de crear ramas.");
       return;
     }
 
     isSwitchingBranch = true;
     if (btnCreateBranch) btnCreateBranch.disabled = true;
-    if (branchStatusEl) {
-      branchStatusEl.hidden = false;
-      branchStatusEl.textContent = `Creando rama "${branchName}" en GitHub…`;
-    }
+    showBranchStatus(`Creando rama "${branchName}" en GitHub…`);
 
     try {
       await onFlushPendingSaves?.();
@@ -1378,16 +1381,10 @@ export function initGithubController({
       historyPanel.reset();
       isSwitchingBranch = false;
       await onProjectClonedOrSynced?.(migrated.id);
-      if (branchStatusEl) {
-        branchStatusEl.hidden = false;
-        branchStatusEl.textContent = `Rama "${cleanBranchName}" creada y activa.`;
-      }
+      showBranchStatus(`Rama "${cleanBranchName}" creada y activa.`);
       await refreshSyncPanel();
     } catch (err) {
-      if (branchStatusEl) {
-        branchStatusEl.hidden = false;
-        branchStatusEl.textContent = formatSafeErrorMessage(err, [token], "Error al crear la rama");
-      }
+      showBranchStatus(formatSafeErrorMessage(err, [token], "Error al crear la rama"));
     } finally {
       isSwitchingBranch = false;
       if (btnCreateBranch) btnCreateBranch.disabled = false;
@@ -1425,21 +1422,13 @@ export function initGithubController({
 
       const { owner, repo } = project.github;
       setStatus(pushStatusEl, `Cambiando y sincronizando rama "${chosen}" desde GitHub…`, "neutral");
-      const updated = project.offlineCached
-        ? await (() =>
-            downloadRepoFiles({ token, owner, repo, branch: chosen }).then(({ commitSha, files }) =>
-              hydrateGithubProject({ owner, repo, branch: chosen, commitSha, files })
-            ))()
-        : await (() =>
-            fetchRepoTreeIndex({ token, owner, repo, branch: chosen }).then((idx) =>
-              hydrateLazyGithubProject({
-                owner,
-                repo,
-                branch: idx.branch || chosen,
-                commitSha: idx.commitSha,
-                entries: idx.entries
-              })
-            ))();
+      const { updated } = await syncRemoteBranchSnapshot({
+        token,
+        owner,
+        repo,
+        branch: chosen,
+        offlineCached: project.offlineCached
+      });
       hideConflictBox();
       historyPanel.reset();
       isSwitchingBranch = false;

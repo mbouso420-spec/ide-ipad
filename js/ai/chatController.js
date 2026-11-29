@@ -7,6 +7,7 @@ import {
 } from "./providers.js";
 import {
   AuthLockoutError,
+  CREDENTIALS_UPDATED_EVENT,
   redactSensitiveTokens
 } from "../security/credentialGuard.js";
 import { MAX_STORED_CHAT_TURNS } from "../storage/db/dbCore.js";
@@ -100,6 +101,10 @@ export function initChatController({
   let undoDismissedSignature = null;
   let undoInFlight = false;
 
+  function getUndoSignature(info) {
+    return `${info.label}::${info.fileCount ?? 1}`;
+  }
+
   function syncUndoBar() {
     if (!undoBarEl || !undoLabelEl) return;
     const info = typeof getLastAiApplyInfo === "function" ? getLastAiApplyInfo() : null;
@@ -108,8 +113,7 @@ export function initChatController({
       undoBarEl.hidden = true;
       return;
     }
-    const sig = `${info.label}::${info.fileCount ?? 1}`;
-    if (undoDismissedSignature === sig) {
+    if (undoDismissedSignature === getUndoSignature(info)) {
       undoBarEl.hidden = true;
       return;
     }
@@ -153,7 +157,7 @@ export function initChatController({
     dismissBtn.textContent = "×";
     dismissBtn.addEventListener("click", () => {
       const info = typeof getLastAiApplyInfo === "function" ? getLastAiApplyInfo() : null;
-      undoDismissedSignature = info ? `${info.label}::${info.fileCount ?? 1}` : "__dismissed__";
+      undoDismissedSignature = info ? getUndoSignature(info) : "__dismissed__";
       if (undoBarEl) undoBarEl.hidden = true;
     }, listenOpts);
 
@@ -189,6 +193,14 @@ export function initChatController({
 
   let promptContext = null;
 
+  function refreshTokensOrMarkDirty() {
+    if (panelVisible) {
+      promptContext?.updateTokenEstimate();
+    } else {
+      selectionDirty = true;
+    }
+  }
+
   const messageView = createChatMessageView({
     streamContainer,
     scrollBody,
@@ -203,11 +215,7 @@ export function initChatController({
     onApplyMultiFile,
     onAfterTurnDomChange() {
       syncRegenerateButton();
-      if (panelVisible) {
-        promptContext?.updateTokenEstimate();
-      } else {
-        selectionDirty = true;
-      }
+      refreshTokensOrMarkDirty();
     },
     passiveListenOpts
   });
@@ -216,13 +224,7 @@ export function initChatController({
     onKeysImported,
     onOpenKeyVault,
     onAppendErrorBanner: (msg) => messageView.appendErrorBanner(msg),
-    onSettingsChanged() {
-      if (panelVisible) {
-        promptContext?.updateTokenEstimate();
-      } else {
-        selectionDirty = true;
-      }
-    },
+    onSettingsChanged: refreshTokensOrMarkDirty,
     isDestroyed: () => destroyed,
     isPanelVisible: () => panelVisible,
     listenOpts
@@ -268,21 +270,11 @@ export function initChatController({
       }
     }
     syncRegenerateButton();
-    if (panelVisible) {
-      promptContext.updateTokenEstimate();
-    } else {
-      selectionDirty = true;
-    }
+    refreshTokensOrMarkDirty();
   }
 
   clearChatBtn?.addEventListener("click", () => {
-    const running = activeStreams.get(conversationKey);
-    if (running) {
-      running.discarded = true;
-      cancelStreamRaf(running);
-      activeStreams.delete(conversationKey);
-      running.controller.abort();
-    }
+    abortProjectStream(conversationKey);
     currentStreamStatus = "";
     conversation = [];
     messageView.renderConversation(conversation, false);
@@ -645,15 +637,11 @@ export function initChatController({
   );
 
   window?.addEventListener?.(
-    "studio-credentials-updated",
+    CREDENTIALS_UPDATED_EVENT,
     () => {
       if (destroyed) return;
       settingsPanel.onCredentialsUpdated();
-      if (panelVisible) {
-        promptContext.updateTokenEstimate();
-      } else {
-        selectionDirty = true;
-      }
+      refreshTokensOrMarkDirty();
     },
     listenOpts
   );

@@ -6,7 +6,27 @@
 const BASE64_FROM_CHAR_CHUNK = 8192;
 const BASE64_ENCODE_BLOCK_BYTES = 24576; // 3 * 8192: múltiplo exacto de 3 bytes (cero padding intermedio)
 const BASE64_DECODE_BLOCK_CHARS = 32768; // 4 * 8192: múltiplo exacto de 4 chars Base64
-const FLAT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+export const FLAT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** Segmentos reservados de prototipo JS que nunca deben aceptarse como nombres de ruta. */
+export const PROTOTYPE_POLLUTION_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Segmentos prohibidos en rutas virtuales o remotas (traversal + contaminación de prototipos). */
+export const FORBIDDEN_PATH_SEGMENTS = new Set([".", "..", ...PROTOTYPE_POLLUTION_SEGMENTS]);
+
+/**
+ * Compacta y valida una cadena Base64 estándar. Devuelve `null` si está vacía o corrupta.
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+export function sanitizeBase64Payload(raw) {
+  if (typeof raw !== "string") return null;
+  const compact = /\s/.test(raw) ? raw.replace(/\s+/g, "") : raw;
+  if (!compact || compact.length % 4 !== 0 || !FLAT_BASE64_RE.test(compact)) {
+    return null;
+  }
+  return compact;
+}
 
 function getBtoa() {
   if (typeof btoa === "function") return btoa;

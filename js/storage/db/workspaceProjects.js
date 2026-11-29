@@ -13,6 +13,8 @@ import {
   resolveTxError,
   validateUserPath,
   makeFileKey,
+  createFolderRecord,
+  getRecord,
   putRecord,
   isValidBase64String
 } from "./dbCore.js";
@@ -58,16 +60,7 @@ export async function ensureInitialWorkspace() {
           projectsStore.put(seedProject);
           const folders = ["src", "web", "scripts", "db"];
           for (const folderPath of folders) {
-            filesStore.put({
-              key: makeFileKey(SEED_PROJECT_ID, folderPath),
-              projectId: SEED_PROJECT_ID,
-              path: folderPath,
-              isFolder: true,
-              content: "",
-              baseContent: "",
-              deleted: false,
-              updatedAt: now
-            });
+            filesStore.put(createFolderRecord(SEED_PROJECT_ID, folderPath, now));
           }
 
           for (const item of SEED_ENTRIES) {
@@ -112,18 +105,7 @@ export async function listProjects() {
 }
 
 export async function getProject(projectId) {
-  return openDbTransaction(
-    STORE_PROJECTS,
-    "readonly",
-    (tx) =>
-      new Promise((resolve, reject) => {
-        const req = tx.objectStore(STORE_PROJECTS).get(projectId);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo proyecto."));
-        tx.onerror = (ev) => reject(resolveTxError(ev, tx, "La transacción getProject falló."));
-        tx.onabort = (ev) => reject(resolveTxError(ev, tx, "La transacción getProject se canceló."));
-      })
-  );
+  return getRecord(STORE_PROJECTS, projectId);
 }
 
 export async function createLocalProject(name, templateId = null) {

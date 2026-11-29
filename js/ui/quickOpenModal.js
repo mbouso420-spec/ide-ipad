@@ -153,13 +153,31 @@ export function initQuickOpenModal({
     if (typeof inputDebounceTimer?.unref === "function") inputDebounceTimer.unref();
   }, listenOpts);
 
+  function flushPendingInput() {
+    if (inputDebounceTimer !== null) {
+      cancelPendingInputDebounce();
+      renderResults(input.value);
+    }
+  }
+
+  function activateItem(item) {
+    if (!item) return;
+    if (item.kind === "command") {
+      close();
+      try {
+        item.cmd.run?.();
+      } catch (err) {
+        console.error("[CommandPalette] Error al ejecutar comando:", err);
+      }
+    } else {
+      pickFile(item.file.path, currentTargetLine);
+    }
+  }
+
   input?.addEventListener("keydown", (event) => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (inputDebounceTimer !== null) {
-        cancelPendingInputDebounce();
-        renderResults(input.value);
-      }
+      flushPendingInput();
       if (filtered.length > 0) {
         activeIndex = (activeIndex + 1) % filtered.length;
         syncHighlight();
@@ -168,10 +186,7 @@ export function initQuickOpenModal({
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (inputDebounceTimer !== null) {
-        cancelPendingInputDebounce();
-        renderResults(input.value);
-      }
+      flushPendingInput();
       if (filtered.length > 0) {
         activeIndex = (activeIndex - 1 + filtered.length) % filtered.length;
         syncHighlight();
@@ -180,23 +195,8 @@ export function initQuickOpenModal({
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      if (inputDebounceTimer !== null) {
-        cancelPendingInputDebounce();
-        renderResults(input.value);
-      }
-      const chosen = filtered[activeIndex];
-      if (chosen) {
-        if (chosen.kind === "command") {
-          close();
-          try {
-            chosen.cmd.run?.();
-          } catch (err) {
-            console.error("[CommandPalette] Error al ejecutar comando:", err);
-          }
-        } else {
-          pickFile(chosen.file.path, currentTargetLine);
-        }
-      }
+      flushPendingInput();
+      activateItem(filtered[activeIndex]);
     }
   }, listenOpts);
 
@@ -363,17 +363,7 @@ export function initQuickOpenModal({
     if (!btn) return;
     const idx = Number(btn.dataset.itemIndex);
     const item = Number.isInteger(idx) ? filtered[idx] : null;
-    if (!item) return;
-    if (item.kind === "command") {
-      close();
-      try {
-        item.cmd.run?.();
-      } catch (err) {
-        console.error("[CommandPalette] Error al ejecutar comando:", err);
-      }
-    } else {
-      pickFile(item.file.path, currentTargetLine);
-    }
+    activateItem(item);
   }, listenOpts);
 
   function syncHighlight() {

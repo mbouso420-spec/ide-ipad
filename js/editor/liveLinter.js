@@ -6,8 +6,15 @@
 
 import { transpileTypeScriptAndJsx } from "../preview/tsTranspiler.js";
 import { JSX_RUNTIME_HELPER } from "../preview/ts/jsxExpander.js";
+import {
+  getPathExtension,
+  HTML_VOID_TAGS,
+  JS_REGEX_PREFIX_KEYWORDS,
+  normalizeSlashPath
+} from "./languageConfig.js";
 
 export const LIVE_LINT_DEBOUNCE_MS = 500;
+export const MAX_LIVE_LINT_CHARS = 350000;
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
 const MAX_LIVE_DIAGNOSTICS = 25;
 const ACORN_LOAD_TIMEOUT_MS = 4000;
@@ -25,10 +32,6 @@ const LIVE_LINT_EXTENSIONS = new Set([
   "css"
 ]);
 
-const HTML_VOID_TAGS = new Set([
-  "area", "base", "br", "col", "embed", "hr", "img", "input",
-  "link", "meta", "param", "source", "track", "wbr"
-]);
 const JSON_NUM_STICKY_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const HTML_TAG_NAME_RE = /^([a-zA-Z][a-zA-Z0-9:-]*)/;
 const HTML_CLOSE_TAG_RE = {
@@ -125,20 +128,12 @@ function extractHtmlTagAttributes(rawTag, startOffset) {
 
 const EXTERNAL_OR_DYNAMIC_ASSET_RE = /^(?:https?:|data:|blob:|mailto:|tel:|javascript:|about:|\/\/|#)/i;
 
-function normalizeProjectAssetPath(rawPath) {
-  return String(rawPath || "")
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/^\/+/, "")
-    .replace(/\/+/g, "/");
-}
-
 function buildProjectPathIndex(projectPaths) {
   if (!projectPaths) return null;
   const exactSet = new Set();
   const lowerMap = new Map();
   for (const raw of projectPaths) {
-    const clean = normalizeProjectAssetPath(raw);
+    const clean = normalizeSlashPath(raw);
     if (!clean) continue;
     exactSet.add(clean);
     const lower = clean.toLowerCase();
@@ -173,12 +168,12 @@ function resolveLocalAssetRef(baseFilePath, rawRef) {
   if (normalizedRef.startsWith("/")) {
     return {
       cleanRef: stripped,
-      resolvedPath: normalizeProjectAssetPath(normalizedRef),
+      resolvedPath: normalizeSlashPath(normalizedRef),
       escapesRoot: false
     };
   }
 
-  const baseNorm = normalizeProjectAssetPath(baseFilePath);
+  const baseNorm = normalizeSlashPath(baseFilePath);
   const stack = baseNorm ? baseNorm.split("/").slice(0, -1) : [];
   let escapesRoot = false;
   for (const seg of normalizedRef.split("/")) {
@@ -302,25 +297,12 @@ function scanCssUrlsForBrokenAssets(cssText, baseOffset, filePath, pathIndex, ta
 }
 
 /**
- * Extrae extensión normalizada en minúsculas sin punto.
- * @param {string} filePath
- * @returns {string}
- */
-function getExtension(filePath) {
-  const clean = String(filePath || "").split(/[?#]/)[0].trim().toLowerCase();
-  const dot = clean.lastIndexOf(".");
-  const slash = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
-  if (dot <= slash || dot === clean.length - 1) return "";
-  return clean.slice(dot + 1);
-}
-
-/**
  * Indica si un archivo participa en el diagnóstico en vivo del editor.
  * @param {string} filePath
  * @returns {boolean}
  */
 export function isLiveLintablePath(filePath) {
-  return LIVE_LINT_EXTENSIONS.has(getExtension(filePath));
+  return LIVE_LINT_EXTENSIONS.has(getPathExtension(filePath));
 }
 
 /**
@@ -513,8 +495,8 @@ export function lintJson(code) {
         message: `[JSON] ${rawMsg}`
       }];
     }
-    const posMatch = /(?:at position|at column)\s+(\d+)/i.exec(rawMsg);
-    if (posMatch && /position/i.test(posMatch[0])) {
+    const posMatch = /at position\s+(\d+)/i.exec(rawMsg);
+    if (posMatch) {
       const loc = indexToLineCol(src, Number(posMatch[1]));
       return [{
         line: loc.line,
@@ -702,13 +684,8 @@ export function lintHtml(code, { filePath = "", projectPaths = null } = {}) {
     pushIssue(unclosed.index, "error", `[HTML] Etiqueta <${unclosed.name}> sin cerrar.`);
   }
 
-  return issues.slice(0, MAX_LIVE_DIAGNOSTICS);
+  return issues;
 }
-
-const REGEX_PREFIX_KEYWORDS = new Set([
-  "return", "case", "throw", "yield", "await", "typeof", "void",
-  "delete", "in", "of", "instanceof", "new", "else", "do"
-]);
 
 /**
  * Respaldo offline sin CDN para detectar cadenas, comentarios y delimitadores sin cerrar en JS.
@@ -870,7 +847,7 @@ function fallbackLintJsDelimiters(code) {
           break;
         }
       }
-      expectRegex = REGEX_PREFIX_KEYWORDS.has(code.slice(idStart, i));
+      expectRegex = JS_REGEX_PREFIX_KEYWORDS.has(code.slice(idStart, i));
       continue;
     }
 
@@ -1003,7 +980,7 @@ export function lintCss(code, { filePath = "", projectPaths = null } = {}) {
       const end = src.indexOf("*/", i + 2);
       if (end === -1) {
         pushIssue(i, "error", "[CSS] Comentario '/*' sin cerrar con '*/'.");
-        return issues.slice(0, MAX_LIVE_DIAGNOSTICS);
+        return issues;
       }
       i = end + 2;
       continue;
@@ -1035,7 +1012,7 @@ export function lintCss(code, { filePath = "", projectPaths = null } = {}) {
       }
       if (!closed) {
         pushIssue(start, "error", `[CSS] Cadena ${quote}...${quote} sin cerrar.`);
-        return issues.slice(0, MAX_LIVE_DIAGNOSTICS);
+        return issues;
       }
       if (blockStack.length > 0 && stack.every((s) => s.ch === "{")) {
         declText += src.slice(start, i);
@@ -1141,7 +1118,7 @@ export function lintCss(code, { filePath = "", projectPaths = null } = {}) {
     scanCssUrlsForBrokenAssets(src, 0, filePath, pathIndex, "CSS", pushIssue);
   }
 
-  return issues.slice(0, MAX_LIVE_DIAGNOSTICS);
+  return issues;
 }
 
 /**
@@ -1196,7 +1173,7 @@ export async function lintTypeScript(code, ext = "ts", { parseFn = null } = {}) 
  * @returns {Promise<Array<{ line: number, column: number, severity: "error" | "warning", message: string }>>}
  */
 export async function lintDocument(filePath, content, { parseJsFn = null, projectPaths = null } = {}) {
-  const ext = getExtension(filePath);
+  const ext = getPathExtension(filePath);
   if (!LIVE_LINT_EXTENSIONS.has(ext)) return [];
 
   if (ext === "json") {

@@ -111,15 +111,14 @@ export function initBroadcastSync({
         if (isBinaryFile(updated)) {
           if (editorMountEl) editorMountEl.hidden = true;
           binaryPreview.render(updated);
-          symbolBar.setLanguage(updated.lang);
           statusBar.setEditorToolbarDisabled(false, true);
         } else {
           binaryPreview.hide();
           if (editorMountEl) editorMountEl.hidden = false;
           editor.openFile(updated);
-          symbolBar.setLanguage(updated.lang);
           statusBar.setEditorToolbarDisabled(false, false);
         }
+        symbolBar.setLanguage(updated.lang);
         tabManager.renderTabs();
         statusBar.updateStatusBar();
       } else {

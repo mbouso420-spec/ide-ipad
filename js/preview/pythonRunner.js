@@ -6,6 +6,10 @@
 import { normalizePath } from "../storage/workspaceDb.js";
 import { getFileExtension, escapeHtmlText, escapeJsonForInlineScript, PYTHON_EXTENSIONS } from "./previewUtils.js";
 
+const TEXT_OR_DATA_EXTENSIONS = new Set([
+  "json", "txt", "csv", "tsv", "sql", "xml", "yaml", "yml", "md"
+]);
+
 export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseFolder = "", options = {}) {
   const bridgeNonce = typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "";
   const serializedBridgeNonce = JSON.stringify(bridgeNonce);
@@ -16,9 +20,6 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
   const prefix = cleanBaseFolder ? `${cleanBaseFolder}/` : "";
   const modules = [];
   const modPrefixes = new Set();
-  const TEXT_OR_DATA_EXTENSIONS = new Set([
-    "json", "txt", "csv", "tsv", "sql", "xml", "yaml", "yml", "md"
-  ]);
 
   for (const candidate of sameFolderFiles) {
     if (!candidate || !candidate.path) continue;
@@ -429,7 +430,6 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
         send({ type: "status", text: "running" });
         if (!filesWritten) {
           writeFiles(py, job);
-          filesWritten = true;
         }
         py.globals.set("__studio_entry_name", job.entryName);
         py.globals.set("__studio_entry_code", job.code);

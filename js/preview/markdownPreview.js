@@ -9,9 +9,10 @@ import {
   resolveRelativePath,
   buildSafeImageDataUrl,
   sanitizeSvgMarkup,
-  safeEncodeURIComponent
+  safeEncodeURIComponent,
+  normalizeNfc,
+  normalizePath
 } from "./previewUtils.js";
-import { normalizePath } from "../storage/workspaceDb.js";
 
 export function buildMarkdownPreview(mdFile, assetMap = null) {
   const baseDir = mdFile?.path ? mdFile.path.split("/").slice(0, -1).join("/") : "";
@@ -393,19 +394,18 @@ export function formatMdInline(str, options = {}) {
         } catch {
           // conservar cadena original si contiene % inválido
         }
-        const normNfc = (s) => (typeof String(s || "").normalize === "function" ? String(s || "").normalize("NFC") : String(s || ""));
         const lookupAsset = (key) => {
           if (!key) return null;
           const direct = assetMap.get(key);
           if (direct) return direct;
-          const nfcKey = normNfc(key);
+          const nfcKey = normalizeNfc(key);
           if (nfcKey !== key) {
             const nfcHit = assetMap.get(nfcKey);
             if (nfcHit) return nfcHit;
           }
           const lowerWanted = nfcKey.toLowerCase();
           for (const [k, v] of assetMap.entries()) {
-            if (normNfc(k).toLowerCase() === lowerWanted) {
+            if (normalizeNfc(k).toLowerCase() === lowerWanted) {
               return v;
             }
           }
@@ -429,7 +429,6 @@ export function formatMdInline(str, options = {}) {
           const commaIdx = resolvedSrc.indexOf(",");
           const meta = commaIdx !== -1 ? resolvedSrc.slice(0, commaIdx).toLowerCase() : "";
           const payload = commaIdx !== -1 ? resolvedSrc.slice(commaIdx + 1) : "";
-          let svgRaw = "";
           try {
             if (meta.includes(";base64")) {
               const builtSvg = buildSafeImageDataUrl({ path: "inline.svg", isBinary: true, base64: payload }, "inline.svg");
@@ -438,7 +437,7 @@ export function formatMdInline(str, options = {}) {
                 isAllowedImg = true;
               }
             } else {
-              svgRaw = decodeURIComponent(payload);
+              const svgRaw = decodeURIComponent(payload);
               const cleaned = sanitizeSvgMarkup(svgRaw);
               if (cleaned) {
                 resolvedSrc = `data:image/svg+xml;charset=utf-8,${safeEncodeURIComponent(cleaned).replace(/'/g, "%27").replace(/"/g, "%22")}`;

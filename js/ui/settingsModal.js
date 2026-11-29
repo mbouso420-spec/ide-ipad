@@ -6,6 +6,7 @@ import { readStoredValue, saveStoredValue, removeStoredValue } from "../utils/st
 import { estimateTokens } from "../ai/markdownRenderer.js";
 import { THEME_STORAGE_KEY, THEME_CATALOG, applyTheme, normalizeThemeId } from "./themeManager.js";
 import { checkForPwaUpdate, reloadPwaApp } from "../workspace/pwaBootstrap.js";
+import { AUTOSAVE_STORAGE_KEY } from "../workspace/autosaveManager.js";
 import {
   LEGACY_MIN_PASSPHRASE_LENGTH,
   MIN_PASSPHRASE_LENGTH,
@@ -15,6 +16,7 @@ import {
 } from "../security/keyVaultCrypto.js";
 import {
   AuthLockoutError,
+  CREDENTIALS_UPDATED_EVENT,
   assertNotLockedOut,
   formatSafeErrorMessage,
   recordAuthFailure,
@@ -612,11 +614,15 @@ export function initSettingsModal({
     });
   }
 
-  function close() {
+  function resetSessionUiState() {
     stopQuotaCountdownTimer();
     abortAllVerifications();
     exitSimulationMode(false);
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
+  }
+
+  function close() {
+    resetSessionUiState();
     keyboardRouter.popModal("settings-dialog");
     if (dialog?.open) {
       dialog.close();
@@ -1084,7 +1090,7 @@ export function initSettingsModal({
     }
 
     if (selectAutosave) {
-      selectAutosave.value = readStoredValue("studio_autosave_delay", "240") || "240";
+      selectAutosave.value = readStoredValue(AUTOSAVE_STORAGE_KEY, "240") || "240";
     }
 
     refreshTokensMeter();
@@ -1191,10 +1197,7 @@ export function initSettingsModal({
   }, listenOpts);
 
   dialog?.addEventListener("close", () => {
-    stopQuotaCountdownTimer();
-    abortAllVerifications();
-    exitSimulationMode(false);
-    if (vaultPassphraseInput) vaultPassphraseInput.value = "";
+    resetSessionUiState();
     keyboardRouter.popModal("settings-dialog");
   }, listenOpts);
 
@@ -1291,7 +1294,7 @@ export function initSettingsModal({
       syncCredentialsBackup();
       broadcastWorkspaceChange({ type: "KEY_STORAGE_MODE_CHANGED", mode });
       if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
-        window.dispatchEvent(new CustomEvent("studio-credentials-updated"));
+        window.dispatchEvent(new CustomEvent(CREDENTIALS_UPDATED_EVENT));
       }
       showKeyStorageNotice(mode);
       onKeyStorageModeChange?.(mode);
@@ -1300,7 +1303,7 @@ export function initSettingsModal({
 
   selectAutosave?.addEventListener("change", (e) => {
     const val = (e?.target ? e.target.value : selectAutosave?.value) || "240";
-    saveStoredValue("studio_autosave_delay", val);
+    saveStoredValue(AUTOSAVE_STORAGE_KEY, val);
   }, listenOpts);
 
   btnPwaCheckUpdate?.addEventListener("click", async () => {
@@ -1412,7 +1415,7 @@ export function initSettingsModal({
     syncCredentialsBackup();
     refreshTokensMeter();
     if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
-      window.dispatchEvent(new CustomEvent("studio-credentials-updated"));
+      window.dispatchEvent(new CustomEvent(CREDENTIALS_UPDATED_EVENT));
     }
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
     const legacyWarn = legacyNoAad
@@ -1475,7 +1478,7 @@ export function initSettingsModal({
     }
   }, listenOpts);
 
-  window?.addEventListener?.("studio-credentials-updated", () => {
+  window?.addEventListener?.(CREDENTIALS_UPDATED_EVENT, () => {
     verifyFeedbackByProvider.clear();
     exitSimulationMode(false);
     if (dialog?.open) {
@@ -1492,10 +1495,7 @@ export function initSettingsModal({
     close,
     syncControls: syncControlsWithState,
     destroy() {
-      stopQuotaCountdownTimer();
-      abortAllVerifications();
-      exitSimulationMode(false);
-      if (vaultPassphraseInput) vaultPassphraseInput.value = "";
+      resetSessionUiState();
       verifyFeedbackByProvider.clear();
       lastRenderedQuotaStates.clear();
       modelsRenderController?.abort();

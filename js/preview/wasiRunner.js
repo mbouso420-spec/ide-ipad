@@ -103,65 +103,65 @@ export async function runWasiModule(wasmInput, {
     totalOutputBytes += chunkCopy.byteLength;
   };
 
+  const validateStdioFd = (rawFd) => {
+    const fd = rawFd | 0;
+    return fd >= 0 && fd <= 2 ? ERRNO_SUCCESS : ERRNO_BADF;
+  };
+
+  const writeByteListSizes = (list, countPtr, bufSizePtr) => {
+    const { view, bytes } = getMemoryView();
+    if (!inBounds(bytes.byteLength, countPtr, 4) || !inBounds(bytes.byteLength, bufSizePtr, 4)) {
+      return ERRNO_FAULT;
+    }
+    const totalBytes = list.reduce((acc, b) => acc + b.byteLength, 0);
+    view.setUint32(countPtr >>> 0, list.length, true);
+    view.setUint32(bufSizePtr >>> 0, totalBytes, true);
+    return ERRNO_SUCCESS;
+  };
+
+  const writeByteListEntries = (list, ptrTable, bufPtr) => {
+    const { view, bytes } = getMemoryView();
+    const totalBufBytes = list.reduce((acc, b) => acc + b.byteLength, 0);
+    if (
+      !inBounds(bytes.byteLength, ptrTable, list.length * 4) ||
+      !inBounds(bytes.byteLength, bufPtr, totalBufBytes)
+    ) {
+      return ERRNO_FAULT;
+    }
+    const ptrBase = ptrTable >>> 0;
+    let bufCursor = bufPtr >>> 0;
+    for (let i = 0; i < list.length; i += 1) {
+      view.setUint32(ptrBase + i * 4, bufCursor, true);
+      bytes.set(list[i], bufCursor);
+      bufCursor += list[i].byteLength;
+    }
+    return ERRNO_SUCCESS;
+  };
+
+  const validateIovecs = (view, byteLen, iovsPtr, iovsLen) => {
+    for (let i = 0; i < iovsLen; i += 1) {
+      const ptr = view.getUint32(iovsPtr + i * 8, true);
+      const len = view.getUint32(iovsPtr + i * 8 + 4, true);
+      if (!inBounds(byteLen, ptr, len)) return false;
+    }
+    return true;
+  };
+
   const wasiSnapshotPreview1 = {
     args_sizes_get(argcPtr, argvBufSizePtr) {
-      const { view, bytes } = getMemoryView();
-      if (!inBounds(bytes.byteLength, argcPtr, 4) || !inBounds(bytes.byteLength, argvBufSizePtr, 4)) {
-        return ERRNO_FAULT;
-      }
-      const totalBytes = argBytesList.reduce((acc, b) => acc + b.byteLength, 0);
-      view.setUint32(argcPtr >>> 0, argBytesList.length, true);
-      view.setUint32(argvBufSizePtr >>> 0, totalBytes, true);
-      return ERRNO_SUCCESS;
+      return writeByteListSizes(argBytesList, argcPtr, argvBufSizePtr);
     },
 
     args_get(argvPtr, argvBufPtr) {
-      const { view, bytes } = getMemoryView();
-      const totalBufBytes = argBytesList.reduce((acc, b) => acc + b.byteLength, 0);
-      if (
-        !inBounds(bytes.byteLength, argvPtr, argBytesList.length * 4) ||
-        !inBounds(bytes.byteLength, argvBufPtr, totalBufBytes)
-      ) {
-        return ERRNO_FAULT;
-      }
-      const ptrBase = argvPtr >>> 0;
-      let bufCursor = argvBufPtr >>> 0;
-      for (let i = 0; i < argBytesList.length; i += 1) {
-        view.setUint32(ptrBase + i * 4, bufCursor, true);
-        bytes.set(argBytesList[i], bufCursor);
-        bufCursor += argBytesList[i].byteLength;
-      }
-      return ERRNO_SUCCESS;
+      return writeByteListEntries(argBytesList, argvPtr, argvBufPtr);
     },
 
     environ_sizes_get(countPtr, bufSizePtr) {
-      const { view, bytes } = getMemoryView();
-      if (!inBounds(bytes.byteLength, countPtr, 4) || !inBounds(bytes.byteLength, bufSizePtr, 4)) {
-        return ERRNO_FAULT;
-      }
-      const totalBytes = envBytesList.reduce((acc, b) => acc + b.byteLength, 0);
-      view.setUint32(countPtr >>> 0, envBytesList.length, true);
-      view.setUint32(bufSizePtr >>> 0, totalBytes, true);
-      return ERRNO_SUCCESS;
+      return writeByteListSizes(envBytesList, countPtr, bufSizePtr);
     },
 
     environ_get(environPtr, environBufPtr) {
-      const { view, bytes } = getMemoryView();
-      const totalBufBytes = envBytesList.reduce((acc, b) => acc + b.byteLength, 0);
-      if (
-        !inBounds(bytes.byteLength, environPtr, envBytesList.length * 4) ||
-        !inBounds(bytes.byteLength, environBufPtr, totalBufBytes)
-      ) {
-        return ERRNO_FAULT;
-      }
-      const ptrBase = environPtr >>> 0;
-      let bufCursor = environBufPtr >>> 0;
-      for (let i = 0; i < envBytesList.length; i += 1) {
-        view.setUint32(ptrBase + i * 4, bufCursor, true);
-        bytes.set(envBytesList[i], bufCursor);
-        bufCursor += envBytesList[i].byteLength;
-      }
-      return ERRNO_SUCCESS;
+      return writeByteListEntries(envBytesList, environPtr, environBufPtr);
     },
 
     clock_res_get(_id, resPtr) {
@@ -188,8 +188,7 @@ export async function runWasiModule(wasmInput, {
     },
 
     fd_close(rawFd) {
-      const fd = rawFd | 0;
-      return fd >= 0 && fd <= 2 ? ERRNO_SUCCESS : ERRNO_BADF;
+      return validateStdioFd(rawFd);
     },
 
     fd_fdstat_get(rawFd, bufPtr) {
@@ -206,8 +205,7 @@ export async function runWasiModule(wasmInput, {
     },
 
     fd_fdstat_set_flags(rawFd) {
-      const fd = rawFd | 0;
-      return fd >= 0 && fd <= 2 ? ERRNO_SUCCESS : ERRNO_BADF;
+      return validateStdioFd(rawFd);
     },
 
     fd_prestat_get() {
@@ -230,11 +228,7 @@ export async function runWasiModule(wasmInput, {
         return ERRNO_FAULT;
       }
       // Pre-validar todos los iovecs atómicamente antes de mutar memoria o stdinOffset
-      for (let i = 0; i < iovsLen; i += 1) {
-        const ptr = view.getUint32(iovsPtr + i * 8, true);
-        const len = view.getUint32(iovsPtr + i * 8 + 4, true);
-        if (!inBounds(bytes.byteLength, ptr, len)) return ERRNO_FAULT;
-      }
+      if (!validateIovecs(view, bytes.byteLength, iovsPtr, iovsLen)) return ERRNO_FAULT;
       let totalRead = 0;
       for (let i = 0; i < iovsLen; i += 1) {
         const ptr = view.getUint32(iovsPtr + i * 8, true);
@@ -264,13 +258,11 @@ export async function runWasiModule(wasmInput, {
     },
 
     fd_sync(rawFd) {
-      const fd = rawFd | 0;
-      return fd >= 0 && fd <= 2 ? ERRNO_SUCCESS : ERRNO_BADF;
+      return validateStdioFd(rawFd);
     },
 
     fd_datasync(rawFd) {
-      const fd = rawFd | 0;
-      return fd >= 0 && fd <= 2 ? ERRNO_SUCCESS : ERRNO_BADF;
+      return validateStdioFd(rawFd);
     },
 
     fd_write(rawFd, rawIovsPtr, rawIovsLen, rawNwrittenPtr) {
@@ -285,11 +277,7 @@ export async function runWasiModule(wasmInput, {
         return ERRNO_FAULT;
       }
       // Pre-validar todos los iovecs atómicamente antes de escribir chunks
-      for (let i = 0; i < iovsLen; i += 1) {
-        const ptr = view.getUint32(iovsPtr + i * 8, true);
-        const len = view.getUint32(iovsPtr + i * 8 + 4, true);
-        if (!inBounds(bytes.byteLength, ptr, len)) return ERRNO_FAULT;
-      }
+      if (!validateIovecs(view, bytes.byteLength, iovsPtr, iovsLen)) return ERRNO_FAULT;
       let written = 0;
       const channel = fd === 1 ? "stdout" : "stderr";
       const target = fd === 1 ? stdoutChunks : stderrChunks;
@@ -310,8 +298,7 @@ export async function runWasiModule(wasmInput, {
     },
 
     fd_advise(rawFd) {
-      const fd = rawFd | 0;
-      return fd >= 0 && fd <= 2 ? ERRNO_SUCCESS : ERRNO_BADF;
+      return validateStdioFd(rawFd);
     },
     fd_allocate: () => ERRNO_NOSYS,
     fd_filestat_get: () => ERRNO_BADF,
