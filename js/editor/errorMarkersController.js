@@ -143,6 +143,16 @@ export function createErrorMarkersController({
       }
     }
 
+    const seenKeys = new Set();
+    const deduped = normalized.filter((m) => {
+      const k = `${m.lineNum}\u0000${m.errorMessage}`;
+      if (seenKeys.has(k)) return false;
+      seenKeys.add(k);
+      return true;
+    });
+    normalized.length = 0;
+    normalized.push(...deduped);
+
     const prevMarkers = getMarkers(fileId);
     if (
       prevMarkers.length === normalized.length &&

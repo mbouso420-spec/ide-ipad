@@ -146,9 +146,7 @@ export function createFallbackEditor({
       const newPos = from + insertText.length;
       textarea.setSelectionRange(newPos, newPos);
       fallbackAutocompleteBar.hide();
-      if (activeFileId) {
-        onDocChange(activeFileId, textarea.value);
-      }
+      notifyDocEdited(textarea.value);
       fallbackMinimap?.render();
       emitSel();
     }

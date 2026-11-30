@@ -131,8 +131,10 @@ export function buildLoopGuardRuntime(limitMs = LOOP_GUARD_LIMIT_MS) {
   var tripped = false;
   var ticks = 0;
   var guardTimerId = null;
+  var hiddenGraceUsed = false;
   var startGuardTimer = function () {
     if (!_setInterval || guardTimerId !== null) return;
+    hiddenGraceUsed = false;
     lastFree = _now();
     tripped = false;
     ticks = 0;
@@ -207,6 +209,12 @@ export function buildLoopGuardRuntime(limitMs = LOOP_GUARD_LIMIT_MS) {
   var __guardFn = function (line) {
     if (!tripped && (ticks++ & 31) !== 0) return;
     if (tripped || _now() - lastFree > limit) {
+      if (!tripped && guardTimerId === null && _setInterval && !hiddenGraceUsed) {
+        // Heartbeat detenido (pestaña oculta): lastFree está obsoleto; se concede una única renovación.
+        hiddenGraceUsed = true;
+        lastFree = _now();
+        return;
+      }
       var msg = "Bucle detenido en la línea " + line + ": la página quedó bloqueada más de ${formattedSeconds} s (posible bucle infinito). Se cortó para que el iPad no se congele.";
       if (!tripped) {
         tripped = true;

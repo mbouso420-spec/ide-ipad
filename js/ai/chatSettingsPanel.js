@@ -633,7 +633,7 @@ export function createChatSettingsPanel({
         forceRevalidate: true
       });
       if (isDestroyed() || activeProviderId !== targetProviderId) return;
-      if (targetKey) {
+      if (targetKey && targetProviderId !== "openrouter") {
         keyChecks.set(targetProviderId, {
           fingerprint: computeTokenFingerprint(`ai:${targetProviderId}`, targetKey),
           status: "valid",

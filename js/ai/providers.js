@@ -291,6 +291,7 @@ export function setKeyStorageMode(nextMode) {
     const credentialKeys = [
       ...Object.keys(AI_PROVIDERS).map((id) => `${KEY_PREFIX}${id}`),
       ...Object.keys(AI_PROVIDERS).map((id) => `${RATE_LIMIT_PREFIX}${id}`),
+      ...Object.keys(AI_PROVIDERS).map((id) => `${LOCAL_USAGE_PREFIX}${id}`),
       GH_TOKEN_STORAGE_KEY,
       GH_REPOS_CACHE_KEY,
       GH_USER_CACHE_KEY
@@ -358,6 +359,7 @@ export function saveApiKey(providerId, apiKey) {
   const trimmed = raw.trim();
   liveSyncedByProvider.delete(providerId);
   clearProviderQuotaStatus(providerId);
+  writeRawLocalUsageRecord(providerId, null);
   if (providerId !== "openrouter") {
     liveModelsByProvider.delete(providerId);
   }
@@ -1470,10 +1472,12 @@ function evaluateQuotaRecordInternal(providerId, rawRecord, nowMs = Date.now()) 
 
   const pctCandidates = [];
   if (clean.limitTokens > 0 && clean.remainingTokens != null) {
-    pctCandidates.push(Math.max(0, Math.min(100, Math.round((clean.remainingTokens / clean.limitTokens) * 100))));
+    const pct = Math.max(0, Math.min(100, Math.round((clean.remainingTokens / clean.limitTokens) * 100)));
+    pctCandidates.push(pct === 0 && clean.remainingTokens > 0 ? 1 : pct);
   }
   if (clean.limitRequests > 0 && clean.remainingRequests != null) {
-    pctCandidates.push(Math.max(0, Math.min(100, Math.round((clean.remainingRequests / clean.limitRequests) * 100))));
+    const pct = Math.max(0, Math.min(100, Math.round((clean.remainingRequests / clean.limitRequests) * 100)));
+    pctCandidates.push(pct === 0 && clean.remainingRequests > 0 ? 1 : pct);
   }
   const availablePct = isLimited ? 0 : pctCandidates.length > 0 ? Math.min(...pctCandidates) : 100;
   const remainingMs = governingResetAt ? Math.max(0, governingResetAt - safeNow) : 0;
