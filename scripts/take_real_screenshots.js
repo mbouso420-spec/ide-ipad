@@ -308,6 +308,51 @@ try {
   await page.screenshot({ path: path.join(OUT_DIR, "06-quick-open.png") });
 
   await page.click("#btn-close-quick-open").catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 600));
+
+  // 7. CAPTURE SETTINGS — APPEARANCE (10 WCAG THEMES)
+  console.log("Opening Settings -> Appearance...");
+  await page.click("#btn-open-settings");
+  await page.waitForSelector("#settings-dialog[open]", { timeout: 8000 });
+  await page.click("#settings-tab-appearance");
+  await new Promise((r) => setTimeout(r, 800));
+
+  console.log("Capturing 07-themes-and-appearance.png...");
+  await page.screenshot({ path: path.join(OUT_DIR, "07-themes-and-appearance.png") });
+
+  // 8. CAPTURE SETTINGS — AI MODELS & QUOTAS
+  console.log("Switching to Settings -> Models & Quotas...");
+  await page.click("#settings-tab-models");
+  await new Promise((r) => setTimeout(r, 900));
+
+  console.log("Capturing 08-ai-quotas-and-models.png...");
+  await page.screenshot({ path: path.join(OUT_DIR, "08-ai-quotas-and-models.png") });
+
+  // 9. CAPTURE SETTINGS — STORAGE, VAULT & PWA UPDATES
+  console.log("Switching to Settings -> Storage & Vault...");
+  await page.click("#settings-tab-storage");
+  await new Promise((r) => setTimeout(r, 900));
+
+  console.log("Capturing 09-storage-vault-pwa.png...");
+  await page.screenshot({ path: path.join(OUT_DIR, "09-storage-vault-pwa.png") });
+
+  await page.click("#btn-close-settings");
+  await new Promise((r) => setTimeout(r, 700));
+
+  // 10. CAPTURE SQLITE WASM LIVE RUNNER
+  console.log("Opening SQLite live preview...");
+  const clickedSql = await clickEntryByExtension([".sql"]);
+  if (clickedSql) {
+    await new Promise((r) => setTimeout(r, 800));
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 8000 });
+    await new Promise((r) => setTimeout(r, 3500));
+
+    console.log("Capturing 10-sql-runner-interactive.png...");
+    await page.screenshot({ path: path.join(OUT_DIR, "10-sql-runner-interactive.png") });
+
+    await page.click("#btn-close-preview").catch(() => undefined);
+  }
 
   console.log("All real browser screenshots captured successfully!");
 } catch (err) {

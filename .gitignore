@@ -5,5 +5,8 @@ Desktop.ini
 .idea/
 .claude/
 .impeccable/
+.env
+.env.*
+*.log
 node_modules/
 scripts/chrome_ud_*/

@@ -37,6 +37,10 @@
   - Control dinámico de `visualViewport`, aislamiento de scroll (`overscroll-behavior: none` / `contain` + `contain: layout style`) y optimizaciones de composición/GPU en iPadOS.
   - Re-clamp dinámico e instantáneo de dimensiones de paneles ante cambios de orientación de pantalla (`orientationchange`, `screen.orientation`) o redimensionamiento de ventanas en Stage Manager.
 
+<p align="center">
+  <img src="./docs/screenshots/07-themes-and-appearance.png" alt="Configuración de Apariencia — 10 Temas Visuales WCAG 2.1 AA, Minimapa y Modo Teclado Físico iPad" width="100%">
+</p>
+
 ### 2. Asistente de IA integrado (APIs gratuitas y seguras)
 
 <p align="center">
@@ -53,6 +57,10 @@
 - **Enlaces Markdown seguros:** renderizado sanitizado con `target="_blank"` y `rel="noopener noreferrer"`, bloqueando esquemas no seguros (`javascript:`, `data:`).
 - **Acciones directas en bloques de código:** *En cursor*, *Reemplazar código* (reemplaza limpiamente el archivo completo si no hay selección o el fragmento seleccionado si lo hay, evitando sobrescrituras accidentales en el cursor), *Copiar* y *Aplicar archivo* con apertura previa del **Visor de Diferencias (Diff)** visual en verde y rojo.
 
+<p align="center">
+  <img src="./docs/screenshots/08-ai-quotas-and-models.png" alt="Panel de Proveedores IA, Rastreo de Cuotas en Vivo y Simulador Visual" width="100%">
+</p>
+
 ### 3. Vista previa contextual en vivo, Consola, Multi-Página, SQLite y C/C++
 
 <p align="center">
@@ -65,6 +73,10 @@
 - **Inlining recursivo de `@import url(...)` en CSS y Bundler ES Modules 100% Offline (`moduleBundler.js`):** empaqueta hojas de estilo modulares con `@import`, transpila archivos `.ts`/`.tsx`/`.jsx` y compila grafos locales de `import`/`export` (incluyendo barril `index.ts`, ciclos, `.json`, `.css` e `import type`) dentro de un registro virtual compatible con la CSP estricta (sin depender de `blob:` URLs ni red en `<iframe srcdoc sandbox>`).
 - **Selector de páginas HTML optimizado y sin duplicados:** exclusión de carpetas de dependencias y artefactos de empaquetado (`node_modules`, `.git`, `dist`, `build`, `.next`, `.cache`, `out`, etc.), deduplicación por ruta normalizada y desambiguación automática de nombres con rutas relativas para evitar opciones triplicadas.
 - **Bases de datos SQLite en vivo (.sql):** ejecución directa de sentencias DDL/DML mediante WebAssembly en memoria (`sql.js`), tablas interactivas con paginación fluida de 50 filas por página (`PAGE_SIZE = 50`) y controles accesibles, contador de filas afectadas, editor de consultas rápidas y exportación segura a `.csv` o `.json` vía canal autenticado `postMessage` con tope de seguridad por filas.
+
+<p align="center">
+  <img src="./docs/screenshots/10-sql-runner-interactive.png" alt="Motor SQLite 3 WASM en Vivo con Consola de Consultas y Exportación CSV/JSON" width="100%">
+</p>
 
 <p align="center">
   <img src="./docs/screenshots/03-c-runner-interactive.png" alt="Runner C/C++ Nativo con Terminal Interactiva Paso a Paso y Detección de Errores GCC" width="100%">
@@ -96,6 +108,10 @@
 ---
 
 ## Seguridad y Arquitectura Offline
+
+<p align="center">
+  <img src="./docs/screenshots/09-storage-vault-pwa.png" alt="Almacenamiento Local IndexedDB, Actualizaciones PWA en 1 Toque y Bóveda Cifrada AES-GCM 256" width="100%">
+</p>
 
 1. **Content Security Policy (CSP) Estricta y Sandbox Dinámico de Previews:**
    - `index.html` declara una directiva CSP restrictiva que autoriza únicamente las APIs oficiales de GitHub y proveedores de IA (`api.github.com`, `gist.githubusercontent.com`, `generativelanguage.googleapis.com`, `api.groq.com`, `openrouter.ai`, `api.mistral.ai`), el compilador de C/C++ (`https://wandbox.org`), CDNs certificados para ESM y librerías WebAssembly (`esm.sh`, `cdn.jsdelivr.net`) y orígenes de fuentes seguros (`fonts.googleapis.com`, `fonts.gstatic.com`).

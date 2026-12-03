@@ -58,6 +58,10 @@ Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX (`.t
 - **Salto directo al problema:** tocá cualquier diagnóstico de la lista para ir directo a la línea y columna exactas (con objetivos táctiles cómodos de `44px` en iPadOS). Presioná `Escape` o tocá el botón de cierre para ocultarlo.
 - **10 Temas Visuales WCAG 2.1 AA (8 oscuros y 2 claros):** desde **Configuración (`Cmd/Ctrl + ,`) → Apariencia** podés elegir con un toque en la **cuadrícula visual de tarjetas de color** (o desde la Paleta de Comandos `Cmd/Ctrl + K`) entre `Studio Dark`, `Dracula`, `Nord`, `Monokai`, `Tokyo Night`, `Catppuccin Mocha`, `Gruvbox Dark`, `OLED Negro Puro`, `Studio Light` y `Solarized Light`, sincronizando automáticamente el color de la barra de Safari/iPadOS, el editor CodeMirror y el minimapa.
 
+<p align="center">
+  <img src="./docs/screenshots/07-themes-and-appearance.png" alt="Configuración de Apariencia — Selector Visual de 10 Temas WCAG 2.1 AA y Opciones de iPad" width="100%">
+</p>
+
 ### Atajos de teclado (PC o Magic Keyboard en iPad)
 
 | Atajo | Acción |
@@ -181,6 +185,10 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
 - **Imágenes en Markdown:** Los documentos `.md` previsualizan imágenes locales escritas con sintaxis estándar `![Alt](./foto.png "Título")` o URLs externas (`https://...`).
 
 ### Base de Datos SQLite Interactiva en Vivo (`.sql`)
+
+<p align="center">
+  <img src="./docs/screenshots/10-sql-runner-interactive.png" alt="Motor SQLite 3 WASM en Vivo con Consola de Consultas y Exportación CSV/JSON" width="100%">
+</p>
 - Al abrir una pestaña con un archivo `.sql` y tocar **Vista previa**, se inicia una base de datos SQLite completa en memoria vía WebAssembly (`sql.js`).
 - Ejecuta tus sentencias DDL y DML (`CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`) mostrando el conteo de filas afectadas y los tiempos de ejecución.
 - Si tu script contiene consultas `SELECT`, las presenta en **tablas HTML formateadas y responsivas** con scroll horizontal cómodo al tacto.
@@ -225,6 +233,10 @@ En el panel **Asistente**, tocá el icono del **engranaje** para configurar tu p
 4. **Mistral (Gratis — La Plateforme):** clave en `https://console.mistral.ai/api-keys`.
 
 ### Rastreo real de cuotas, uso en este dispositivo, reinicio en tu hora local y consolas oficiales
+
+<p align="center">
+  <img src="./docs/screenshots/08-ai-quotas-and-models.png" alt="Panel de Proveedores de IA, Cuotas en Vivo y Simulador Visual" width="100%">
+</p>
 En **Configuración (`Cmd/Ctrl + ,`) → Modelos** contás con un panel claro y sin números confusos para los 4 proveedores:
 - **Cuota real del servidor + Uso en este dispositivo:**
   - En **Groq**, **Mistral** y **OpenRouter**, al chatear o pulsar **Verificar**, Studio IDE muestra el saldo exacto que devuelve el servidor (`x-ratelimit-*` o `/api/v1/key`) y, ante un `429` en cualquier proveedor (incluido Gemini), muestra el tiempo exacto de espera.
@@ -235,6 +247,10 @@ En **Configuración (`Cmd/Ctrl + ,`) → Modelos** contás con un panel claro y 
 - **Modo Simulación visual (`Simular cuota`):** tocá **Simular cuota** para previsualizar todos los estados visuales (`Mixto`, `Listo`, `Activo`, `Advertencia`, `Limitado`, `Restablecido` y **Avanzar reset**) sin necesitar una API key ni modificar tus credenciales guardadas (se ejecuta 100% en memoria y se desactiva automáticamente al cerrar Configuración).
 
 ### Bóveda cifrada AES-GCM 256 endurecida y migración de claves (PC ↔ iPad)
+
+<p align="center">
+  <img src="./docs/screenshots/09-storage-vault-pwa.png" alt="Almacenamiento IndexedDB, Actualizaciones PWA en 1 Toque y Bóveda Cifrada AES-GCM 256" width="100%">
+</p>
 Para resguardar y trasladar tus API keys de IA y tu token de GitHub entre dispositivos de forma segura:
 
 1. **Exportar bóveda cifrada (Recomendado):**
