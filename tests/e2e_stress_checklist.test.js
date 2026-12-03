@@ -602,7 +602,7 @@ describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
     const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
     const pkg = JSON.parse(await fs.readFile(path.join(rootDir, "tests/package.json"), "utf-8"));
-    assert.equal(pkg.version, "1.4.0");
+    assert.equal(pkg.version, "1.5.0");
     assert.ok(pkg.scripts?.test.includes("node --test"), "npm --prefix tests test debe invocar node --test");
     assert.ok(pkg.scripts?.test.includes(".test.js"), "npm --prefix tests test debe restringirse a *.test.js");
     for (const forbidden of ["browser.e2e.mjs", "webkit.e2e.mjs", "take_real_screenshots", "playwright", "puppeteer"]) {

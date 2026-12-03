@@ -1,6 +1,6 @@
 # Manual de Usuario — Studio IDE
 
-> **Versión:** `1.4.0`
+> **Versión:** `1.5.0`
 
 Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad o PC, dominar todos los atajos de teclado y gestos táctiles, diagnosticar errores al escribir, crear proyectos desde plantillas, gestionar ramas y commits selectivos en GitHub, previsualizar sitios web multi-página y compilar C/C++ incluso sin conexión, además de programar asistido por inteligencia artificial gratuita.
 

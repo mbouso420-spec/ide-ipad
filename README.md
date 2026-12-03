@@ -6,10 +6,10 @@
 
 **Studio IDE** es un entorno de desarrollo web ligero, modular y 100% offline-first sin servidores intermedios, diseñado específicamente para programar con fluidez desde un **iPad** (instalado como PWA a pantalla completa en Safari y adaptable a ventanas de **Stage Manager**) así como desde una **PC de escritorio**.
 
-- **Versión actual:** `1.4.0`
+- **Versión actual:** `1.5.0`
 - **Aplicación web (GitHub Pages):** https://mbouso420-spec.github.io/ide-ipad/
 - **Manual de Usuario paso a paso:** [Ver Manual de Usuario completo (`MANUAL_DE_USUARIO.md`)](./MANUAL_DE_USUARIO.md)
-- **Suite de pruebas automáticas:** 795 pruebas automatizadas en 189 suites (`npm --prefix tests test`: 1/1 ESLint + 794 pruebas unitarias y de QA en `test:unit`) + suites E2E en Chromium (`npm --prefix tests run test:e2e`) y WebKit/Safari (`npm --prefix tests run test:e2e:webkit`) (tests unitarios, 10 temas WCAG 2.1 AA y motor `themeManager`, grafo de contexto y correlatividad entre archivos para IA, precarga de relacionados y deshacer último cambio IA, rastreo de cuotas + uso local con reinicio automático en zona horaria del dispositivo + consolas oficiales y simulador sin contaminación de estado, carga integral de imágenes hasta 25 MB en repos GitHub con fallback `resolve-asset` en Live Preview HTML y DX de imágenes en editor, historial de commits de GitHub con detalle de archivos, bundler de módulos ES offline, diagnósticos táctiles y linting JS/TS/TSX/JSON/HTML/CSS, lazy loading de runtimes, integridad PWA SW v43 con banner de actualización en 1 toque `SKIP_WAITING` + fix `mode: "navigate"` y poda LRU con pines protegidos, endurecimiento de sandbox/CSP/nonce en previews, concurrencia multi-pestaña, *Soak & Endurance*, *AppSec Auth Hardening* y pruebas E2E en navegadores reales, 0 fallos en la suite completa).
+- **Suite de pruebas automáticas:** 801 pruebas automatizadas en 190 suites (`npm --prefix tests test`: 1/1 ESLint + 800 pruebas unitarias y de QA en `test:unit`) + suites E2E en Chromium (`npm --prefix tests run test:e2e`) y WebKit/Safari (`npm --prefix tests run test:e2e:webkit`) (tests unitarios, 10 temas WCAG 2.1 AA y motor `themeManager`, grafo de contexto y correlatividad entre archivos para IA, precarga de relacionados y deshacer último cambio IA, rastreo de cuotas + uso local con reinicio automático en zona horaria del dispositivo + consolas oficiales y simulador sin contaminación de estado, carga integral de imágenes hasta 25 MB en repos GitHub con fallback `resolve-asset` en Live Preview HTML y DX de imágenes en editor, historial de commits de GitHub con detalle de archivos, bundler de módulos ES offline, diagnósticos táctiles y linting JS/TS/TSX/JSON/HTML/CSS, lazy loading de runtimes, integridad PWA SW v44 con banner de actualización en 1 toque `SKIP_WAITING` + fix `mode: "navigate"` y poda LRU con pines protegidos, endurecimiento de sandbox/CSP/nonce en previews, concurrencia multi-pestaña, *Soak & Endurance*, *AppSec Auth Hardening* y pruebas E2E en navegadores reales, 0 fallos en la suite completa).
 
 ---
 
@@ -124,7 +124,7 @@
 .
 ├── index.html                        # Shell principal, CSP, importmap (15 módulos CodeMirror/Lezer), diálogos accesibles
 ├── manifest.json                     # Manifiesto Web App (PWA standalone para iPadOS y escritorio)
-├── sw.js                             # Service Worker v43 (App Shell Network-First + banner actualización SKIP_WAITING + Runtime Cache v2 LRU)
+├── sw.js                             # Service Worker v44 (App Shell Network-First + banner actualización SKIP_WAITING + Runtime Cache v2 LRU)
 ├── .github/workflows/ci.yml          # CI en GitHub Actions (lint, Node QA, Chromium E2E y WebKit E2E)
 ├── .nojekyll                         # Desactiva el procesamiento de Jekyll en GitHub Pages
 ├── README.md                         # Documentación técnica y arquitectura de la solución
@@ -247,7 +247,7 @@
 │       ├── projectLifecycle.js       # Cambio, creación y eliminación de proyectos, pestañas y formateador
 │       ├── pwaBootstrap.js           # Tema inicial, restauración de credenciales y registro del Service Worker
 │       └── tabManager.js             # Gestión del estado y ciclo de vida de pestañas abiertas
-└── tests/                            # Suite automatizada con 795 pruebas en 189 suites + E2E Chromium y WebKit
+└── tests/                            # Suite automatizada con 801 pruebas en 190 suites + E2E Chromium y WebKit
 ```
 
 ---
@@ -265,9 +265,9 @@ npm --prefix tests run test:e2e:webkit
 
 Resultado actual:
 - **1/1 verificación de análisis estático (ESLint)** limpia sobre `js/**/*.js`, `sw.js`, `scripts/*.js` y `tests/*.{js,mjs}` (`no-undef` + `no-unused-vars`, 0 errores, 0 warnings).
-- **795 pruebas automatizadas en Node** distribuidas en **189 suites** (`npm --prefix tests test` = **1/1 ESLint** + **794 tests unitarios/QA** en `npm --prefix tests run test:unit`: unitarias, regresiones de auditoría, grafo de contexto y correlatividad IA, precarga de relacionados y deshacer cambio IA, motor de 10 temas WCAG + paridad DOM/CSS, rastreo de cuotas + uso local auto-reiniciable + consolas oficiales y simulador visual sin efectos secundarios, carga integral de imágenes hasta 25 MB en repos GitHub con fallback `resolve-asset` y DX de imágenes en editor, historial de commits de GitHub y UI desplegable, bundler ES Modules multi-archivo offline, `@archivo` + diff multi-archivo, panel táctil de diagnósticos y linting JS/TS/TSX/JSON/HTML/CSS, WASI + fallback C/C++ WASM, pre-commit selectivo y descarte, 5 plantillas de proyecto, seguridad/rendimiento de previews con nonce y CSP, cliente GitHub sin Octokit, integridad PWA SW v43 con banner de actualización `SKIP_WAITING` + fix `navigate` y poda LRU con pines protegidos, concurrencia multi-pestaña, *Soak & Endurance*, *AppSec Auth Hardening*, bóveda WebCrypto endurecida, merge 3-way, formateador y TS/JSX), **0 fallos, 0 pruebas canceladas**.
-- **Suite E2E en navegador real Chromium (`tests/browser.e2e.mjs`):** arranque, SW v43, IndexedDB, formateador + Undo, TSX/ES Modules multi-archivo en `iframe srcdoc` bajo CSP, Mini-REPL, AES-GCM WebCrypto (≥10 caracteres) y rotación iPadOS verificados en Chromium headless.
-- **Suite E2E Cross-Engine en WebKit (`tests/webkit.e2e.mjs`):** render táctil iPadOS portrait/landscape sin desbordes, SW v43, IndexedDB, formateador, ES Modules multi-archivo en CSP y WebCrypto verificados en motor WebKit (Playwright, ejecutada en CI fuera de sandbox).
+- **801 pruebas automatizadas en Node** distribuidas en **190 suites** (`npm --prefix tests test` = **1/1 ESLint** + **800 tests unitarios/QA** en `npm --prefix tests run test:unit`: unitarias, regresiones de auditoría, grafo de contexto y correlatividad IA, precarga de relacionados y deshacer cambio IA, motor de 10 temas WCAG + paridad DOM/CSS, rastreo de cuotas + uso local auto-reiniciable + consolas oficiales y simulador visual sin efectos secundarios, carga integral de imágenes hasta 25 MB en repos GitHub con fallback `resolve-asset` y DX de imágenes en editor, historial de commits de GitHub y UI desplegable, bundler ES Modules multi-archivo offline, `@archivo` + diff multi-archivo, panel táctil de diagnósticos y linting JS/TS/TSX/JSON/HTML/CSS, WASI + fallback C/C++ WASM, pre-commit selectivo y descarte, 5 plantillas de proyecto, seguridad/rendimiento de previews con nonce y CSP, cliente GitHub sin Octokit, integridad PWA SW v44 con banner de actualización `SKIP_WAITING` + fix `navigate` y poda LRU con pines protegidos, concurrencia multi-pestaña, *Soak & Endurance*, *AppSec Auth Hardening*, bóveda WebCrypto endurecida, merge 3-way, formateador y TS/JSX), **0 fallos, 0 pruebas canceladas**.
+- **Suite E2E en navegador real Chromium (`tests/browser.e2e.mjs`):** arranque, SW v44, IndexedDB, formateador + Undo, TSX/ES Modules multi-archivo en `iframe srcdoc` bajo CSP, Mini-REPL, AES-GCM WebCrypto (≥10 caracteres) y rotación iPadOS verificados en Chromium headless.
+- **Suite E2E Cross-Engine en WebKit (`tests/webkit.e2e.mjs`):** render táctil iPadOS portrait/landscape sin desbordes, SW v44, IndexedDB, formateador, ES Modules multi-archivo en CSP y WebCrypto verificados en motor WebKit (Playwright, ejecutada en CI fuera de sandbox).
 
 ---
 
