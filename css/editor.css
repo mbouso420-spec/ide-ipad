@@ -68,13 +68,13 @@
   flex-shrink: 0;
 }
 
+.editor-tab-split,
 .editor-tab-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
-  margin-right: var(--space-2xs);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -83,14 +83,39 @@
   -webkit-tap-highlight-color: transparent;
   transition:
     background-color var(--dur-micro) var(--ease-out),
-    color var(--dur-micro) var(--ease-out);
+    color var(--dur-micro) var(--ease-out),
+    opacity var(--dur-micro) var(--ease-out);
 }
 
+.editor-tab-split {
+  opacity: 0.55;
+  margin-right: 2px;
+}
+
+.editor-tab-item:hover .editor-tab-split,
+.editor-tab-item.is-active .editor-tab-split,
+.editor-tab-split:hover,
+.editor-tab-split:focus-visible {
+  opacity: 1;
+}
+
+.editor-tab-close {
+  margin-right: var(--space-2xs);
+}
+
+.editor-tab-split:hover,
 .editor-tab-close:hover {
   background: var(--color-paper-3);
   color: var(--color-ink);
 }
 
+.editor-tab-split:focus-visible,
+.editor-tab-close:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.editor-tab-split .icon-svg,
 .editor-tab-close .icon-svg {
   width: 13px;
   height: 13px;
@@ -802,6 +827,39 @@
   outline-offset: 1px;
 }
 
+.editor-split-sync-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-height: 26px;
+  padding: 0 var(--space-xs);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-control);
+  color: var(--color-muted);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.editor-split-sync-btn .icon-svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.editor-split-sync-btn.is-active,
+.editor-split-sync-btn[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent-text);
+  color: var(--color-accent-text);
+}
+
+@media (max-width: 44rem) {
+  .editor-split-sync-label {
+    display: none;
+  }
+}
+
 .editor-split-body {
   position: relative;
   flex: 1;
@@ -935,14 +993,25 @@
     padding-block: var(--space-xs);
   }
 
+  .editor-tab-split,
   .editor-tab-close {
     width: 32px;
     height: 32px;
   }
 
+  .editor-tab-split {
+    opacity: 0.85;
+  }
+
+  .editor-tab-split .icon-svg,
   .editor-tab-close .icon-svg {
     width: 15px;
     height: 15px;
+  }
+
+  .editor-split-sync-btn {
+    min-height: 32px;
+    padding-inline: var(--space-xs);
   }
 
   .editor-mount .cm-textfield,

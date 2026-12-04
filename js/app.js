@@ -859,6 +859,27 @@ async function initApp() {
       }
       await github.refreshTopbarBadge();
     },
+    async onRestoreHistoryFile(projectId, targetPath) {
+      if (activeProject?.id !== projectId) return;
+      const norm = normalizePath(targetPath);
+      autosaveManager.clearTimersForProject(projectId, (p) => normalizePath(p) === norm);
+      await projectLifecycle.reloadProjectEntries();
+      if (activeProject?.id !== projectId) return;
+      const fresh = filesOnly.find((f) => normalizePath(f.path) === norm);
+      if (fresh) {
+        editor.dropFileState(fresh.id);
+        splitController?.syncOrDropPath(fresh.id, fresh.content ?? "", { markDirty: false });
+        if (activeFileId === fresh.id) {
+          await projectLifecycle.openOrFocusFile(fresh.id);
+        } else {
+          projectLifecycle.renderWorkspaceView();
+        }
+        explorer.setAutosaveStatus(`Restaurado "${fresh.path}" desde historial`);
+      } else {
+        projectLifecycle.renderWorkspaceView();
+      }
+      await github.refreshTopbarBadge();
+    },
     onReposListChanged(remoteRepos) {
       explorer.renderProjects(projects, activeProject.id, remoteRepos);
     },

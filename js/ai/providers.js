@@ -2436,39 +2436,50 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
     let outputChars = 0;
     const promptChars = estimatePromptChars(systemPrompt, history);
 
-    await consumeSseStream(
-      res.body,
-      (jsonStr) => {
-        const payload = JSON.parse(jsonStr);
-        if (payload?.error?.message) {
-          const streamErr = new Error(redactSensitiveTokens(`Gemini (${cleanModel}): ${payload.error.message}`, [apiKey]));
-          streamErr.httpStatus = Number(payload.error.code) || 500;
-          throw streamErr;
-        }
-        if (payload?.usageMetadata && typeof payload.usageMetadata === "object") {
-          lastUsage = {
-            promptTokens: payload.usageMetadata.promptTokenCount || 0,
-            completionTokens: payload.usageMetadata.candidatesTokenCount || 0,
-            totalTokens: payload.usageMetadata.totalTokenCount || 0
-          };
-        }
-        const parts = payload?.candidates?.[0]?.content?.parts;
-        if (Array.isArray(parts)) {
-          for (const part of parts) {
-            if (part?.thought) {
-              continue;
-            }
-            if (typeof part.text === "string" && part.text.length > 0) {
-              outputChars += part.text.length;
-              onChunk(part.text);
+    try {
+      await consumeSseStream(
+        res.body,
+        (jsonStr) => {
+          const payload = JSON.parse(jsonStr);
+          if (payload?.error?.message) {
+            const streamErr = new Error(redactSensitiveTokens(`Gemini (${cleanModel}): ${payload.error.message}`, [apiKey]));
+            streamErr.httpStatus = Number(payload.error.code) || 500;
+            throw streamErr;
+          }
+          if (payload?.usageMetadata && typeof payload.usageMetadata === "object") {
+            lastUsage = {
+              promptTokens: payload.usageMetadata.promptTokenCount || 0,
+              completionTokens: payload.usageMetadata.candidatesTokenCount || 0,
+              totalTokens: payload.usageMetadata.totalTokenCount || 0
+            };
+          }
+          const parts = payload?.candidates?.[0]?.content?.parts;
+          if (Array.isArray(parts)) {
+            for (const part of parts) {
+              if (part?.thought) {
+                continue;
+              }
+              if (typeof part.text === "string" && part.text.length > 0) {
+                outputChars += part.text.length;
+                onChunk(part.text);
+              }
             }
           }
-        }
-      },
-      connect.signal,
-      45000,
-      (reason) => connect.abort(reason)
-    );
+        },
+        connect.signal,
+        45000,
+        (reason) => connect.abort(reason)
+      );
+    } catch (streamErr) {
+      if (isAbortError(streamErr, signal) && outputChars > 0) {
+        recordProviderLocalUsage("gemini", {
+          ...(lastUsage || {}),
+          completionTokens: lastUsage?.completionTokens || Math.max(1, Math.round(outputChars / 4)),
+          estimatedChars: outputChars
+        });
+      }
+      throw streamErr;
+    }
     recordProviderLocalUsage("gemini", {
       ...(lastUsage || {}),
       estimatedChars: promptChars + outputChars
@@ -2544,35 +2555,46 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
     let outputChars = 0;
     const promptChars = estimatePromptChars(systemPrompt, history);
 
-    await consumeSseStream(
-      res.body,
-      (jsonStr) => {
-        const payload = JSON.parse(jsonStr);
-        if (payload?.error?.message) {
-          const streamErr = new Error(
-            redactSensitiveTokens(`${AI_PROVIDERS[providerId]?.name || providerId} (${model}): ${payload.error.message}`, [apiKey])
-          );
-          streamErr.httpStatus = Number(payload.error.code || payload.error.status) || 500;
-          throw streamErr;
-        }
-        const usageObj = payload?.usage || payload?.x_groq?.usage || null;
-        if (usageObj && typeof usageObj === "object") {
-          lastUsage = {
-            promptTokens: usageObj.prompt_tokens || 0,
-            completionTokens: usageObj.completion_tokens || 0,
-            totalTokens: usageObj.total_tokens || 0
-          };
-        }
-        const delta = payload?.choices?.[0]?.delta?.content;
-        if (typeof delta === "string" && delta.length > 0) {
-          outputChars += delta.length;
-          onChunk(delta);
-        }
-      },
-      connect.signal,
-      45000,
-      (reason) => connect.abort(reason)
-    );
+    try {
+      await consumeSseStream(
+        res.body,
+        (jsonStr) => {
+          const payload = JSON.parse(jsonStr);
+          if (payload?.error?.message) {
+            const streamErr = new Error(
+              redactSensitiveTokens(`${AI_PROVIDERS[providerId]?.name || providerId} (${model}): ${payload.error.message}`, [apiKey])
+            );
+            streamErr.httpStatus = Number(payload.error.code || payload.error.status) || 500;
+            throw streamErr;
+          }
+          const usageObj = payload?.usage || payload?.x_groq?.usage || null;
+          if (usageObj && typeof usageObj === "object") {
+            lastUsage = {
+              promptTokens: usageObj.prompt_tokens || 0,
+              completionTokens: usageObj.completion_tokens || 0,
+              totalTokens: usageObj.total_tokens || 0
+            };
+          }
+          const delta = payload?.choices?.[0]?.delta?.content;
+          if (typeof delta === "string" && delta.length > 0) {
+            outputChars += delta.length;
+            onChunk(delta);
+          }
+        },
+        connect.signal,
+        45000,
+        (reason) => connect.abort(reason)
+      );
+    } catch (streamErr) {
+      if (isAbortError(streamErr, signal) && outputChars > 0) {
+        recordProviderLocalUsage(providerId, {
+          ...(lastUsage || {}),
+          completionTokens: lastUsage?.completionTokens || Math.max(1, Math.round(outputChars / 4)),
+          estimatedChars: outputChars
+        });
+      }
+      throw streamErr;
+    }
     recordProviderLocalUsage(providerId, {
       ...(lastUsage || {}),
       estimatedChars: promptChars + outputChars

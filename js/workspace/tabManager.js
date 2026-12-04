@@ -16,6 +16,7 @@ export function createTabManager({
   saveProjectTabsState,
   isFileDirtyForProject,
   onOpenFile,
+  onOpenInSplit,
   onRequestCloseTab,
   onAfterRenderTabs
 }) {
@@ -32,6 +33,21 @@ export function createTabManager({
       if (tabId) {
         event.stopPropagation();
         onRequestCloseTab?.(tabId);
+      }
+      return;
+    }
+    const splitBtn = event.target?.closest?.(".editor-tab-split");
+    if (splitBtn) {
+      const tabId = splitBtn.dataset?.tabId || splitBtn.closest?.(".editor-tab-item")?.dataset?.tabId;
+      if (tabId) {
+        event.stopPropagation();
+        onOpenInSplit?.(tabId);
+        if (typeof document !== "undefined" && typeof document.dispatchEvent === "function") {
+          const splitEvent = typeof CustomEvent === "function"
+            ? new CustomEvent("studio-open-in-split", { detail: { fileId: tabId } })
+            : { type: "studio-open-in-split", detail: { fileId: tabId } };
+          document.dispatchEvent(splitEvent);
+        }
       }
       return;
     }
@@ -86,7 +102,7 @@ export function createTabManager({
   }
 
   function revealActiveTab() {
-    if (!tabStripEl) return;
+    if (!tabStripEl || typeof HTMLElement === "undefined") return;
     const activeEl = tabStripEl.querySelector(".editor-tab-item.is-active");
     if (!(activeEl instanceof HTMLElement)) return;
     const strip = tabStripEl.getBoundingClientRect();
@@ -153,6 +169,14 @@ export function createTabManager({
         ${dirty ? '<span class="editor-tab-dirty" title="Modificado frente al repositorio" aria-label="Modificado"></span>' : ""}
       `;
 
+      const splitBtn = document.createElement("button");
+      splitBtn.type = "button";
+      splitBtn.className = "editor-tab-split";
+      splitBtn.dataset.tabId = file.id;
+      splitBtn.title = "Abrir en panel derecho";
+      splitBtn.setAttribute("aria-label", `Abrir ${file.shortName} en panel derecho`);
+      splitBtn.innerHTML = icon("columns");
+
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
       closeBtn.className = "editor-tab-close";
@@ -160,7 +184,7 @@ export function createTabManager({
       closeBtn.setAttribute("aria-label", `Cerrar pestaña ${file.shortName}`);
       closeBtn.innerHTML = icon("x");
 
-      wrapper.append(selectBtn, closeBtn);
+      wrapper.append(selectBtn, splitBtn, closeBtn);
       tabElementsById.set(file.id, { wrapper, selectBtn });
       fragment.appendChild(wrapper);
     }

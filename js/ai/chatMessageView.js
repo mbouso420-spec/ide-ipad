@@ -27,6 +27,11 @@ export function createChatMessageView({
   onApplyToFile,
   onApplyMultiFile,
   onAfterTurnDomChange,
+  onSelectThread,
+  onCreateThread,
+  onRenameThread,
+  onDeleteThread,
+  listenOpts,
   passiveListenOpts
 }) {
   const streamDomState = new WeakMap();
@@ -34,6 +39,235 @@ export function createChatMessageView({
   let autoScrollPinned = true;
   let lastHasSelection = null;
   let destroyed = false;
+  let threadsBarEl = null;
+  let threadSelectEl = null;
+  let actionsWrapEl = null;
+  let renameWrapEl = null;
+  let renameInputEl = null;
+  let renameConfirmBtn = null;
+  let renameCancelBtn = null;
+  let renameThreadBtn = null;
+  let newThreadBtn = null;
+  let deleteThreadBtn = null;
+  let isRenamingThread = false;
+  let lastRenderedThreads = [];
+  let lastRenderedActiveThreadId = "";
+
+  function closeInlineRename(restoreFocus = false) {
+    if (!isRenamingThread) return;
+    isRenamingThread = false;
+    if (renameWrapEl) renameWrapEl.hidden = true;
+    if (threadSelectEl) threadSelectEl.hidden = false;
+    if (actionsWrapEl) actionsWrapEl.hidden = false;
+    if (restoreFocus) {
+      renameThreadBtn?.focus?.();
+    }
+  }
+
+  function confirmInlineRename() {
+    if (!isRenamingThread || destroyed) return;
+    const nextValue = renameInputEl ? renameInputEl.value : "";
+    closeInlineRename(false);
+    onRenameThread?.(nextValue);
+    threadSelectEl?.focus?.();
+  }
+
+  function openInlineRename() {
+    if (destroyed || !renameWrapEl || !renameInputEl) return;
+    const active = lastRenderedThreads.find((t) => t.id === lastRenderedActiveThreadId) || lastRenderedThreads[0];
+    const currentTitle =
+      active && (active.customTitle || active.title !== "Nueva conversación") ? active.title || "" : "";
+    isRenamingThread = true;
+    renameInputEl.value = currentTitle;
+    if (threadSelectEl) threadSelectEl.hidden = true;
+    if (actionsWrapEl) actionsWrapEl.hidden = true;
+    renameWrapEl.hidden = false;
+    renameInputEl.focus?.();
+    renameInputEl.select?.();
+  }
+
+  function mountThreadsBar() {
+    if (typeof document === "undefined" || typeof document.createElement !== "function") return;
+    const anchor = scrollBody || streamContainer;
+    const parent = anchor?.parentElement || null;
+    if (!parent) return;
+
+    threadsBarEl = document.createElement("div");
+    threadsBarEl.id = "chat-threads-bar";
+    threadsBarEl.className = "chat-threads-bar";
+    threadsBarEl.setAttribute("role", "region");
+    threadsBarEl.setAttribute("aria-label", "Conversaciones del proyecto");
+
+    threadSelectEl = document.createElement("select");
+    threadSelectEl.id = "chat-thread-select";
+    threadSelectEl.className = "chat-thread-select";
+    threadSelectEl.setAttribute("aria-label", "Seleccionar conversación");
+    threadSelectEl.addEventListener(
+      "change",
+      () => {
+        if (destroyed) return;
+        closeInlineRename(false);
+        onSelectThread?.(threadSelectEl.value);
+      },
+      listenOpts
+    );
+
+    renameWrapEl = document.createElement("div");
+    renameWrapEl.className = "chat-thread-rename-wrap";
+    renameWrapEl.hidden = true;
+
+    renameInputEl = document.createElement("input");
+    renameInputEl.id = "chat-thread-rename-input";
+    renameInputEl.type = "text";
+    renameInputEl.className = "chat-thread-rename-input";
+    renameInputEl.maxLength = 48;
+    renameInputEl.setAttribute("maxlength", "48");
+    renameInputEl.setAttribute("aria-label", "Renombrar conversación");
+    renameInputEl.placeholder = "Nombre (vacío = automático)";
+    renameInputEl.addEventListener(
+      "keydown",
+      (event) => {
+        if (destroyed) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          confirmInlineRename();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          closeInlineRename(true);
+        }
+      },
+      listenOpts
+    );
+
+    renameConfirmBtn = document.createElement("button");
+    renameConfirmBtn.id = "btn-chat-rename-confirm";
+    renameConfirmBtn.type = "button";
+    renameConfirmBtn.className = "btn btn-xs chat-thread-btn chat-thread-rename-confirm-btn";
+    renameConfirmBtn.title = "Guardar nombre";
+    renameConfirmBtn.setAttribute("aria-label", "Guardar nombre");
+    renameConfirmBtn.innerHTML = icon("check");
+    renameConfirmBtn.addEventListener(
+      "click",
+      () => {
+        if (destroyed) return;
+        confirmInlineRename();
+      },
+      listenOpts
+    );
+
+    renameCancelBtn = document.createElement("button");
+    renameCancelBtn.id = "btn-chat-rename-cancel";
+    renameCancelBtn.type = "button";
+    renameCancelBtn.className = "btn btn-xs chat-thread-btn chat-thread-rename-cancel-btn";
+    renameCancelBtn.title = "Cancelar renombrado";
+    renameCancelBtn.setAttribute("aria-label", "Cancelar renombrado");
+    renameCancelBtn.innerHTML = icon("x");
+    renameCancelBtn.addEventListener(
+      "click",
+      () => {
+        if (destroyed) return;
+        closeInlineRename(true);
+      },
+      listenOpts
+    );
+
+    renameWrapEl.appendChild(renameInputEl);
+    renameWrapEl.appendChild(renameConfirmBtn);
+    renameWrapEl.appendChild(renameCancelBtn);
+
+    actionsWrapEl = document.createElement("div");
+    actionsWrapEl.className = "chat-threads-actions";
+
+    renameThreadBtn = document.createElement("button");
+    renameThreadBtn.id = "btn-chat-rename-thread";
+    renameThreadBtn.type = "button";
+    renameThreadBtn.className = "btn btn-xs chat-thread-btn chat-thread-rename-btn";
+    renameThreadBtn.title = "Renombrar conversación";
+    renameThreadBtn.setAttribute("aria-label", "Renombrar conversación");
+    renameThreadBtn.innerHTML = icon("edit");
+    renameThreadBtn.addEventListener(
+      "click",
+      () => {
+        if (destroyed) return;
+        openInlineRename();
+      },
+      listenOpts
+    );
+
+    newThreadBtn = document.createElement("button");
+    newThreadBtn.id = "btn-chat-new-thread";
+    newThreadBtn.type = "button";
+    newThreadBtn.className = "btn btn-xs chat-thread-btn chat-thread-new-btn";
+    newThreadBtn.title = "Nuevo chat";
+    newThreadBtn.setAttribute("aria-label", "Nuevo chat");
+    newThreadBtn.innerHTML = `${icon("plus")}<span>Nuevo</span>`;
+    newThreadBtn.addEventListener(
+      "click",
+      () => {
+        if (destroyed) return;
+        closeInlineRename(false);
+        onCreateThread?.();
+      },
+      listenOpts
+    );
+
+    deleteThreadBtn = document.createElement("button");
+    deleteThreadBtn.id = "btn-chat-delete-thread";
+    deleteThreadBtn.type = "button";
+    deleteThreadBtn.className = "btn btn-xs chat-thread-btn chat-thread-delete-btn";
+    deleteThreadBtn.title = "Eliminar conversación";
+    deleteThreadBtn.setAttribute("aria-label", "Eliminar conversación");
+    deleteThreadBtn.innerHTML = icon("trash");
+    deleteThreadBtn.addEventListener(
+      "click",
+      () => {
+        if (destroyed) return;
+        closeInlineRename(false);
+        onDeleteThread?.();
+      },
+      listenOpts
+    );
+
+    actionsWrapEl.appendChild(renameThreadBtn);
+    actionsWrapEl.appendChild(newThreadBtn);
+    actionsWrapEl.appendChild(deleteThreadBtn);
+    threadsBarEl.appendChild(threadSelectEl);
+    threadsBarEl.appendChild(renameWrapEl);
+    threadsBarEl.appendChild(actionsWrapEl);
+
+    if (typeof parent.insertBefore === "function") {
+      parent.insertBefore(threadsBarEl, anchor);
+    } else if (typeof parent.appendChild === "function") {
+      parent.appendChild(threadsBarEl);
+    }
+  }
+
+  function renderThreadsBar(threads = [], activeThreadId = "") {
+    if (!threadsBarEl || !threadSelectEl) return;
+    const list = Array.isArray(threads) ? threads : [];
+    if (isRenamingThread && activeThreadId && activeThreadId !== lastRenderedActiveThreadId) {
+      closeInlineRename(false);
+    }
+    lastRenderedThreads = list;
+    lastRenderedActiveThreadId = activeThreadId;
+    threadSelectEl.innerHTML = "";
+    for (const thread of list) {
+      const opt = document.createElement("option");
+      opt.value = thread.id;
+      opt.textContent = thread.title || "Nueva conversación";
+      threadSelectEl.appendChild(opt);
+    }
+    if (activeThreadId) {
+      threadSelectEl.value = activeThreadId;
+    }
+    if (deleteThreadBtn) {
+      const actionLabel = list.length > 1 ? "Eliminar conversación" : "Limpiar conversación";
+      deleteThreadBtn.title = actionLabel;
+      deleteThreadBtn.setAttribute("aria-label", actionLabel);
+    }
+  }
+
+  mountThreadsBar();
 
   function scheduleTransientReset(fn, delayMs) {
     if (destroyed) return;
@@ -589,6 +823,7 @@ export function createChatMessageView({
   return {
     appendConversationTurnToDom,
     renderConversation,
+    renderThreadsBar,
     updateLastAssistantMessage,
     appendErrorBanner,
     scrollToBottom,
@@ -602,6 +837,20 @@ export function createChatMessageView({
     destroy() {
       destroyed = true;
       clearTransientTimers();
+      threadsBarEl?.remove?.();
+      threadsBarEl = null;
+      threadSelectEl = null;
+      actionsWrapEl = null;
+      renameWrapEl = null;
+      renameInputEl = null;
+      renameConfirmBtn = null;
+      renameCancelBtn = null;
+      renameThreadBtn = null;
+      newThreadBtn = null;
+      deleteThreadBtn = null;
+      isRenamingThread = false;
+      lastRenderedThreads = [];
+      lastRenderedActiveThreadId = "";
     }
   };
 }

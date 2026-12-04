@@ -4,45 +4,140 @@
  */
 
 import { normalizePath } from "../storage/workspaceDb.js";
-import { getFileExtension, escapeHtmlText, escapeJsonForInlineScript, PYTHON_EXTENSIONS } from "./previewUtils.js";
+import {
+  getFileExtension,
+  escapeHtmlText,
+  escapeJsonForInlineScript,
+  isIgnoredPreviewPath,
+  PYTHON_EXTENSIONS
+} from "./previewUtils.js";
+import { isSensitivePreviewAssetPath } from "./html/assetResolver.js";
 
-const TEXT_OR_DATA_EXTENSIONS = new Set([
-  "json", "txt", "csv", "tsv", "sql", "xml", "yaml", "yml", "md"
+export const PYTHON_FS_SAFE_EXTENSIONS = new Set([
+  "py", "pyw", "txt", "csv", "json", "tsv", "md", "ini", "cfg", "yaml", "yml", "sql", "xml"
 ]);
+
+export const MAX_PYTHON_FS_FILES = 40;
+export const MAX_PYTHON_FS_FILE_BYTES = 256 * 1024; // 256 KB por archivo
+export const MAX_PYTHON_FS_TOTAL_BYTES = 2 * 1024 * 1024; // 2 MB total
+
+function getUtf8ByteLength(text) {
+  const str = String(text || "");
+  if (typeof TextEncoder === "function") {
+    return new TextEncoder().encode(str).length;
+  }
+  return str.length;
+}
+
+/**
+ * Recolecta archivos de texto seguros del proyecto para montarlos en el sistema de archivos
+ * virtual de Pyodide, excluyendo rutas sensibles, binarios y respetando límites de tamaño/cantidad.
+ */
+export function collectPythonProjectFiles(projectFiles = [], entryPath = "", baseFolder = "", limits = {}) {
+  if (!Array.isArray(projectFiles) || projectFiles.length === 0) {
+    return { modules: [], modPrefixes: [], totalBytes: 0 };
+  }
+  const maxFiles = Number.isFinite(limits.maxFiles) ? Math.max(0, limits.maxFiles) : MAX_PYTHON_FS_FILES;
+  const maxFileBytes = Number.isFinite(limits.maxFileBytes) ? Math.max(0, limits.maxFileBytes) : MAX_PYTHON_FS_FILE_BYTES;
+  const maxTotalBytes = Number.isFinite(limits.maxTotalBytes) ? Math.max(0, limits.maxTotalBytes) : MAX_PYTHON_FS_TOTAL_BYTES;
+
+  const cleanEntryPath = normalizePath(entryPath || "");
+  const cleanBaseFolder = typeof baseFolder === "string" ? normalizePath(baseFolder) : "";
+  const prefix = cleanBaseFolder ? `${cleanBaseFolder}/` : "";
+
+  const seenPaths = new Set();
+  const sameFolderPy = [];
+  const sameFolderData = [];
+  const otherPy = [];
+  const otherData = [];
+
+  for (const candidate of projectFiles) {
+    if (!candidate || typeof candidate !== "object" || !candidate.path || candidate.isFolder) continue;
+    if (candidate.isBinary === true) continue;
+    if (candidate.contentLoaded === false || candidate.isLoaded === false) continue;
+    if (typeof candidate.content !== "string") continue;
+
+    const cleanPath = normalizePath(candidate.path);
+    if (!cleanPath || cleanPath.startsWith("..") || cleanPath === cleanEntryPath) continue;
+    if (seenPaths.has(cleanPath)) continue;
+    if (isIgnoredPreviewPath(cleanPath)) continue;
+    if (isSensitivePreviewAssetPath(cleanPath)) continue;
+
+    const ext = getFileExtension(cleanPath);
+    if (!PYTHON_FS_SAFE_EXTENSIONS.has(ext)) continue;
+
+    seenPaths.add(cleanPath);
+    const isPy = PYTHON_EXTENSIONS.has(ext);
+    const inSameFolder = !prefix || cleanPath.startsWith(prefix);
+    const entry = { cleanPath, isPy, inSameFolder, content: candidate.content };
+
+    if (inSameFolder) {
+      if (isPy) sameFolderPy.push(entry);
+      else sameFolderData.push(entry);
+    } else if (isPy) {
+      otherPy.push(entry);
+    } else {
+      otherData.push(entry);
+    }
+  }
+
+  const prioritized = [...sameFolderPy, ...sameFolderData, ...otherPy, ...otherData];
+  const modules = [];
+  const modPrefixes = new Set();
+  let totalBytes = 0;
+
+  for (const item of prioritized) {
+    if (modules.length >= maxFiles) break;
+    const bytes = getUtf8ByteLength(item.content);
+    if (bytes > maxFileBytes) continue;
+    if (totalBytes + bytes > maxTotalBytes) continue;
+
+    const relPath = prefix && item.cleanPath.startsWith(prefix)
+      ? item.cleanPath.slice(prefix.length)
+      : item.cleanPath;
+    if (!relPath || relPath.startsWith("..")) continue;
+
+    totalBytes += bytes;
+    const modRecord = { path: relPath, content: item.content };
+    if (item.cleanPath !== relPath) {
+      modRecord.projectPath = item.cleanPath;
+    }
+    modules.push(modRecord);
+
+    if (item.isPy) {
+      const topMod = relPath.split("/")[0].replace(/\.(py|pyw)$/i, "");
+      if (topMod) modPrefixes.add(topMod);
+    }
+  }
+
+  return { modules, modPrefixes: [...modPrefixes], totalBytes };
+}
 
 export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseFolder = "", options = {}) {
   const bridgeNonce = typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "";
   const serializedBridgeNonce = JSON.stringify(bridgeNonce);
-  const pyPath = String(pyFile?.path || "main.py");
-  const pyShortName = String(pyFile?.shortName || pyPath.split("/").pop() || "main.py");
-  const pyCode = String(pyFile?.content || "");
-  const cleanBaseFolder = normalizePath(baseFolder);
-  const prefix = cleanBaseFolder ? `${cleanBaseFolder}/` : "";
-  const modules = [];
-  const modPrefixes = new Set();
-
-  for (const candidate of sameFolderFiles) {
-    if (!candidate || !candidate.path) continue;
-    const ext = getFileExtension(candidate.path);
-    const isPy = PYTHON_EXTENSIONS.has(ext);
-    const isData = TEXT_OR_DATA_EXTENSIONS.has(ext);
-    if (!isPy && !isData) continue;
-    const cleanPath = normalizePath(candidate.path);
-    if (cleanPath === normalizePath(pyPath)) continue;
-    const relPath = prefix && cleanPath.startsWith(prefix) ? cleanPath.slice(prefix.length) : cleanPath;
-    if (relPath && !relPath.startsWith("..")) {
-      modules.push({ path: relPath, content: candidate.content });
-      if (isPy) {
-        const topMod = relPath.split("/")[0].replace(/\.(py|pyw)$/i, "");
-        if (topMod) modPrefixes.add(topMod);
-      }
-    }
-  }
+  const isLegacyString = typeof pyFile === "string";
+  const pyPath = isLegacyString
+    ? String(typeof sameFolderFiles === "string" && sameFolderFiles ? sameFolderFiles : "main.py")
+    : String(pyFile?.path || "main.py");
+  const pyShortName = isLegacyString
+    ? pyPath.split("/").pop() || "main.py"
+    : String(pyFile?.shortName || pyPath.split("/").pop() || "main.py");
+  const pyCode = isLegacyString ? pyFile : String(pyFile?.content || "");
+  const cleanBaseFolder = typeof baseFolder === "string" ? normalizePath(baseFolder) : "";
+  const candidateFiles = Array.isArray(sameFolderFiles) ? sameFolderFiles : [];
+  const { modules, modPrefixes } = collectPythonProjectFiles(candidateFiles, pyPath, cleanBaseFolder, options?.fsLimits);
 
   const pythonBootstrap = [
-    "import builtins, gc, json, random, sys, time, traceback",
-    "if '.' not in sys.path:",
-    "    sys.path.insert(0, '.')",
+    "import builtins, gc, json, os, random, sys, time, traceback",
+    "_studio_root = '/workspace'",
+    "_studio_base = str(globals().get('__studio_base_folder', '') or '').strip('/')",
+    "_studio_cwd = os.path.join(_studio_root, _studio_base) if _studio_base else _studio_root",
+    "if os.path.isdir(_studio_cwd):",
+    "    os.chdir(_studio_cwd)",
+    "for _p in (_studio_root, _studio_cwd, '.'):",
+    "    if _p and _p not in sys.path:",
+    "        sys.path.insert(0, _p)",
     "class _StudioPauseForInput(BaseException):",
     "    def __init__(self, prompt_text):",
     "        self.prompt_text = prompt_text",
@@ -118,9 +213,10 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
   const payloadJson = escapeJsonForInlineScript({
     entryName: pyShortName,
     entryPath: pyPath,
+    baseFolder: cleanBaseFolder,
     code: pyCode,
     modules,
-    modPrefixes: [...modPrefixes],
+    modPrefixes,
     bootstrap: pythonBootstrap
   });
 
@@ -309,31 +405,47 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       }
       return loading;
     }
-    function ensureParentDirs(FS, filePath) {
-      var parts = filePath.split("/");
+    var WORKSPACE_ROOT = "/workspace";
+    function ensureDir(FS, dirPath) {
+      if (!dirPath || dirPath === "/") return;
+      if (typeof FS.mkdirTree === "function") {
+        try { FS.mkdirTree(dirPath); return; } catch (_) {}
+      }
+      var isAbs = dirPath.charAt(0) === "/";
+      var parts = dirPath.split("/").filter(Boolean);
       var current = "";
-      for (var i = 0; i < parts.length - 1; i += 1) {
-        current = current ? current + "/" + parts[i] : parts[i];
+      for (var i = 0; i < parts.length; i += 1) {
+        current = current ? current + "/" + parts[i] : (isAbs ? "/" + parts[i] : parts[i]);
         try { FS.mkdir(current); } catch (_) {}
       }
     }
+    function ensureParentDirs(FS, filePath) {
+      var idx = filePath.lastIndexOf("/");
+      if (idx > 0) {
+        ensureDir(FS, filePath.slice(0, idx));
+      }
+    }
     function writeFiles(py, job) {
+      ensureDir(py.FS, WORKSPACE_ROOT);
+      var baseFolder = typeof job.baseFolder === "string" ? job.baseFolder.replace(/^\\/+|\\/+$/g, "") : "";
+      var workDir = baseFolder ? WORKSPACE_ROOT + "/" + baseFolder : WORKSPACE_ROOT;
+      ensureDir(py.FS, workDir);
       var entrySource = typeof job.entryCode === "string" ? job.entryCode : job.code;
       if (typeof entrySource === "string") {
-        if (job.entryName) {
-          ensureParentDirs(py.FS, job.entryName);
-          try { py.FS.writeFile(job.entryName, entrySource, { encoding: "utf8" }); } catch (_) {}
-        }
-        if (job.entryPath && job.entryPath !== job.entryName) {
-          ensureParentDirs(py.FS, job.entryPath);
-          try { py.FS.writeFile(job.entryPath, entrySource, { encoding: "utf8" }); } catch (_) {}
-        }
+        var entryRelPath = job.entryPath ? String(job.entryPath).replace(/^\\/+/, "") : (job.entryName || "main.py");
+        var entryAbsPath = WORKSPACE_ROOT + "/" + entryRelPath;
+        ensureParentDirs(py.FS, entryAbsPath);
+        try { py.FS.writeFile(entryAbsPath, entrySource, { encoding: "utf8" }); } catch (_) {}
       }
       var mods = Array.isArray(job.modules) ? job.modules : [];
       for (var i = 0; i < mods.length; i += 1) {
         var mod = mods[i];
-        ensureParentDirs(py.FS, mod.path);
-        try { py.FS.writeFile(mod.path, mod.content, { encoding: "utf8" }); } catch (_) {}
+        if (!mod || typeof mod.content !== "string") continue;
+        var rel = String(mod.projectPath || mod.path || "").replace(/^\\/+/, "");
+        if (!rel || rel.indexOf("..") !== -1) continue;
+        var absPath = WORKSPACE_ROOT + "/" + rel;
+        ensureParentDirs(py.FS, absPath);
+        try { py.FS.writeFile(absPath, mod.content, { encoding: "utf8" }); } catch (_) {}
       }
       filesWritten = true;
     }
@@ -357,12 +469,19 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
           send({ type: "status", text: "running" });
           if (!filesWritten && Array.isArray(job.modules)) writeFiles(pyEval, job);
           if (job.entryName) pyEval.globals.set("__studio_entry_name", String(job.entryName));
+          pyEval.globals.set("__studio_base_folder", String(job.baseFolder || ""));
           pyEval.globals.set("__studio_exec_limit_sec", isMainThread ? MAIN_THREAD_LIMIT_SEC : 0);
           pyEval.globals.set("__studio_eval_code", String(job.code || ""));
           var evalScript = [
-            "import builtins, json, sys, time, traceback",
-            "if '.' not in sys.path:",
-            "    sys.path.insert(0, '.')",
+            "import builtins, json, os, sys, time, traceback",
+            "_studio_root = '/workspace'",
+            "_studio_base = str(globals().get('__studio_base_folder', '') or '').strip('/')",
+            "_studio_cwd = os.path.join(_studio_root, _studio_base) if _studio_base else _studio_root",
+            "if os.path.isdir(_studio_cwd):",
+            "    os.chdir(_studio_cwd)",
+            "for _p in (_studio_root, _studio_cwd, '.'):",
+            "    if _p and _p not in sys.path:",
+            "        sys.path.insert(0, _p)",
             "if '_studio_repl_ns' not in globals() or not isinstance(globals().get('_studio_repl_ns'), dict):",
             "    _studio_repl_ns = {'__name__': '__main__', '__file__': globals().get('__studio_entry_name', '<repl>')}",
             "if '__studio_input' not in globals():",
@@ -433,6 +552,7 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
         }
         py.globals.set("__studio_entry_name", job.entryName);
         py.globals.set("__studio_entry_code", job.code);
+        py.globals.set("__studio_base_folder", String(job.baseFolder || ""));
         py.globals.set("__studio_seed", job.seed);
         py.globals.set("__studio_inputs_json", JSON.stringify(job.inputs));
         py.globals.set("__studio_mod_prefixes_json", JSON.stringify(job.modPrefixes));
@@ -707,6 +827,7 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
           entryCode: payload.code,
           entryName: payload.entryName,
           entryPath: payload.entryPath,
+          baseFolder: payload.baseFolder,
           modules: payload.modules
         });
       }
@@ -847,6 +968,7 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
           type: "run",
           entryName: payload.entryName,
           entryPath: payload.entryPath,
+          baseFolder: payload.baseFolder,
           code: payload.code,
           modules: payload.modules,
           modPrefixes: payload.modPrefixes,
@@ -958,3 +1080,5 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
 </body>
 </html>`;
 }
+
+export const buildPythonPreviewHtml = buildStandalonePythonPreview;

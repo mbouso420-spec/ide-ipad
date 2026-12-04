@@ -39,6 +39,7 @@ export function buildMarkdownPreview(mdFile, assetMap = null) {
       --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
       padding: 28px 24px 48px;
@@ -52,11 +53,68 @@ export function buildMarkdownPreview(mdFile, assetMap = null) {
       max-width: 760px;
       margin: 0 auto;
     }
+    .md-toc {
+      margin: 0 0 1.4em;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--card);
+      overflow: hidden;
+    }
+    .md-toc details {
+      margin: 0;
+    }
+    .md-toc summary {
+      cursor: pointer;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      user-select: none;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .md-toc summary::-webkit-details-marker { display: none; }
+    .md-toc summary::before {
+      content: "▸";
+      color: var(--accent);
+      font-size: 12px;
+      transition: transform 140ms ease;
+    }
+    .md-toc details[open] summary::before {
+      transform: rotate(90deg);
+    }
+    .md-toc-list {
+      margin: 0;
+      padding: 6px 14px 12px 20px;
+      border-top: 1px solid var(--border);
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 13.5px;
+    }
+    .md-toc-item { margin: 0; }
+    .md-toc-item a {
+      text-decoration: none;
+      color: var(--ink-2);
+    }
+    .md-toc-item a:hover {
+      color: var(--accent);
+      text-decoration: underline;
+    }
+    .md-toc-level-2 { padding-left: 12px; }
+    .md-toc-level-3 { padding-left: 24px; }
+    .md-toc-level-4 { padding-left: 36px; }
+    .md-toc-level-5 { padding-left: 48px; }
+    .md-toc-level-6 { padding-left: 60px; }
     h1, h2, h3, h4, h5, h6 {
       color: var(--ink);
       margin: 1.4em 0 0.55em;
       line-height: 1.3;
       overflow-wrap: break-word;
+      scroll-margin-top: 16px;
     }
     h1 { font-size: 1.75rem; border-bottom: 1px solid var(--border); padding-bottom: 0.35em; margin-top: 0; }
     h2 { font-size: 1.35rem; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }
@@ -64,6 +122,27 @@ export function buildMarkdownPreview(mdFile, assetMap = null) {
     p, ul, ol, blockquote, pre, table { margin: 0 0 1em; }
     ul, ol { padding-left: 1.5em; }
     li + li { margin-top: 0.28em; }
+    .md-task-list {
+      list-style: none;
+      padding-left: 0.25em;
+    }
+    .md-task-item {
+      list-style: none;
+    }
+    .md-task-label {
+      display: inline-flex;
+      align-items: flex-start;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .md-task-checkbox {
+      margin-top: 0.3em;
+      width: 15px;
+      height: 15px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
     a { color: var(--accent); text-underline-offset: 0.18em; }
     code {
       font-family: var(--font-mono);
@@ -72,6 +151,36 @@ export function buildMarkdownPreview(mdFile, assetMap = null) {
       border-radius: 5px;
       background: var(--card);
       color: var(--ink);
+    }
+    .md-code-block {
+      margin: 0 0 1em;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--code-bg);
+      overflow: hidden;
+    }
+    .md-code-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+      user-select: none;
+    }
+    .md-code-lang {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .md-code-block pre {
+      margin: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
     }
     pre {
       padding: 14px 16px;
@@ -231,26 +340,108 @@ export function splitMarkdownCodeFences(rawMd, options = {}) {
   return blocks;
 }
 
-export function renderMarkdownDocumentHtml(rawMd, options = {}) {
-  const blocks = splitMarkdownCodeFences(rawMd);
-
-  return blocks
-    .map((b) => {
-      if (b.type === "code") {
-        return `<pre><code>${escapeHtml(b.code)}</code></pre>`;
-      }
-      return b.text.trim() ? renderMarkdownProseBlock(b.text, options) : "";
-    })
-    .filter(Boolean)
-    .join("\n");
+function stripMarkdownForText(raw) {
+  return String(raw || "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(\*\*|__|\*|_|~~)/g, "")
+    .trim();
 }
 
-function renderMarkdownProseBlock(text, options = {}) {
+function createUniqueSlugger() {
+  const used = new Set();
+  return function nextSlug(rawHeadingText) {
+    const plain = stripMarkdownForText(rawHeadingText);
+    const normalized =
+      typeof plain.normalize === "function"
+        ? plain.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        : plain;
+    const base =
+      normalized
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "seccion";
+    if (!used.has(base)) {
+      used.add(base);
+      return base;
+    }
+    let idx = 2;
+    while (used.has(`${base}-${idx}`)) {
+      idx += 1;
+    }
+    const unique = `${base}-${idx}`;
+    used.add(unique);
+    return unique;
+  };
+}
+
+function countMarkdownHeadings(blocks) {
+  let count = 0;
+  for (const b of blocks) {
+    if (b.type !== "prose" || !b.text) continue;
+    const lines = b.text.replace(/\r\n/g, "\n").split("\n");
+    for (const line of lines) {
+      if (/^#{1,6}\s+.+$/.test(line.trim())) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
+function renderMarkdownTocNav(headings) {
+  if (!Array.isArray(headings) || headings.length < 2) return "";
+  const items = headings
+    .map(
+      (h) =>
+        `<li class="md-toc-item md-toc-level-${h.level}"><a href="#${h.slug}">${escapeHtml(h.label)}</a></li>`
+    )
+    .join("");
+  return `<nav class="md-toc" aria-label="Índice de contenidos"><details><summary>Contenido (${headings.length} secciones)</summary><ol class="md-toc-list">${items}</ol></details></nav>`;
+}
+
+export function renderMarkdownDocumentHtml(rawMd, options = {}) {
+  const blocks = splitMarkdownCodeFences(rawMd);
+  const totalHeadings = countMarkdownHeadings(blocks);
+  const hasAnchorLinks = /\]\(#[a-zA-Z0-9_-]+\)/.test(String(rawMd || ""));
+  const shouldAddHeadingIds =
+    options?.headingIds === true ||
+    (options?.headingIds !== false && (totalHeadings >= 2 || hasAnchorLinks));
+  const headingState = {
+    shouldAddHeadingIds,
+    nextSlug: createUniqueSlugger(),
+    headings: []
+  };
+
+  const renderedBlocks = blocks
+    .map((b) => {
+      if (b.type === "code") {
+        const rawLang = String(b.lang || "").trim();
+        const safeLang = rawLang ? escapeHtml(rawLang) : "";
+        const safeLangClass = rawLang.replace(/[^a-z0-9_-]/gi, "");
+        const langAttr = safeLangClass ? ` class="language-${safeLangClass}"` : "";
+        const headerLabel = safeLang || "texto";
+        return `<div class="md-code-block"><div class="md-code-header"><span class="md-code-lang">${headerLabel}</span></div><pre><code${langAttr}>${escapeHtml(b.code)}</code></pre></div>`;
+      }
+      return b.text.trim() ? renderMarkdownProseBlock(b.text, options, headingState) : "";
+    })
+    .filter(Boolean);
+
+  if (options?.includeToc !== false && headingState.headings.length >= 2) {
+    renderedBlocks.unshift(renderMarkdownTocNav(headingState.headings));
+  }
+
+  return renderedBlocks.join("\n");
+}
+
+function renderMarkdownProseBlock(text, options = {}, headingState = null) {
   const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
   const out = [];
   let para = [];
   let listTag = null;
   let listItems = [];
+  let listHasTasks = false;
   let tableRows = [];
 
   const flushPara = () => {
@@ -261,9 +452,11 @@ function renderMarkdownProseBlock(text, options = {}) {
   };
   const flushList = () => {
     if (listTag && listItems.length > 0) {
-      out.push(`<${listTag}>${listItems.join("")}</${listTag}>`);
+      const listClass = listTag === "ul" && listHasTasks ? ' class="md-task-list"' : "";
+      out.push(`<${listTag}${listClass}>${listItems.join("")}</${listTag}>`);
       listTag = null;
       listItems = [];
+      listHasTasks = false;
     }
   };
   const flushTable = () => {
@@ -315,7 +508,18 @@ function renderMarkdownProseBlock(text, options = {}) {
       flushPara();
       flushList();
       const lvl = hMatch[1].length;
-      out.push(`<h${lvl}>${formatMdInline(hMatch[2], options)}</h${lvl}>`);
+      const rawHeading = hMatch[2];
+      if (headingState?.shouldAddHeadingIds) {
+        const slug = headingState.nextSlug(rawHeading);
+        headingState.headings.push({
+          level: lvl,
+          slug,
+          label: stripMarkdownForText(rawHeading) || rawHeading
+        });
+        out.push(`<h${lvl} id="${slug}">${formatMdInline(rawHeading, options)}</h${lvl}>`);
+      } else {
+        out.push(`<h${lvl}>${formatMdInline(rawHeading, options)}</h${lvl}>`);
+      }
       continue;
     }
 
@@ -332,7 +536,16 @@ function renderMarkdownProseBlock(text, options = {}) {
       flushPara();
       if (listTag && listTag !== "ul") flushList();
       listTag = "ul";
-      listItems.push(`<li>${formatMdInline(ulMatch[1], options)}</li>`);
+      const taskMatch = ulMatch[1].match(/^\[([ xX])\]\s+(.+)$/);
+      if (taskMatch) {
+        listHasTasks = true;
+        const checkedAttr = taskMatch[1].toLowerCase() === "x" ? " checked" : "";
+        listItems.push(
+          `<li class="md-task-item"><label class="md-task-label"><input type="checkbox" class="md-task-checkbox"${checkedAttr}><span>${formatMdInline(taskMatch[2], options)}</span></label></li>`
+        );
+      } else {
+        listItems.push(`<li>${formatMdInline(ulMatch[1], options)}</li>`);
+      }
       continue;
     }
 

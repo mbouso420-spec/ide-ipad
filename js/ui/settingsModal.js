@@ -42,8 +42,52 @@ import {
   fetchLiveFreeModels
 } from "../ai/providers.js";
 
+export const APP_VERSION = "1.5.1";
+const SW_SHELL_CACHE_PREFIX = "studio-ide-shell-";
 const MAX_VAULT_FILE_BYTES = 1024 * 1024;
 const QUOTA_TICK_INTERVAL_MS = 1000;
+
+/**
+ * Detecta la versión activa de caché del Service Worker (`studio-ide-shell-v*`)
+ * consultando `caches.keys()` de forma segura y devuelve el texto formateado.
+ * @param {{ keys?: () => Promise<string[]> } | null | undefined} [cachesApi]
+ * @returns {Promise<{ version: string, swCacheVersion: string | null, label: string }>}
+ */
+export async function resolveInstalledAppVersionInfo(
+  cachesApi = typeof caches !== "undefined" ? caches : null
+) {
+  let swCacheVersion = null;
+  if (cachesApi && typeof cachesApi.keys === "function") {
+    try {
+      const keys = await cachesApi.keys();
+      if (Array.isArray(keys)) {
+        const candidates = [];
+        for (const rawKey of keys) {
+          if (typeof rawKey !== "string") continue;
+          const lower = rawKey.toLowerCase();
+          if (!lower.startsWith(SW_SHELL_CACHE_PREFIX)) continue;
+          const suffix = rawKey.slice(SW_SHELL_CACHE_PREFIX.length).trim();
+          if (!suffix || !/^v\d/i.test(suffix)) continue;
+          const numMatch = suffix.match(/^v(\d+)/i);
+          candidates.push({
+            version: suffix,
+            numeric: numMatch ? Number(numMatch[1]) : -1
+          });
+        }
+        if (candidates.length > 0) {
+          candidates.sort((a, b) => b.numeric - a.numeric);
+          swCacheVersion = candidates[0].version;
+        }
+      }
+    } catch {
+      swCacheVersion = null;
+    }
+  }
+  const label = swCacheVersion
+    ? `Studio IDE v${APP_VERSION} · Caché SW ${swCacheVersion}`
+    : `Studio IDE v${APP_VERSION}`;
+  return { version: APP_VERSION, swCacheVersion, label };
+}
 
 export const QUOTA_SIMULATION_PRESETS = Object.freeze([
   Object.freeze({ id: "mixed", label: "Mixto (4 estados)" }),
@@ -603,6 +647,7 @@ export function initSettingsModal({
     }
     syncControlsWithState();
     refreshStorageInfo();
+    refreshAppVersionInfo();
     if (shortcutsFilter) shortcutsFilter.value = "";
     renderShortcutsList("");
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
@@ -1096,6 +1141,47 @@ export function initSettingsModal({
     refreshTokensMeter();
   }
 
+  function ensureAppVersionBadgeEl() {
+    if (typeof document === "undefined") return null;
+    let badge = document.getElementById("pwa-app-version");
+    if (badge) return badge;
+    const pwaBlock =
+      pwaUpdateStatusEl?.parentElement ||
+      btnPwaCheckUpdate?.closest?.(".setting-info-block") ||
+      btnPwaCheckUpdate?.parentElement?.parentElement ||
+      document.getElementById("settings-panel-storage");
+    if (!pwaBlock) return null;
+    badge = document.createElement("p");
+    badge.id = "pwa-app-version";
+    badge.className = "setting-info-desc code-font pwa-version-badge";
+    badge.setAttribute("data-app-version", APP_VERSION);
+    badge.textContent = `Studio IDE v${APP_VERSION}`;
+    if (
+      pwaUpdateStatusEl &&
+      pwaUpdateStatusEl.parentElement === pwaBlock &&
+      typeof pwaBlock.insertBefore === "function"
+    ) {
+      pwaBlock.insertBefore(badge, pwaUpdateStatusEl);
+    } else {
+      pwaBlock.appendChild(badge);
+    }
+    return badge;
+  }
+
+  async function refreshAppVersionInfo() {
+    const badge = ensureAppVersionBadgeEl();
+    if (!badge) return null;
+    const info = await resolveInstalledAppVersionInfo();
+    badge.textContent = info.label;
+    badge.setAttribute("data-app-version", info.version);
+    if (info.swCacheVersion) {
+      badge.setAttribute("data-sw-cache", info.swCacheVersion);
+    } else {
+      badge.removeAttribute?.("data-sw-cache");
+    }
+    return info;
+  }
+
   async function refreshStorageInfo() {
     if (!quotaTextEl) return;
     try {
@@ -1323,6 +1409,7 @@ export function initSettingsModal({
             ? "gh-status-msg is-ok"
             : "gh-status-msg";
       }
+      refreshAppVersionInfo();
     } finally {
       btnPwaCheckUpdate.disabled = false;
     }
@@ -1490,10 +1577,13 @@ export function initSettingsModal({
     renderThemeSwatchGrid(normalizeThemeId(readStoredValue(THEME_STORAGE_KEY, "default") || "default"));
   }
 
+  refreshAppVersionInfo();
+
   return {
     open,
     close,
     syncControls: syncControlsWithState,
+    refreshAppVersionInfo,
     destroy() {
       resetSessionUiState();
       verifyFeedbackByProvider.clear();

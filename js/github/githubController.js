@@ -7,6 +7,7 @@ import {
   downloadRepoFiles,
   fetchBranchHeadSha,
   fetchCommitDetail,
+  fetchFileContentAtRef,
   fetchGithubUser,
   fetchRepoCommits,
   fetchRepoTreeIndex,
@@ -32,7 +33,9 @@ import {
   hydrateLazyGithubProject,
   makeGithubProjectId,
   markProjectSynced,
-  migrateGithubProjectBranch
+  migrateGithubProjectBranch,
+  normalizePath,
+  upsertEntry
 } from "../storage/workspaceDb.js";
 import { classifyRemotePullChanges, buildRemotePullPlan } from "./githubMerge.js";
 import { initGithubHistoryPanel } from "./githubHistoryPanel.js";
@@ -60,6 +63,7 @@ export function initGithubController({
   onOpenDiff,
   onOpenMultiDiff,
   onDiscardLocalChange,
+  onRestoreHistoryFile,
   onRequestConfirm
 }) {
   const openDialogBtn = document.getElementById("btn-open-github");
@@ -241,11 +245,150 @@ export function initGithubController({
     onRefreshSyncPanel: () => refreshSyncPanel()
   });
 
+  async function handleDiffCommitFile({ commit, file }) {
+    const project = getActiveProject();
+    if (!project || project.kind !== "github" || !project.github) return;
+    const sha = String(commit?.sha || "").trim();
+    const shortSha = String(commit?.shortSha || sha.slice(0, 7));
+    const filePath = String(file?.filename || "").trim();
+    if (!sha || !filePath) return;
+
+    const token = getGithubToken();
+    await onFlushPendingSaves?.();
+    if (destroyed || getActiveProject()?.id !== project.id) return;
+
+    setStatus(historyStatusEl, `Cargando "${filePath}" (${shortSha})…`, "neutral");
+    const remoteFile = await fetchFileContentAtRef({
+      token,
+      owner: project.github.owner,
+      repo: project.github.repo,
+      path: filePath,
+      ref: sha
+    });
+    if (destroyed || getActiveProject()?.id !== project.id) return;
+
+    const localEntries = await getProjectEntries(project.id);
+    if (destroyed || getActiveProject()?.id !== project.id) return;
+    const targetNorm = normalizePath(remoteFile.path);
+    const localEntry =
+      localEntries.find((e) => !e.isFolder && !e.deleted && normalizePath(e.path) === targetNorm) || null;
+
+    let localContent = localEntry ? localEntry.content ?? "" : "";
+    let localIsBinary = Boolean(localEntry?.isBinary);
+
+    if (localEntry && !localIsBinary && localEntry.contentLoaded === false && localEntry.blobSha) {
+      try {
+        const blobRes = await fetchSingleRepoBlob({
+          token,
+          owner: project.github.owner,
+          repo: project.github.repo,
+          blobSha: localEntry.blobSha,
+          path: localEntry.path,
+          isBinary: Boolean(localEntry.isBinary)
+        });
+        if (typeof blobRes === "string") {
+          localContent = blobRes;
+        } else if (blobRes && typeof blobRes === "object" && blobRes.isBinary) {
+          localIsBinary = true;
+          localContent = "";
+        }
+      } catch {
+        // Si falla la descarga lazy del blob local, comparar con el contenido disponible en memoria
+      }
+    }
+
+    if (destroyed || getActiveProject()?.id !== project.id) return;
+
+    if (remoteFile.isBinary || localIsBinary) {
+      setStatus(
+        historyStatusEl,
+        `"${remoteFile.path}" es un archivo binario; el visor de diferencias solo muestra contenido de texto.`,
+        "neutral"
+      );
+      onOpenDiff?.({
+        title: `${remoteFile.path} (${shortSha} → local)`,
+        oldCode: remoteFile.isBinary
+          ? `[Archivo binario en commit ${shortSha} — no se puede mostrar diff de texto]`
+          : remoteFile.content || "",
+        newCode: localEntry
+          ? localIsBinary
+            ? "[Archivo binario local — no se puede mostrar diff de texto]"
+            : localContent
+          : "[El archivo no existe actualmente en el workspace local]"
+      });
+      return;
+    }
+
+    setStatus(historyStatusEl, `Comparando "${remoteFile.path}" (${shortSha}) contra tu copia local.`, "ok");
+    onOpenDiff?.({
+      title: `${remoteFile.path} (${shortSha} → local)`,
+      oldCode: remoteFile.content ?? "",
+      newCode: localContent
+    });
+  }
+
+  async function handleRestoreCommitFile({ commit, file }) {
+    const project = getActiveProject();
+    if (!project || project.kind !== "github" || !project.github) return;
+    const sha = String(commit?.sha || "").trim();
+    const shortSha = String(commit?.shortSha || sha.slice(0, 7));
+    const filePath = String(file?.filename || "").trim();
+    if (!sha || !filePath) return;
+
+    const msg = `¿Restaurar "${filePath}" a la versión del commit ${shortSha}? Esto reemplazará tu copia local y quedará como cambio pendiente para revisar antes de hacer commit.`;
+    const confirmed =
+      typeof onRequestConfirm === "function"
+        ? await onRequestConfirm({
+            title: "Restaurar archivo desde historial",
+            message: msg,
+            confirmText: "Restaurar",
+            danger: false
+          })
+        : typeof window !== "undefined" && typeof window.confirm === "function"
+          ? window.confirm(msg)
+          : false;
+    if (!confirmed) return;
+
+    const token = getGithubToken();
+    await onFlushPendingSaves?.();
+    if (destroyed || getActiveProject()?.id !== project.id) return;
+
+    setStatus(historyStatusEl, `Restaurando "${filePath}" desde ${shortSha}…`, "neutral");
+    const remoteFile = await fetchFileContentAtRef({
+      token,
+      owner: project.github.owner,
+      repo: project.github.repo,
+      path: filePath,
+      ref: sha
+    });
+    if (destroyed || getActiveProject()?.id !== project.id) return;
+
+    await upsertEntry(project.id, remoteFile.path, {
+      isFolder: false,
+      content: remoteFile.isBinary ? "" : remoteFile.content,
+      isBinary: Boolean(remoteFile.isBinary),
+      base64: remoteFile.isBinary ? remoteFile.base64 || null : null,
+      allowOverwrite: true
+    });
+    if (destroyed || getActiveProject()?.id !== project.id) return;
+
+    await onRestoreHistoryFile?.(project.id, remoteFile.path);
+    await refreshSyncPanel();
+    if (destroyed || getActiveProject()?.id !== project.id) return;
+    setStatus(
+      historyStatusEl,
+      `"${remoteFile.path}" restaurado desde ${shortSha}. Revisá los cambios pendientes antes de hacer commit.`,
+      "ok"
+    );
+  }
+
   const historyPanel = initGithubHistoryPanel({
     getActiveProject,
     getGithubToken,
     fetchRepoCommits,
     fetchCommitDetail,
+    onDiffCommitFile: handleDiffCommitFile,
+    onRestoreCommitFile: handleRestoreCommitFile,
     sectionEl: historySectionEl,
     listEl: historyListEl,
     statusEl: historyStatusEl,

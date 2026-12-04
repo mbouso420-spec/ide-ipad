@@ -1,6 +1,25 @@
 import { applyDocumentEdit, createEditorManager } from "./editorManager.js";
 import { safeCancelAnim, safeRequestAnim } from "./minimap.js";
 import { isBinaryFile } from "../storage/fileImport.js";
+import { icon } from "../ui/icons.js";
+
+/**
+ * Calcula el `scrollTop` proporcional para el panel destino dado el desplazamiento
+ * actual del panel origen, acotando valores fuera de rango (p. ej. rebote elástico en iPadOS).
+ */
+export function computeProportionalScrollTop(sourceScrollTop, sourceMaxScroll, targetMaxScroll) {
+  const safeSourceMax = Number(sourceMaxScroll) || 0;
+  const safeTargetMax = Number(targetMaxScroll) || 0;
+  if (safeSourceMax <= 0 || safeTargetMax <= 0) return 0;
+  const clampedSourceTop = Math.max(0, Math.min(safeSourceMax, Number(sourceScrollTop) || 0));
+  const ratio = clampedSourceTop / safeSourceMax;
+  return Math.round(ratio * safeTargetMax);
+}
+
+function resolveScrollerEl(containerEl) {
+  if (!containerEl || typeof containerEl.querySelector !== "function") return null;
+  return containerEl.querySelector(".cm-scroller") || containerEl.querySelector(".editor-fallback-surface") || null;
+}
 
 /**
  * Controlador del segundo panel de edición en vista dividida (`split-mount`),
@@ -39,6 +58,154 @@ export function createSplitEditorController({
   const listenerController = typeof AbortController === "function" ? new AbortController() : null;
   const listenerOpts = listenerController ? { signal: listenerController.signal } : undefined;
   let activeDragCleanup = null;
+
+  // Estado de sincronización opcional de scroll vertical entre editor principal y panel dividido
+  let isScrollSyncEnabled = false;
+  let isSyncingScroll = false;
+  let scrollSyncRaf = null;
+  let scrollSyncUnlockRaf = null;
+  let pendingSyncSource = null;
+  let boundMainScroller = null;
+  let boundSplitScroller = null;
+  let btnSyncScroll = null;
+  let createdSyncScrollBtn = false;
+
+  const updateSyncScrollButtonUi = () => {
+    if (!btnSyncScroll) return;
+    btnSyncScroll.setAttribute("aria-pressed", String(isScrollSyncEnabled));
+    btnSyncScroll.classList.toggle("is-active", isScrollSyncEnabled);
+  };
+
+  const flushScrollSync = () => {
+    scrollSyncRaf = null;
+    if (!isScrollSyncEnabled || !isSplitOpen || isDestroyed) return;
+    const sourceKey = pendingSyncSource;
+    pendingSyncSource = null;
+    const sourceEl = sourceKey === "main" ? boundMainScroller : boundSplitScroller;
+    const targetEl = sourceKey === "main" ? boundSplitScroller : boundMainScroller;
+    if (!sourceEl || !targetEl) return;
+
+    const sourceMax = Math.max(0, (sourceEl.scrollHeight || 0) - (sourceEl.clientHeight || 0));
+    const targetMax = Math.max(0, (targetEl.scrollHeight || 0) - (targetEl.clientHeight || 0));
+    const nextTop = computeProportionalScrollTop(sourceEl.scrollTop || 0, sourceMax, targetMax);
+
+    if (Math.abs((targetEl.scrollTop || 0) - nextTop) < 1) return;
+
+    isSyncingScroll = true;
+    targetEl.scrollTop = nextTop;
+    if (scrollSyncUnlockRaf) {
+      safeCancelAnim(scrollSyncUnlockRaf);
+    }
+    scrollSyncUnlockRaf = safeRequestAnim(() => {
+      scrollSyncUnlockRaf = null;
+      isSyncingScroll = false;
+    });
+  };
+
+  const scheduleScrollSync = (sourceKey) => {
+    if (!isScrollSyncEnabled || !isSplitOpen || isDestroyed || isSyncingScroll) return;
+    pendingSyncSource = sourceKey;
+    if (!scrollSyncRaf) {
+      scrollSyncRaf = safeRequestAnim(flushScrollSync);
+    }
+  };
+
+  const onMainScroll = () => scheduleScrollSync("main");
+  const onSplitScroll = () => scheduleScrollSync("split");
+
+  const detachScrollSyncListeners = () => {
+    if (scrollSyncRaf) {
+      safeCancelAnim(scrollSyncRaf);
+      scrollSyncRaf = null;
+    }
+    if (scrollSyncUnlockRaf) {
+      safeCancelAnim(scrollSyncUnlockRaf);
+      scrollSyncUnlockRaf = null;
+    }
+    isSyncingScroll = false;
+    pendingSyncSource = null;
+    boundMainScroller?.removeEventListener?.("scroll", onMainScroll);
+    boundSplitScroller?.removeEventListener?.("scroll", onSplitScroll);
+    boundMainScroller = null;
+    boundSplitScroller = null;
+  };
+
+  const attachScrollSyncListeners = () => {
+    detachScrollSyncListeners();
+    if (!isScrollSyncEnabled || !isSplitOpen || isDestroyed) return;
+    const mainScroller = resolveScrollerEl(editorMountEl);
+    const splitScroller = resolveScrollerEl(splitBodyEl);
+    if (!mainScroller || !splitScroller) return;
+    boundMainScroller = mainScroller;
+    boundSplitScroller = splitScroller;
+    boundMainScroller.addEventListener?.("scroll", onMainScroll, { passive: true });
+    boundSplitScroller.addEventListener?.("scroll", onSplitScroll, { passive: true });
+  };
+
+  const setScrollSyncEnabled = (nextEnabled) => {
+    const resolved = typeof nextEnabled === "boolean" ? nextEnabled : !isScrollSyncEnabled;
+    if (resolved === isScrollSyncEnabled) {
+      if (isScrollSyncEnabled && isSplitOpen) {
+        attachScrollSyncListeners();
+      }
+      return isScrollSyncEnabled;
+    }
+    isScrollSyncEnabled = resolved;
+    updateSyncScrollButtonUi();
+    if (isScrollSyncEnabled && isSplitOpen) {
+      attachScrollSyncListeners();
+    } else {
+      detachScrollSyncListeners();
+    }
+    return isScrollSyncEnabled;
+  };
+
+  const onSyncScrollBtnClick = () => {
+    setScrollSyncEnabled(!isScrollSyncEnabled);
+  };
+  const onSyncScrollBtnMousedown = (event) => {
+    event?.preventDefault?.();
+  };
+
+  const ensureSyncScrollButton = () => {
+    if (btnSyncScroll) return btnSyncScroll;
+    const existing = splitMountEl?.querySelector?.("#btn-split-sync-scroll") || null;
+    if (existing) {
+      btnSyncScroll = existing;
+    } else {
+      const actionsContainer =
+        splitMountEl?.querySelector?.(".editor-split-actions") ||
+        btnCloseSplit?.parentElement ||
+        splitFileSelectEl?.parentElement ||
+        null;
+      if (!actionsContainer || typeof document?.createElement !== "function") return null;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "btn-split-sync-scroll";
+      btn.className = "btn btn-ghost btn-sm editor-split-sync-btn";
+      btn.setAttribute("aria-pressed", "false");
+      btn.setAttribute("aria-label", "Sincronizar scroll");
+      btn.title = "Sincronizar scroll vertical entre ambos paneles";
+      btn.innerHTML = `${icon("refreshCw")}<span class="editor-split-sync-label">Sincronizar scroll</span>`;
+      if (
+        typeof actionsContainer.insertBefore === "function" &&
+        btnCloseSplit &&
+        btnCloseSplit.parentElement === actionsContainer
+      ) {
+        actionsContainer.insertBefore(btn, btnCloseSplit);
+      } else {
+        actionsContainer.appendChild(btn);
+      }
+      btnSyncScroll = btn;
+      createdSyncScrollBtn = true;
+    }
+    btnSyncScroll.addEventListener?.("click", onSyncScrollBtnClick, listenerOpts);
+    btnSyncScroll.addEventListener?.("mousedown", onSyncScrollBtnMousedown, listenerOpts);
+    updateSyncScrollButtonUi();
+    return btnSyncScroll;
+  };
+
+  ensureSyncScrollButton();
 
   async function initSplitEditorIfNeeded() {
     if (editorSplit) return editorSplit;
@@ -148,9 +315,12 @@ export function createSplitEditorController({
     editorSplit.openFile(file);
     if (splitTitleTextEl) splitTitleTextEl.textContent = file.shortName;
     populateSelect();
+    if (isScrollSyncEnabled) {
+      attachScrollSyncListeners();
+    }
   }
 
-  async function toggle(forceState) {
+  async function toggle(forceState, preferredFile = null) {
     const nextState = typeof forceState === "boolean" ? forceState : !isSplitOpen;
     if (nextState === isSplitOpen) return;
     isSplitOpen = nextState;
@@ -161,6 +331,7 @@ export function createSplitEditorController({
     }
 
     if (isSplitOpen) {
+      ensureSyncScrollButton();
       editorStageEl?.classList.add("is-split");
       if (splitDividerEl) splitDividerEl.hidden = false;
       if (splitMountEl) splitMountEl.hidden = false;
@@ -172,7 +343,9 @@ export function createSplitEditorController({
       const activeFileId = getActiveFileId();
 
       let targetFile = null;
-      if (openTabIds.length > 1) {
+      if (preferredFile && !isBinaryFile(preferredFile)) {
+        targetFile = textFiles.find((f) => f.id === preferredFile.id) || preferredFile;
+      } else if (openTabIds.length > 1) {
         const otherId = openTabIds.find((id) => id !== activeFileId && textFiles.some((f) => f.id === id));
         targetFile = textFiles.find((f) => f.id === otherId) || textFiles.find((f) => f.id === activeFileId) || textFiles[0] || null;
       } else if (activeFileId) {
@@ -188,8 +361,14 @@ export function createSplitEditorController({
         splitActiveFileId = null;
         splitTitleTextEl.textContent = "Sin archivo";
       }
+      if (isScrollSyncEnabled) {
+        attachScrollSyncListeners();
+      }
     } else {
       openRequestSeq += 1;
+      detachScrollSyncListeners();
+      isScrollSyncEnabled = false;
+      updateSyncScrollButtonUi();
       activeDragCleanup?.();
       activeDragCleanup = null;
       splitActiveFileId = null;
@@ -212,6 +391,33 @@ export function createSplitEditorController({
       onFocusMain?.();
     }
   }
+
+  async function openInSplit(fileOrId) {
+    if (isDestroyed || !fileOrId) return false;
+    const files = getFilesOnly?.() || [];
+    const targetFile = typeof fileOrId === "string"
+      ? files.find((f) => f && f.id === fileOrId) || null
+      : fileOrId;
+    if (!targetFile || isBinaryFile(targetFile)) return false;
+
+    if (!isSplitOpen) {
+      await toggle(true, targetFile);
+      return isSplitOpen && splitActiveFileId === targetFile.id;
+    }
+
+    await initSplitEditorIfNeeded();
+    if (!isSplitOpen || isDestroyed || !editorSplit) return false;
+    await openFile(targetFile);
+    return splitActiveFileId === targetFile.id;
+  }
+
+  const onOpenInSplitEvent = (event) => {
+    const fileId = event?.detail?.fileId;
+    if (fileId) {
+      void openInSplit(fileId);
+    }
+  };
+  document?.addEventListener?.("studio-open-in-split", onOpenInSplitEvent, listenerOpts);
 
   btnEditorSplit?.addEventListener("click", () => void toggle(), listenerOpts);
   btnCloseSplit?.addEventListener("click", () => void toggle(false), listenerOpts);
@@ -304,6 +510,11 @@ export function createSplitEditorController({
   return {
     toggle,
     openFile,
+    openInSplit,
+    setScrollSyncEnabled,
+    isScrollSyncEnabled: () => isScrollSyncEnabled,
+    isOpen: () => isSplitOpen,
+    getActiveFileId: () => splitActiveFileId,
     refreshIfOpen() {
       if (isSplitOpen) {
         populateSelect();
@@ -398,6 +609,17 @@ export function createSplitEditorController({
     destroy() {
       isDestroyed = true;
       openRequestSeq += 1;
+      detachScrollSyncListeners();
+      isScrollSyncEnabled = false;
+      updateSyncScrollButtonUi();
+      document?.removeEventListener?.("studio-open-in-split", onOpenInSplitEvent);
+      btnSyncScroll?.removeEventListener?.("click", onSyncScrollBtnClick);
+      btnSyncScroll?.removeEventListener?.("mousedown", onSyncScrollBtnMousedown);
+      if (createdSyncScrollBtn) {
+        btnSyncScroll?.remove?.();
+      }
+      btnSyncScroll = null;
+      createdSyncScrollBtn = false;
       activeDragCleanup?.();
       activeDragCleanup = null;
       listenerController?.abort();

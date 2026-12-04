@@ -1,6 +1,6 @@
 # Manual de Usuario — Studio IDE
 
-> **Versión:** `1.5.0`
+> **Versión:** `1.5.1`
 
 Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad o PC, dominar todos los atajos de teclado y gestos táctiles, diagnosticar errores al escribir, crear proyectos desde plantillas, gestionar ramas y commits selectivos en GitHub, previsualizar sitios web multi-página y compilar C/C++ incluso sin conexión, además de programar asistido por inteligencia artificial gratuita.
 
@@ -36,7 +36,7 @@ Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad
 
 ### Paso C: Actualizar la app en el iPad (sin barra de navegador)
 - **Aviso automático en 1 toque:** cuando haya una versión nueva publicada, aparecerá un cartel flotante abajo en el centro (**"Nueva versión disponible · Actualizar"**). Al tocar **Actualizar**, el IDE guarda tus cambios pendientes y recarga a la nueva versión automáticamente.
-- **Controles manuales sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** tenés los botones **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
+- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.5.1 · Caché SW v45`), junto a los botones **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
 
 ---
 
@@ -71,9 +71,9 @@ Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX (`.t
 | `Cmd + P` / `Ctrl + P` | Abre la paleta de apertura rápida de archivos |
 | `Cmd + K` / `Ctrl + K` | Abre la Paleta de Comandos global (escribí `>` para listar y ejecutar acciones del editor) |
 | `Cmd + P` seguido de `:número` | Salto directo al número de línea (ej. `app.js:140` o `:45` en el archivo activo) |
-| `Cmd + Shift + F` / `Ctrl + Shift + F` | Búsqueda global de texto y expresiones regulares en todo el proyecto |
+| `Cmd + Shift + F` / `Ctrl + Shift + F` | Búsqueda y reemplazo global con filtros incluir/excluir por ruta o extensión (glob lineal anti-ReDoS) y vista previa de resumen antes/después previa a *Reemplazar todo* |
 | `Shift + Alt + F` | Formatea e indenta automáticamente el archivo activo (100% offline) |
-| `Cmd/Ctrl + \` | Alterna la vista dividida del editor en dos paneles simultáneos (*Split View*) |
+| `Cmd/Ctrl + \` | Alterna la vista dividida (*Split View*); cada pestaña incluye el botón **Abrir en panel derecho** y el panel secundario ofrece el toggle **Sincronizar scroll** proporcional |
 | `Cmd + ,` / `Ctrl + ,` | Abre el diálogo de Configuración, Bóveda cifrada y Atajos de Teclado |
 | `Ctrl + S` / `Cmd + S` | Fuerza el guardado inmediato en `IndexedDB` |
 | `Ctrl + B` / `Cmd + B` | Muestra u oculta el panel lateral del Explorador |
@@ -96,6 +96,7 @@ Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX (`.t
 1. **Menú contextual por pulsación prolongada (*Long-Press*):**
    - Mantené presionado cualquier archivo o carpeta durante ~500 ms (o hacé clic derecho en PC) para abrir el menú flotante con las opciones:
      - **Renombrar:** edición inline sin cuadros de diálogo intrusivos.
+     - **Mover a…:** abre un selector inline con las carpetas disponibles (incluida `Raíz /`) y un campo para escribir una subcarpeta nueva, moviendo el archivo o carpeta y actualizando pestañas abiertas sin permitir movimientos recursivos.
      - **Duplicar:** crea una copia exacta respetando extensiones (ej. `modelo.js` -> `modelo.copia.js`).
      - **Descargar:** baja el archivo seleccionado directamente a tu dispositivo.
      - **Eliminar:** pide confirmación visual para evitar borrados accidentales.
@@ -179,10 +180,10 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
   - Posters de video `<video poster="...">`.
   - Botones de formulario `<input type="image" src="...">`.
   - Gráficos vectoriales SVG `<image href="...">` (incluidos SVGs de Illustrator/Inkscape con `<![CDATA[...]]>`).
-  - Estilos inline y hojas CSS con imágenes de fondo (`style="background: url('...');"`, `el.style.backgroundImage = ...` dinámico desde JS e imágenes hasta 5 MB sin afectar las hojas de estilo) e importaciones ES Modules (`import logo from "./logo.png"`).
-- **Repositorios grandes con muchas fotos (ej. fotolibros en GitHub):** soporta imágenes remotas de GitHub de **hasta 25 MB por archivo** (incluidos formatos habituales de iPad como `.heic`, `.jfif`, `.avif`, `.webp`, `.png`, `.jpg`) con presupuestos ampliados de memoria (`64 MB` en iPad / `128 MB` en PC) y descarga automática bajo demanda si alguna foto todavía no estaba en caché.
+  - Estilos inline y hojas CSS con imágenes de fondo (`style="background: url('...');"`, `image-set()` / `-webkit-image-set()`, `el.style.backgroundImage = ...` dinámico desde JS e imágenes hasta 5 MB sin afectar las hojas de estilo) e importaciones ES Modules (`import logo from "./logo.png"`).
+- **Repositorios grandes con muchas fotos (ej. fotolibros en GitHub):** soporta imágenes remotas de GitHub de **hasta 25 MB por archivo** (incluidos formatos habituales de iPad como `.heic`, `.jfif`, `.avif`, `.webp`, `.png`, `.jpg`) con presupuestos ampliados de memoria (`64 MB` en iPad / `128 MB` en PC) y descarga automática bajo demanda (`resolve-asset`) también para `srcset` (`<img>`/`<source>`), `<video poster>` y SVG `<image>`.
 - **Vista previa contextual o directa de imágenes:** Si abrís la Vista Previa teniendo un archivo de imagen seleccionado, el visor te permite alternar entre ver la imagen aplicada en el HTML del proyecto o abrir el visor dedicado de imágenes (con controles de zoom *Ajustar*, *100%* y *200%* sobre cuadrícula de transparencia y dimensiones exactas en px).
-- **Imágenes en Markdown:** Los documentos `.md` previsualizan imágenes locales escritas con sintaxis estándar `![Alt](./foto.png "Título")` o URLs externas (`https://...`).
+- **Vista Previa Markdown enriquecida e imágenes:** Los documentos `.md` previsualizan imágenes locales (`![Alt](./foto.png "Título")`) o externas (`https://...`), generan anclas en encabezados con índice desplegable clicable (TOC), muestran checkboxes de listas de tareas (`- [x]` / `- [ ]`) y cabecera de lenguaje en bloques de código, manteniendo estricto aislamiento (`sandbox=""` y CSP `default-src 'none'`).
 
 ### Base de Datos SQLite Interactiva en Vivo (`.sql`)
 
@@ -193,7 +194,7 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
 - Ejecuta tus sentencias DDL y DML (`CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`) mostrando el conteo de filas afectadas y los tiempos de ejecución.
 - Si tu script contiene consultas `SELECT`, las presenta en **tablas HTML formateadas y responsivas** con scroll horizontal cómodo al tacto.
 - **Paginación cliente fluida (50 filas por página):** para bases de datos con cientos o miles de registros, la tabla se divide en páginas de 50 filas con botones de navegación accesibles (**Anterior** / **Siguiente**) e indicador de registros totales, evitando congelamientos del navegador en tablets.
-- **Consola interactiva de consultas:** podés escribir sentencias SQL adicionales en la caja inferior y ejecutarlas con el botón **Ejecutar Consulta** o el atajo `Ctrl + Enter`.
+- **Consola interactiva de consultas e historial por proyecto:** podés escribir sentencias SQL adicionales en la caja inferior y ejecutarlas con el botón **Ejecutar Consulta** o el atajo `Ctrl + Enter`. Las últimas 10 consultas del proyecto se guardan automáticamente como chips **Consultas recientes** para reutilizarlas en 1 toque.
 - **Exportación completa y por página de datos:** descargá el resultado de tus consultas en un toque como archivo `.csv` (compatible con Excel / Numbers) o `.json` mediante el canal autenticado del visor.
 
 ### Compilador y Ejecutor Nativo de C y C++ (`.c`, `.cpp`, `.h`) con Fallback Clang WASM Offline
@@ -212,13 +213,13 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
   - Además, podés hacer clic sobre el error en la terminal del modal para saltar inmediatamente a esa línea en el editor.
 - **Soporte multi-archivo automático:** si tu proyecto incluye archivos de cabecera (`.h`, `.hpp`) o archivos fuente complementarios (`.c`, `.cpp`) en la misma carpeta o proyecto, se empaquetan y compilan juntos automáticamente sin configuraciones engorrosas.
 - **Consola Interactiva Paso a Paso (Línea de comando `>`):** al abrir un programa que solicita datos (`scanf`, `cin`), la terminal te presenta una línea de entrada interactiva en la parte inferior. Podés tipear tu respuesta (por ejemplo la opción `1`) y presionar `Enter` (o tocar **Enviar**). La terminal avanza mostrando tu respuesta y el siguiente mensaje del programa, interactuando paso a paso de forma natural sin tener que amontonar todas las entradas de antemano.
-- **Botón Reiniciar y entrada por lotes (`batch stdin`):** reiniciá la sesión con un toque o desplegá la sección de entrada por lotes para pruebas automatizadas.
+- **Botón Reiniciar, entrada por lotes (`batch stdin`) e historial reciente:** reiniciá la sesión con un toque o desplegá la sección de entrada por lotes para pruebas automatizadas, con chips **Entradas recientes** por proyecto (hasta 10 entradas persistidas). Al cerrar o recargar la página (`pagehide`), el worker de Clang WASM se detiene automáticamente para liberar memoria en iPadOS.
 - **Compilación en un toque (`Ctrl + Enter`):** botón **Compilar y Ejecutar** con atajo de teclado rápido.
 - **Optimización en repositorios gigantes:** filtrado automático de directorios pesados y descarte de archivos masivos (>512 KB) para garantizar una experiencia fluida sin cuelgues.
 
 ### Protección contra bucles infinitos (Loop Guard)
 - **JavaScript / HTML / Mini-REPL:** si un script o expresión del REPL contiene un `while(true)` o bucle bloqueante, el sistema de protección analiza el código vía AST y corta la ejecución a los 2,5 segundos avisando en la consola el número exacto de línea donde se originó el bucle, evitando que Safari se cuelgue.
-- **Python 3 (Pyodide WebAssembly):** la ejecución de Python corre en un **Web Worker aislado en segundo plano** (liberando memoria automáticamente tras 75 segundos de inactividad o al minimizar la pestaña). Si un script entra en un bucle prolongado, a los 5 segundos aparece un aviso preventivo y contás con un botón **Detener** que cancela el hilo al instante.
+- **Python 3 multi-archivo (Pyodide WebAssembly):** la ejecución de Python corre en un **Web Worker aislado en segundo plano** (liberando memoria automáticamente tras 75 segundos de inactividad o al minimizar la pestaña) y monta automáticamente en el sistema de archivos virtual de Pyodide los archivos `.py`, `.txt`, `.csv` y `.json` del proyecto (excluyendo rutas sensibles) para usar `import` y `open(...)` sin configuración. Si un script entra en un bucle prolongado, a los 5 segundos aparece un aviso preventivo y contás con un botón **Detener** que cancela el hilo al instante.
 - La consola de Python admite entrada interactiva sin bloqueos mediante la función `input()`.
 
 ---
@@ -232,6 +233,8 @@ En el panel **Asistente**, tocá el icono del **engranaje** para configurar tu p
 3. **OpenRouter (Modelos gratuitos `:free`):** clave en `https://openrouter.ai/keys`.
 4. **Mistral (Gratis — La Plateforme):** clave en `https://console.mistral.ai/api-keys`.
 
+Al pegar o escribir una API key, el formulario valida al instante que no contenga espacios internos, saltos de línea ni caracteres de control o no Latin-1, avisándote de inmediato antes de intentar conectar (sin mostrar ni filtrar tu clave).
+
 ### Rastreo real de cuotas, uso en este dispositivo, reinicio en tu hora local y consolas oficiales
 
 <p align="center">
@@ -240,7 +243,7 @@ En el panel **Asistente**, tocá el icono del **engranaje** para configurar tu p
 En **Configuración (`Cmd/Ctrl + ,`) → Modelos** contás con un panel claro y sin números confusos para los 4 proveedores:
 - **Cuota real del servidor + Uso en este dispositivo:**
   - En **Groq**, **Mistral** y **OpenRouter**, al chatear o pulsar **Verificar**, Studio IDE muestra el saldo exacto que devuelve el servidor (`x-ratelimit-*` o `/api/v1/key`) y, ante un `429` en cualquier proveedor (incluido Gemini), muestra el tiempo exacto de espera.
-  - En todos los proveedores conectados también verás **Uso en este dispositivo** (cantidad de consultas y tokens reales reportados por cada respuesta) que **se reinicia automáticamente a `0`** al vencer el período oficial.
+  - En todos los proveedores conectados también verás **Uso en este dispositivo** (cantidad de consultas y tokens reales reportados por cada respuesta, más conteo parcial estimado si cancelás un stream a la mitad) que **se reinicia automáticamente a `0`** al vencer el período oficial.
 - **Cuenta regresiva en vivo según la zona horaria de tu dispositivo:** calcula el próximo reinicio oficial en UTC (medianoche hora del Pacífico para Gemini, `00:00 UTC` para OpenRouter, 1° de cada mes para Mistral y ventana de 24 h en Groq) y lo muestra automáticamente en la hora local del país donde estés (si viajás de país, el horario se ajusta solo).
 - **Enlaces directos a las consolas oficiales:** cada proveedor conectado incluye un enlace seguro (**Ver en Google AI Studio ↗**, **Consola Groq ↗**, **Panel OpenRouter ↗**, **Consola Mistral ↗**) por si querés consultar tu consumo global en la web oficial.
 - **Tamaño de archivos abiertos separado de tu cuota:** al pie de cada tarjeta aparece una línea discreta (`Archivos abiertos: ~X / Y tokens por mensaje`) que indica cuánto espacio ocupa tu código abierto respecto a la ventana de contexto por mensaje.
@@ -255,7 +258,7 @@ Para resguardar y trasladar tus API keys de IA y tu token de GitHub entre dispos
 
 1. **Exportar bóveda cifrada (Recomendado):**
    - Abrí **Configuración** (`Cmd/Ctrl + ,`) -> pestaña **Almacenamiento** (o tocá directamente el botón **Bóveda cifrada AES-GCM** dentro del engranaje del panel del Asistente IA).
-   - Ingresá una **contraseña maestra segura de al menos 10 caracteres** (con al menos 5 caracteres distintos) y tocá **Exportar bóveda cifrada** para descargar `studio-ide-claves.vault.json` (derivación de clave `PBKDF2-HMAC-SHA256` con **310.000 iteraciones** + cifrado autenticado `AES-GCM 256` con AAD).
+   - Ingresá una **contraseña maestra segura de al menos 10 caracteres** (con al menos 5 caracteres distintos) y tocá **Exportar bóveda cifrada** para descargar `studio-ide-claves.vault.json` (derivación de clave `PBKDF2-HMAC-SHA256` con **600.000 iteraciones** según OWASP 2023 + cifrado autenticado `AES-GCM 256` con AAD).
 2. **Importar bóveda cifrada:**
    - En tu otro dispositivo (PC o iPad), abrí **Configuración** -> **Almacenamiento**, ingresá la misma contraseña maestra y tocá **Importar bóveda** seleccionando el archivo `.vault.json`.
    - El IDE limpia automáticamente el campo de contraseña tras completar la operación y cuenta con **bloqueo progresivo anti-fuerza bruta** (`30s -> 2m -> 5m`) ante intentos fallidos repetidos. Las bóvedas exportadas con versiones anteriores siguen pudiendo importarse con un aviso informativo para que puedas re-exportarlas con el formato endurecido.
@@ -270,6 +273,7 @@ Para resguardar y trasladar tus API keys de IA y tu token de GitHub entre dispos
   <img src="./docs/screenshots/04-ai-assistant.png" alt="Asistente de IA Integrado con Presupuesto de Contexto y Contador de Tokens" width="100%">
 </p>
 
+* **Múltiples conversaciones por proyecto (hasta 5 hilos):** encima de los mensajes contás con una barra táctil compacta para crear nuevos hilos (**+ Nuevo**), alternar entre hasta 5 conversaciones independientes por proyecto, **renombrar hilos inline** (`Enter` confirma, `Escape` cancela, persistido con `customTitle`) o limpiar/eliminar el hilo activo sin mezclar contextos entre proyectos.
 * **Contexto inteligente del proyecto, carpeta y correlatividad:** el asistente conoce en todo momento el proyecto, la carpeta del archivo que estás viendo, las líneas seleccionadas y qué archivos se relacionan entre sí (imports JS/TS/Python/Rust, `#include` C/C++, enlaces HTML/CSS e imágenes). Además, usa ese contexto solo cuando le preguntás sobre tu código o proyecto: si solo saludás (`"hola"`) o hacés una pregunta general (ej. `"¿cómo funciona printf?"`), responde únicamente eso sin reenviar ni analizar tu archivo activo.
 * **Menciones `@archivo` (hasta 8 archivos) y precarga de relacionados GitHub:**
   - Escribí `@` en el campo de consulta para abrir el menú de autocompletado de archivos del proyecto (o tocá chips de pestañas abiertas encima del chat).
@@ -312,7 +316,7 @@ Studio IDE se comunica directamente con la API REST v3 de GitHub usando `fetch` 
 - En el modal **Repositorio** (sección de sincronización):
   - **Selector de rama:** podés alternar en qué rama de trabajo querés sincronizar tus cambios.
   - **Nueva rama:** tocá **Nueva rama**, escribí el nombre (ej. `feature/formulario-contacto`) y tocá **Crear**. La rama se bifurcará en GitHub a partir del commit actual y quedará lista como tu rama activa.
-  - **Historial de commits recientes:** desplegá la sección **Historial de commits recientes** para cargar los últimos commits de la rama activa con su SHA corto, mensaje, autor y fecha en tu hora local. Tocando **Ver archivos** en cualquier commit podés inspeccionar los archivos agregados, modificados o eliminados (`A`/`M`/`D`/`R` y líneas `+`/`-`) y abrirlo directo en GitHub con **Ver en GitHub ↗**.
+  - **Historial de commits recientes (con Diff y Restaurar por archivo):** desplegá la sección **Historial de commits recientes** para cargar los últimos commits de la rama activa con su SHA corto, mensaje, autor y fecha en tu hora local. Tocando **Ver archivos** en cualquier commit podés inspeccionar los archivos agregados, modificados o eliminados (`A`/`M`/`D`/`R` y líneas `+`/`-`), tocar **Diff** para comparar esa versión contra tu copia local, **Restaurar** (con confirmación previa) para devolver el archivo al estado de ese commit o abrirlo directo en GitHub con **Ver en GitHub ↗**.
 
 ### Pre-commit selectivo, Diff visual, Descarte individual y Commit + Push atómico
 1. Cada modificación, archivo nuevo o eliminado se calcula en tiempo real frente al árbol remoto.

@@ -460,6 +460,56 @@ export function buildCountQuery(query) {
   return `SELECT COUNT(*) AS total_rows FROM (${cleaned});`;
 }
 
+export const SQL_HISTORY_MAX = 10;
+const SQL_HISTORY_MAX_CHARS = 4000;
+
+export function getSqlHistoryKey(projectId) {
+  const safeId = String(projectId || "default").trim() || "default";
+  return `ide.preview.sqlHistory.${safeId}`;
+}
+
+export function loadSqlQueryHistory(projectId, storage = (typeof localStorage !== "undefined" ? localStorage : null)) {
+  if (!storage || typeof storage.getItem !== "function") return [];
+  try {
+    const raw = storage.getItem(getSqlHistoryKey(projectId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out = [];
+    for (const item of parsed) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim();
+      if (!trimmed || trimmed.length > SQL_HISTORY_MAX_CHARS) continue;
+      if (out.length === 0 || out[out.length - 1] !== trimmed) {
+        out.push(trimmed);
+      }
+      if (out.length >= SQL_HISTORY_MAX) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function saveSqlQueryHistoryEntry(projectId, rawQuery, storage = (typeof localStorage !== "undefined" ? localStorage : null)) {
+  const trimmed = typeof rawQuery === "string" ? rawQuery.trim() : "";
+  const existing = loadSqlQueryHistory(projectId, storage);
+  if (!trimmed || trimmed.length > SQL_HISTORY_MAX_CHARS) {
+    return existing;
+  }
+  const next = existing[0] === trimmed
+    ? existing.slice(0, SQL_HISTORY_MAX)
+    : [trimmed, ...existing].slice(0, SQL_HISTORY_MAX);
+  if (storage && typeof storage.setItem === "function") {
+    try {
+      storage.setItem(getSqlHistoryKey(projectId), JSON.stringify(next));
+    } catch {
+      /* tolerante a QuotaExceededError / SecurityError */
+    }
+  }
+  return next;
+}
+
 let cachedSqlPreviewParts = null;
 
 function getSqlPreviewParts() {
@@ -723,6 +773,41 @@ function getSqlPreviewParts() {
       opacity: 0.45;
       cursor: not-allowed;
     }
+    .sql-history-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .sql-history-bar[hidden] {
+      display: none;
+    }
+    .sql-history-label {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .sql-history-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .sql-history-chip {
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card-alt);
+      color: var(--ink-dim);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .sql-history-chip:hover {
+      border-color: var(--accent);
+      color: var(--ink);
+    }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/sql.js@1.12.0/dist/sql-wasm.js" crossorigin="anonymous"></script>
 </head>
@@ -745,6 +830,10 @@ function getSqlPreviewParts() {
     <div class="sql-query-box">
       <label for="interactive-sql" class="sql-query-label">Consulta SQL adicional sobre la base de datos en memoria:</label>
       <textarea id="interactive-sql" class="sql-textarea" placeholder="SELECT * FROM tabla WHERE ...;" spellcheck="false"></textarea>
+      <div id="sql-history-bar" class="sql-history-bar" hidden>
+        <span class="sql-history-label">Consultas recientes:</span>
+        <div id="sql-history-chips" class="sql-history-chips"></div>
+      </div>
       <div class="sql-query-footer">
         <span class="sql-hint">Presioná Ctrl + Enter para ejecutar la consulta</span>
         <button type="button" id="btn-run-query" class="btn btn-primary">Ejecutar consulta</button>
@@ -760,6 +849,8 @@ function getSqlPreviewParts() {
     `;
       var bridgeNonce = `,
     `;
+      var recentQueries = `,
+    `;
       var db = null;
       var sqlEngine = null;
       var isDisposed = false;
@@ -769,10 +860,53 @@ function getSqlPreviewParts() {
       var resultsArea = document.getElementById("results-area");
       var statusEl = document.getElementById("engine-status");
       var queryInput = document.getElementById("interactive-sql");
+      var historyBar = document.getElementById("sql-history-bar");
+      var historyChips = document.getElementById("sql-history-chips");
       var btnRun = document.getElementById("btn-run-query");
       var btnReset = document.getElementById("btn-reset-db");
       var btnCsv = document.getElementById("btn-export-csv");
       var btnJson = document.getElementById("btn-export-json");
+
+      function renderRecentQueries() {
+        if (!historyBar || !historyChips) return;
+        historyChips.innerHTML = "";
+        if (!Array.isArray(recentQueries) || recentQueries.length === 0) {
+          historyBar.hidden = true;
+          return;
+        }
+        historyBar.hidden = false;
+        for (var i = 0; i < recentQueries.length; i++) {
+          (function (qText) {
+            var chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "sql-history-chip";
+            var oneLine = String(qText).replace(/\\s+/g, " ").trim();
+            chip.textContent = oneLine.length > 42 ? oneLine.slice(0, 41) + "\\u2026" : oneLine;
+            chip.title = qText;
+            chip.addEventListener("click", function () {
+              queryInput.value = qText;
+              if (typeof queryInput.focus === "function") queryInput.focus();
+            });
+            historyChips.appendChild(chip);
+          })(recentQueries[i]);
+        }
+      }
+
+      function recordRecentQuery(rawQuery) {
+        var trimmed = String(rawQuery || "").trim();
+        if (!trimmed || trimmed.length > 4000) return;
+        if (!Array.isArray(recentQueries)) recentQueries = [];
+        if (recentQueries[0] !== trimmed) {
+          recentQueries.unshift(trimmed);
+          if (recentQueries.length > 10) recentQueries.length = 10;
+        }
+        renderRecentQueries();
+        postToParent({
+          source: "studio-ide-preview",
+          action: "sql-history-push",
+          query: trimmed
+        });
+      }
 
       function disposeDb() {
         if (isDisposed) return;
@@ -1123,6 +1257,7 @@ function getSqlPreviewParts() {
           }
 
           if (executePage(1)) {
+            recordRecentQuery(query);
             queryInput.value = "";
           }
           return;
@@ -1136,6 +1271,7 @@ function getSqlPreviewParts() {
           isPaginatedQuery = false;
           renderResults(res, query);
           sendLog("log", "Consulta SQL: " + query + " (" + (res && res[0] ? res[0].values.length : 0) + " filas)");
+          recordRecentQuery(query);
           queryInput.value = "";
         } catch (e) {
           lastResults = [];
@@ -1288,6 +1424,7 @@ function getSqlPreviewParts() {
 
       window.addEventListener("pagehide", disposeDb);
 
+      renderRecentQueries();
       initDatabase();
     })();
   </script>
@@ -1300,7 +1437,7 @@ function getSqlPreviewParts() {
 /**
  * Construye el documento HTML completo del visor SQL interactivo para el iframe.
  * @param {{ path: string, shortName: string, content: string } | string} sqlFile
- * @param {{ bridgeNonce?: string } | string} [options]
+ * @param {{ bridgeNonce?: string, recentQueries?: string[] } | string} [options]
  * @returns {string}
  */
 export function buildSqlRunnerPreview(sqlFile, options = {}) {
@@ -1311,10 +1448,23 @@ export function buildSqlRunnerPreview(sqlFile, options = {}) {
   const rawSql = isLegacyStringCall ? sqlFile : (sqlFile?.content || "");
   const opts = options && typeof options === "object" && !Array.isArray(options) ? options : {};
   const bridgeNonce = typeof opts.bridgeNonce === "string" ? opts.bridgeNonce : "";
+  const sanitizedHistory = [];
+  if (Array.isArray(opts.recentQueries)) {
+    for (const item of opts.recentQueries) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim();
+      if (!trimmed || trimmed.length > SQL_HISTORY_MAX_CHARS) continue;
+      if (sanitizedHistory.length === 0 || sanitizedHistory[sanitizedHistory.length - 1] !== trimmed) {
+        sanitizedHistory.push(trimmed);
+      }
+      if (sanitizedHistory.length >= SQL_HISTORY_MAX) break;
+    }
+  }
   const safeTitle = escapeHtml(rawTitle);
   const safeTitleJson = escapeJsonForInlineScript(rawTitle);
   const safeContent = escapeJsonForInlineScript(rawSql);
   const safeNonce = escapeJsonForInlineScript(bridgeNonce);
+  const safeRecentQueries = escapeJsonForInlineScript(sanitizedHistory);
   const parts = getSqlPreviewParts();
 
   return (
@@ -1327,7 +1477,9 @@ export function buildSqlRunnerPreview(sqlFile, options = {}) {
     parts[3] +
     safeNonce +
     parts[4] +
+    safeRecentQueries +
+    parts[5] +
     safeTitleJson +
-    parts[5]
+    parts[6]
   );
 }

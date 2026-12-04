@@ -1800,3 +1800,103 @@ export async function fetchCommitDetail({ token = "", owner, repo, sha, signal =
     files
   };
 }
+
+function isValidGithubRefParam(ref) {
+  if (typeof ref !== "string") return false;
+  const trimmed = ref.trim();
+  if (!trimmed || trimmed.length > 256) return false;
+  if (CONTROL_CHARS_RE.test(trimmed) || /[\s?#\\~^:*[\]]/.test(trimmed) || trimmed.includes("..")) {
+    return false;
+  }
+  const segments = trimmed.split("/");
+  return !segments.some((seg) => !seg || seg === "." || seg === "..");
+}
+
+/**
+ * Descarga el contenido de un archivo de GitHub en un commit o referencia específica
+ * (`GET /repos/{owner}/{repo}/contents/{path}?ref={ref}`), con respaldo a la Blob API para archivos >1 MB.
+ *
+ * @param {{ token?: string, owner: string, repo: string, path: string, ref: string, signal?: AbortSignal | null }} options
+ * @returns {Promise<{ path: string, ref: string, sha: string, size: number, isBinary: boolean, content: string, base64: string | null }>}
+ */
+export async function fetchFileContentAtRef({ token = "", owner, repo, path, ref, signal = null } = {}) {
+  if (!isValidGithubRepoSegment(owner) || !isValidGithubRepoSegment(repo)) {
+    throw new Error("Identificador de propietario o repositorio de GitHub inválido.");
+  }
+
+  const rawPath = typeof path === "string" ? path.trim() : "";
+  if (
+    !rawPath ||
+    CONTROL_CHARS_RE.test(rawPath) ||
+    /[?#\\]/.test(rawPath) ||
+    rawPath.split("/").some((seg) => !seg || seg === "." || seg === "..")
+  ) {
+    throw new Error("Ruta de archivo de GitHub inválida.");
+  }
+  const safePath = sanitizeRemoteRepoPath(rawPath);
+  if (!safePath) {
+    throw new Error("Ruta de archivo de GitHub inválida.");
+  }
+
+  if (!isValidGithubRefParam(ref)) {
+    throw new Error("Referencia o SHA de GitHub inválido.");
+  }
+  const cleanRef = ref.trim();
+
+  const normalizedToken = typeof token === "string" ? token.trim() : "";
+  const client = await createGithubClient(normalizedToken, { requireToken: false });
+
+  const params = {
+    owner,
+    repo,
+    path: safePath,
+    ref: cleanRef
+  };
+  if (signal) {
+    params.signal = signal;
+  }
+
+  const data = await client.request("GET /repos/{owner}/{repo}/contents/{path}", params);
+  if (!data || Array.isArray(data) || (data.type && data.type !== "file")) {
+    throw new Error("La ruta indicada no corresponde a un archivo en ese commit.");
+  }
+
+  const fileSize = typeof data.size === "number" ? data.size : 0;
+  if (fileSize > getMaxRemoteFileBytes(safePath)) {
+    throw new Error("El archivo supera el límite máximo permitido para abrir en el editor.");
+  }
+
+  let payload = data;
+  const needsBlobFallback =
+    (!data.content || data.encoding === "none") &&
+    typeof data.sha === "string" &&
+    VALID_COMMIT_SHA_RE.test(data.sha) &&
+    (typeof data.size !== "number" || data.size > 0);
+
+  if (needsBlobFallback) {
+    const blobParams = {
+      owner,
+      repo,
+      file_sha: data.sha
+    };
+    if (signal) {
+      blobParams.signal = signal;
+    }
+    payload = await client.request("GET /repos/{owner}/{repo}/git/blobs/{file_sha}", blobParams);
+  }
+
+  const parsed = parseGithubBlobPayload(payload, {
+    path: safePath,
+    isBinary: isBinaryFile(safePath)
+  });
+
+  return {
+    path: safePath,
+    ref: cleanRef,
+    sha: typeof data.sha === "string" ? data.sha : "",
+    size: fileSize,
+    isBinary: Boolean(parsed.isBinary),
+    content: parsed.isBinary ? "" : parsed.content,
+    base64: parsed.isBinary ? parsed.base64 || "" : null
+  };
+}

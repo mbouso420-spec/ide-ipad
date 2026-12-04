@@ -145,7 +145,7 @@ describe("Fase 2 Hardening — keyVaultCrypto.js y SettingsModal lockout", () =>
 
   test("exige contraseña >= 10 caracteres, entropía mínima (>=5 distintos) e iteraciones >= 150_000 al cifrar", async () => {
     assert.equal(MIN_PASSPHRASE_LENGTH, 10);
-    assert.equal(DEFAULT_PBKDF2_ITERATIONS, 310_000);
+    assert.equal(DEFAULT_PBKDF2_ITERATIONS, 600_000);
     assert.equal(MIN_ENCRYPT_PBKDF2_ITERATIONS, 150_000);
 
     await assert.rejects(

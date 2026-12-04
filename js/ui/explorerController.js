@@ -1,5 +1,5 @@
 import { icon } from "./icons.js";
-import { inferFileMeta, validateUserPath } from "../storage/workspaceDb.js";
+import { inferFileMeta, normalizePath, validateUserPath } from "../storage/workspaceDb.js";
 import { decodeImportedFile, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
 import { getStorageQuotaEstimate } from "../storage/storageQuota.js";
 import { escapeHtml } from "../utils/dom.js";
@@ -36,6 +36,86 @@ export function generateDuplicatePath(sourcePath, existingPaths) {
     counter++;
   }
   return `${dir}${baseName}.copia ${counter}${ext}`;
+}
+
+/**
+ * Recopila las carpetas destino válidas del proyecto para la acción "Mover a…".
+ * Incluye siempre "Raíz /" (`value: ""`) y excluye la propia carpeta y sus subcarpetas
+ * cuando el elemento a mover es una carpeta.
+ *
+ * @param {Array<{ path: string, isFolder?: boolean }>} entries
+ * @param {string} sourcePath
+ * @param {boolean} [isFolder=false]
+ * @returns {Array<{ value: string, label: string, isCurrent: boolean }>}
+ */
+export function collectMoveTargetFolders(entries, sourcePath, isFolder = false) {
+  const cleanSource = normalizePath(sourcePath || "");
+  const lastSlash = cleanSource.lastIndexOf("/");
+  const currentParent = lastSlash === -1 ? "" : cleanSource.slice(0, lastSlash);
+  const excludedPrefix = isFolder && cleanSource ? `${cleanSource}/` : "";
+
+  const folderSet = new Set();
+  for (const item of entries || []) {
+    const cleanPath = normalizePath(item?.path || "");
+    if (!cleanPath) continue;
+    const parts = cleanPath.split("/").filter(Boolean);
+    const limit = item?.isFolder ? parts.length : parts.length - 1;
+    let accum = "";
+    for (let i = 0; i < limit; i += 1) {
+      accum = accum ? `${accum}/${parts[i]}` : parts[i];
+      folderSet.add(accum);
+    }
+  }
+
+  const folders = [...folderSet]
+    .filter((folderPath) => {
+      if (isFolder && cleanSource) {
+        if (folderPath === cleanSource || folderPath.startsWith(excludedPrefix)) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .sort((a, b) => a.localeCompare(b));
+
+  return [
+    { value: "", label: "Raíz /", isCurrent: currentParent === "" },
+    ...folders.map((folderPath) => ({
+      value: folderPath,
+      label: folderPath,
+      isCurrent: currentParent === folderPath
+    }))
+  ];
+}
+
+/**
+ * Calcula y valida la ruta final al mover un archivo o carpeta hacia una carpeta destino.
+ *
+ * @param {string} sourcePath
+ * @param {string} targetFolder
+ * @param {boolean} [isFolder=false]
+ * @returns {string}
+ */
+export function buildMovedEntryPath(sourcePath, targetFolder, isFolder = false) {
+  const cleanSource = validateUserPath(sourcePath);
+  const lastSlash = cleanSource.lastIndexOf("/");
+  const baseName = lastSlash === -1 ? cleanSource : cleanSource.slice(lastSlash + 1);
+
+  const rawDest = String(targetFolder ?? "").trim();
+  const isRootTarget = !rawDest || rawDest === "/" || rawDest === ".";
+  let nextPath;
+  if (isRootTarget) {
+    nextPath = validateUserPath(baseName);
+  } else {
+    const cleanDest = validateUserPath(rawDest);
+    nextPath = validateUserPath(`${cleanDest}/${baseName}`);
+  }
+
+  if (isFolder && nextPath.startsWith(`${cleanSource}/`)) {
+    throw new Error("No se puede mover una carpeta dentro de sí misma.");
+  }
+
+  return nextPath;
 }
 
 /**
@@ -236,6 +316,19 @@ export function initExplorerController({
     });
     menu.appendChild(renameItem);
 
+    const moveItem = document.createElement("button");
+    moveItem.type = "button";
+    moveItem.className = "tree-context-item";
+    moveItem.setAttribute("role", "menuitem");
+    moveItem.innerHTML = `${icon("folder")}<span>Mover a…</span>`;
+    moveItem.addEventListener("click", () => {
+      closeContextMenu();
+      pendingDeletePath = null;
+      renamingTarget = null;
+      openInlineMovePicker(node);
+    });
+    menu.appendChild(moveItem);
+
     if (!node.isFolder) {
       if (onDuplicateEntry) {
         const dupItem = document.createElement("button");
@@ -279,7 +372,7 @@ export function initExplorerController({
 
     menu.hidden = false;
     const menuWidth = 180;
-    const menuHeight = node.isFolder ? 80 : 160;
+    const menuHeight = node.isFolder ? 120 : 200;
     const posX = Math.min(clientX, Math.max(12, window.innerWidth - menuWidth - 12));
     const posY = Math.min(clientY, Math.max(12, window.innerHeight - menuHeight - 12));
     menu.style.left = `${Math.max(12, posX)}px`;
@@ -633,6 +726,151 @@ export function initExplorerController({
     inlineSlot.append(form, errEl);
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  function syncFolderStateAfterRename(oldPath, targetPath, isFolder) {
+    if (isFolder) {
+      const oldPrefix = `${oldPath}/`;
+      if (selectedFolderPath === oldPath) {
+        selectedFolderPath = targetPath;
+      } else if (selectedFolderPath.startsWith(oldPrefix)) {
+        selectedFolderPath = `${targetPath}/${selectedFolderPath.slice(oldPrefix.length)}`;
+      }
+      const nextCollapsed = new Set();
+      for (const folderPath of collapsedFolders) {
+        if (folderPath === oldPath) {
+          nextCollapsed.add(targetPath);
+        } else if (folderPath.startsWith(oldPrefix)) {
+          nextCollapsed.add(`${targetPath}/${folderPath.slice(oldPrefix.length)}`);
+        } else {
+          nextCollapsed.add(folderPath);
+        }
+      }
+      collapsedFolders.clear();
+      for (const folderPath of nextCollapsed) {
+        collapsedFolders.add(folderPath);
+      }
+    }
+    const targetParentIdx = targetPath.lastIndexOf("/");
+    if (targetParentIdx > 0) {
+      const parts = targetPath.slice(0, targetParentIdx).split("/");
+      let accum = "";
+      for (const part of parts) {
+        accum = accum ? `${accum}/${part}` : part;
+        collapsedFolders.delete(accum);
+      }
+    }
+  }
+
+  function openInlineMovePicker(node) {
+    if (!inlineSlot || !node) return;
+    inlineSlot.hidden = false;
+    inlineSlot.innerHTML = "";
+
+    const folders = collectMoveTargetFolders(currentEntries, node.path, node.isFolder);
+    const form = document.createElement("form");
+    form.className = "explorer-move-form";
+    form.setAttribute("aria-label", `Mover ${node.name} a otra carpeta`);
+
+    const header = document.createElement("div");
+    header.className = "explorer-move-header";
+    const titleEl = document.createElement("span");
+    titleEl.className = "explorer-move-title";
+    titleEl.textContent = `Mover "${node.name}" a:`;
+    header.appendChild(titleEl);
+
+    const select = document.createElement("select");
+    select.className = "inline-edit-select";
+    select.setAttribute("aria-label", "Elegir carpeta destino");
+    for (const folder of folders) {
+      const opt = document.createElement("option");
+      opt.value = folder.value;
+      opt.textContent = folder.isCurrent ? `${folder.label} (actual)` : folder.label;
+      if (folder.isCurrent) {
+        opt.selected = true;
+      }
+      select.appendChild(opt);
+    }
+
+    const customInput = document.createElement("input");
+    customInput.type = "text";
+    customInput.className = "inline-edit-input";
+    customInput.placeholder = "O escribir subcarpeta (ej. src/utils)";
+    customInput.spellcheck = false;
+    customInput.autocapitalize = "off";
+    customInput.autocomplete = "off";
+    customInput.setAttribute("aria-label", "Escribir subcarpeta destino");
+
+    select.addEventListener("change", () => {
+      customInput.value = "";
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "explorer-move-actions";
+
+    const moveBtn = document.createElement("button");
+    moveBtn.type = "submit";
+    moveBtn.className = "btn btn-primary btn-sm explorer-move-submit";
+    moveBtn.innerHTML = `${icon("check")}<span>Mover</span>`;
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-ghost btn-sm";
+    cancelBtn.setAttribute("aria-label", "Cancelar movimiento");
+    cancelBtn.textContent = "Cancelar";
+
+    const errEl = document.createElement("p");
+    errEl.className = "explorer-inline-error";
+    errEl.hidden = true;
+
+    const close = () => {
+      inlineSlot.hidden = true;
+      inlineSlot.innerHTML = "";
+    };
+
+    cancelBtn.addEventListener("click", close);
+    bindInlineFormKeydown(form, [select, customInput, moveBtn, cancelBtn], close);
+
+    let submitting = false;
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submitting) return;
+      errEl.hidden = true;
+      const chosenFolder = customInput.value.trim() ? customInput.value.trim() : select.value;
+      let targetPath;
+      try {
+        targetPath = buildMovedEntryPath(node.path, chosenFolder, node.isFolder);
+      } catch (error) {
+        errEl.hidden = false;
+        errEl.textContent = error instanceof Error ? error.message : "Carpeta destino inválida.";
+        customInput.focus();
+        return;
+      }
+      if (targetPath === node.path) {
+        close();
+        return;
+      }
+      submitting = true;
+      moveBtn.disabled = true;
+      try {
+        await onRenameEntry(node.path, targetPath, node.isFolder);
+        syncFolderStateAfterRename(node.path, targetPath, node.isFolder);
+        close();
+        setAutosaveStatus(`Movido a "${targetPath}"`);
+      } catch (error) {
+        errEl.hidden = false;
+        errEl.textContent = error instanceof Error ? error.message : "No se pudo mover el elemento.";
+        select.focus();
+      } finally {
+        submitting = false;
+        moveBtn.disabled = false;
+      }
+    });
+
+    actions.append(moveBtn, cancelBtn);
+    form.append(header, select, customInput, actions);
+    inlineSlot.append(form, errEl);
+    select.focus();
   }
 
   let lastRemoteRepos = [];
@@ -1096,28 +1334,7 @@ export function initExplorerController({
       try {
         renamingTarget = null;
         await onRenameEntry(oldPath, targetPath, isFolder);
-        if (isFolder) {
-          const oldPrefix = `${oldPath}/`;
-          if (selectedFolderPath === oldPath) {
-            selectedFolderPath = targetPath;
-          } else if (selectedFolderPath.startsWith(oldPrefix)) {
-            selectedFolderPath = `${targetPath}/${selectedFolderPath.slice(oldPrefix.length)}`;
-          }
-          const nextCollapsed = new Set();
-          for (const folderPath of collapsedFolders) {
-            if (folderPath === oldPath) {
-              nextCollapsed.add(targetPath);
-            } else if (folderPath.startsWith(oldPrefix)) {
-              nextCollapsed.add(`${targetPath}/${folderPath.slice(oldPrefix.length)}`);
-            } else {
-              nextCollapsed.add(folderPath);
-            }
-          }
-          collapsedFolders.clear();
-          for (const folderPath of nextCollapsed) {
-            collapsedFolders.add(folderPath);
-          }
-        }
+        syncFolderStateAfterRename(oldPath, targetPath, isFolder);
       } catch (error) {
         renamingTarget = { path: oldPath, isFolder };
         errEl.hidden = false;

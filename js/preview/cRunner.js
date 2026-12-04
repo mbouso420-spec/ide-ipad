@@ -1035,6 +1035,56 @@ export function parseGccErrors(output) {
  * }} options
  * @returns {{ destroy: () => void, run: () => Promise<void> }}
  */
+export const C_STDIN_HISTORY_MAX = 10;
+const C_STDIN_HISTORY_MAX_CHARS = 4000;
+
+export function getCStdinHistoryKey(projectId) {
+  const safeId = String(projectId || "default").trim() || "default";
+  return `ide.preview.cStdinHistory.${safeId}`;
+}
+
+export function loadCStdinHistory(projectId, storage = (typeof localStorage !== "undefined" ? localStorage : null)) {
+  if (!storage || typeof storage.getItem !== "function") return [];
+  try {
+    const raw = storage.getItem(getCStdinHistoryKey(projectId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out = [];
+    for (const item of parsed) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim();
+      if (!trimmed || trimmed.length > C_STDIN_HISTORY_MAX_CHARS) continue;
+      if (out.length === 0 || out[out.length - 1] !== trimmed) {
+        out.push(trimmed);
+      }
+      if (out.length >= C_STDIN_HISTORY_MAX) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function saveCStdinHistoryEntry(projectId, rawEntry, storage = (typeof localStorage !== "undefined" ? localStorage : null)) {
+  const trimmed = typeof rawEntry === "string" ? rawEntry.trim() : "";
+  const existing = loadCStdinHistory(projectId, storage);
+  if (!trimmed || trimmed.length > C_STDIN_HISTORY_MAX_CHARS) {
+    return existing;
+  }
+  const next = existing[0] === trimmed
+    ? existing.slice(0, C_STDIN_HISTORY_MAX)
+    : [trimmed, ...existing].slice(0, C_STDIN_HISTORY_MAX);
+  if (storage && typeof storage.setItem === "function") {
+    try {
+      storage.setItem(getCStdinHistoryKey(projectId), JSON.stringify(next));
+    } catch {
+      /* tolerante a QuotaExceededError / SecurityError */
+    }
+  }
+  return next;
+}
+
 export function mountCRunnerView(containerEl, {
   activeFile,
   companionFiles = [],
@@ -1042,7 +1092,9 @@ export function mountCRunnerView(containerEl, {
   onGoToLine = () => {},
   fetchFn = (typeof window !== "undefined" ? window.fetch : fetch),
   initialMode = COMPILER_MODES.AUTO,
-  wasmFn = null
+  wasmFn = null,
+  workerFactory = null,
+  projectId = ""
 }) {
   if (!containerEl) return { destroy: () => {}, run: async () => {} };
   mountedRunnerInstances.get(containerEl)?.destroy();
@@ -1157,6 +1209,63 @@ export function mountCRunnerView(containerEl, {
     stdinTextarea.setAttribute("inputmode", "none");
   }
 
+  const stdinHistoryWrap = document.createElement("div");
+  stdinHistoryWrap.className = "c-stdin-history";
+  stdinHistoryWrap.hidden = true;
+  stdinHistoryWrap.style.display = "flex";
+  stdinHistoryWrap.style.flexDirection = "column";
+  stdinHistoryWrap.style.gap = "6px";
+  stdinHistoryWrap.style.marginTop = "6px";
+
+  const stdinHistoryLabel = document.createElement("span");
+  stdinHistoryLabel.className = "c-stdin-history-label";
+  stdinHistoryLabel.textContent = "Entradas recientes:";
+  stdinHistoryLabel.style.fontSize = "11px";
+  stdinHistoryLabel.style.opacity = "0.8";
+
+  const stdinHistoryChips = document.createElement("div");
+  stdinHistoryChips.className = "c-stdin-history-chips";
+  stdinHistoryChips.style.display = "flex";
+  stdinHistoryChips.style.flexWrap = "wrap";
+  stdinHistoryChips.style.gap = "6px";
+
+  stdinHistoryWrap.append(stdinHistoryLabel, stdinHistoryChips);
+
+  let stdinHistoryEntries = loadCStdinHistory(projectId);
+  let stdinHistoryController = null;
+  const resetStdinHistoryListeners = () => {
+    stdinHistoryController?.abort();
+    stdinHistoryController = null;
+  };
+  const renderStdinHistory = () => {
+    resetStdinHistoryListeners();
+    stdinHistoryChips.innerHTML = "";
+    if (!stdinHistoryEntries || stdinHistoryEntries.length === 0) {
+      stdinHistoryWrap.hidden = true;
+      stdinHistoryWrap.style.display = "none";
+      return;
+    }
+    stdinHistoryWrap.hidden = false;
+    stdinHistoryWrap.style.display = "flex";
+    stdinHistoryController = typeof AbortController === "function" ? new AbortController() : null;
+    const chipOpts = stdinHistoryController ? { signal: stdinHistoryController.signal } : listenerOpts;
+    for (const entry of stdinHistoryEntries) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "btn btn-subtle btn-xs c-stdin-history-chip code-font";
+      const singleLine = entry.replace(/\r?\n/g, " ↵ ");
+      chip.textContent = singleLine.length > 36 ? `${singleLine.slice(0, 35)}…` : singleLine;
+      chip.title = entry;
+      chip.dataset.stdinValue = entry;
+      chip.addEventListener("click", () => {
+        stdinTextarea.value = entry;
+        if (typeof stdinTextarea.focus === "function") stdinTextarea.focus();
+      }, chipOpts);
+      stdinHistoryChips.appendChild(chip);
+    }
+  };
+  renderStdinHistory();
+
   const stdinFooter = document.createElement("div");
   stdinFooter.className = "c-stdin-footer";
 
@@ -1171,7 +1280,7 @@ export function mountCRunnerView(containerEl, {
   btnSendStdin.innerHTML = '<span data-icon="play"></span><span>Ejecutar por lotes</span>';
 
   stdinFooter.append(btnClearStdin, btnSendStdin);
-  stdinCard.append(stdinHeader, stdinTextarea, stdinFooter);
+  stdinCard.append(stdinHeader, stdinTextarea, stdinHistoryWrap, stdinFooter);
   stdinDetails.appendChild(stdinCard);
 
   // 3. Tarjeta Terminal Interactiva (Paso a Paso)
@@ -1287,6 +1396,8 @@ export function mountCRunnerView(containerEl, {
       effectiveStdin = sessionInputs.join("\n") + "\n";
     } else if (batchValue) {
       effectiveStdin = batchValue + "\n";
+      stdinHistoryEntries = saveCStdinHistoryEntry(projectId, batchValue);
+      renderStdinHistory();
     }
 
     const payload = buildWandboxPayload({
@@ -1325,6 +1436,7 @@ export function mountCRunnerView(containerEl, {
       return compileAndRunClangWorker(resolvedPayload, {
         timeoutMs: 90000,
         signal: activeRequestController?.signal || null,
+        workerFactory,
         workerRef: wasmWorkerRef,
         onPhase: (phase) => {
           if (isDestroyed) return;
@@ -1667,6 +1779,14 @@ export function mountCRunnerView(containerEl, {
     }, listenerOpts);
   }
 
+  const handlePageHide = () => {
+    try { activeRequestController?.abort(); } catch (_) {}
+    terminateWasmWorkerRef(wasmWorkerRef);
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", handlePageHide, listenerOpts);
+  }
+
   // Ejecución inicial automática al montar
   executeStep(null);
 
@@ -1675,6 +1795,7 @@ export function mountCRunnerView(containerEl, {
       isDestroyed = true;
       pendingResetAfterAbort = false;
       resetErrLineListeners();
+      resetStdinHistoryListeners();
       if (focusTimerId) {
         clearTimeout(focusTimerId);
         focusTimerId = 0;
@@ -1682,6 +1803,9 @@ export function mountCRunnerView(containerEl, {
       try { activeRequestController?.abort(); } catch (_) {}
       terminateWasmWorkerRef(wasmWorkerRef);
       try { listenerAbort?.abort(); } catch (_) {}
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("pagehide", handlePageHide);
+      }
       if (!listenerAbort) {
         containerEl.removeEventListener("keydown", handleKeydown);
       }

@@ -7,6 +7,7 @@ import {
 } from "../security/credentialGuard.js";
 import { instrumentLoops } from "../preview/loopGuard.js";
 import { isBlockedPreviewUrlScheme, isIgnoredPreviewPath, buildSafeImageDataUrl } from "../preview/previewUtils.js";
+import { PYTHON_FS_SAFE_EXTENSIONS, MAX_PYTHON_FS_FILES } from "../preview/pythonRunner.js";
 import { downloadBlob } from "../utils/dom.js";
 
 function defaultGenerateBridgeNonce() {
@@ -31,12 +32,18 @@ const PREVIEW_SANDBOX_BY_MODE = Object.freeze({
 });
 
 let sqlRunnerModPromise = null;
+let sqlRunnerModCache = null;
 function loadSqlRunner() {
   if (!sqlRunnerModPromise) {
-    sqlRunnerModPromise = import("../preview/sqlRunner.js").catch((err) => {
-      sqlRunnerModPromise = null;
-      throw err;
-    });
+    sqlRunnerModPromise = import("../preview/sqlRunner.js")
+      .then((mod) => {
+        sqlRunnerModCache = mod;
+        return mod;
+      })
+      .catch((err) => {
+        sqlRunnerModPromise = null;
+        throw err;
+      });
   }
   return sqlRunnerModPromise;
 }
@@ -780,6 +787,29 @@ export function initLivePreviewModal({
       void handleResolvePreviewAsset(data, currentBridgeNonce);
       return;
     }
+    if (data.action === "sql-history-push") {
+      if (
+        currentSandboxMode === "sql" &&
+        typeof data.query === "string" &&
+        data.query.trim().length > 0 &&
+        data.query.length <= 4000
+      ) {
+        const snap = getWorkspaceSnapshot();
+        const targetProjectId = snap?.projectId || "default";
+        if (sqlRunnerModCache && typeof sqlRunnerModCache.saveSqlQueryHistoryEntry === "function") {
+          sqlRunnerModCache.saveSqlQueryHistoryEntry(targetProjectId, data.query);
+        } else {
+          void loadSqlRunner()
+            .then(({ saveSqlQueryHistoryEntry }) => {
+              if (!destroyed && typeof saveSqlQueryHistoryEntry === "function") {
+                saveSqlQueryHistoryEntry(targetProjectId, data.query);
+              }
+            })
+            .catch(() => {});
+        }
+      }
+      return;
+    }
     appendConsoleLine(data.level || "log", data.text || "");
   }, listenOpts);
 
@@ -1105,7 +1135,7 @@ export function initLivePreviewModal({
     }
   }
 
-  async function showCRunnerView(activeFile, companionFiles = [], expectedSeq = renderSeq) {
+  async function showCRunnerView(activeFile, companionFiles = [], expectedSeq = renderSeq, projectId = "") {
     previewSessionActive = true;
     stopIframe();
     clearConsoleOutput();
@@ -1159,6 +1189,7 @@ export function initLivePreviewModal({
       const runnerInstance = mountCRunnerView(cRunnerContainer, {
         activeFile,
         companionFiles,
+        projectId,
         onCompilerResult({ success, errors }) {
           if (!success && errors && errors.length > 0) {
             if (typeof onClearErrorMarkers === "function") {
@@ -1339,15 +1370,33 @@ export function initLivePreviewModal({
       if (isStale()) return;
     }
     const folderPrefix = folder ? `${folder}/` : "";
-    const unloadedFolderCompanions = (files || []).filter((f) => {
-      if (!f || !f.path || !isFileContentUnloaded(f)) return false;
-      const clean = normalizePath(f.path);
-      if (isIgnoredPreviewPath(clean)) return false;
-      if (MARKDOWN_EXTENSIONS.has(ext)) {
-        return IMAGE_EXTENSIONS.has(getFileExtension(clean));
+    let unloadedFolderCompanions = [];
+    if (PYTHON_EXTENSIONS.has(ext)) {
+      const pySameFolder = [];
+      const pyOtherFolder = [];
+      for (const f of files || []) {
+        if (!f || !f.path || f.isFolder || f.isBinary || !isFileContentUnloaded(f)) continue;
+        const clean = normalizePath(f.path);
+        if (isIgnoredPreviewPath(clean) || isSensitivePreviewAssetPath(clean)) continue;
+        if (!PYTHON_FS_SAFE_EXTENSIONS.has(getFileExtension(clean))) continue;
+        if (!folderPrefix || clean.startsWith(folderPrefix)) {
+          pySameFolder.push(f);
+        } else {
+          pyOtherFolder.push(f);
+        }
       }
-      return !folderPrefix || clean.startsWith(folderPrefix);
-    }).slice(0, MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP);
+      unloadedFolderCompanions = [...pySameFolder, ...pyOtherFolder].slice(0, MAX_PYTHON_FS_FILES);
+    } else {
+      unloadedFolderCompanions = (files || []).filter((f) => {
+        if (!f || !f.path || !isFileContentUnloaded(f)) return false;
+        const clean = normalizePath(f.path);
+        if (isIgnoredPreviewPath(clean)) return false;
+        if (MARKDOWN_EXTENSIONS.has(ext)) {
+          return IMAGE_EXTENSIONS.has(getFileExtension(clean));
+        }
+        return !folderPrefix || clean.startsWith(folderPrefix);
+      }).slice(0, MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP);
+    }
     if (unloadedFolderCompanions.length > 0) {
       await loadFilesBatch(unloadedFolderCompanions);
       if (isStale()) return;
@@ -1358,7 +1407,7 @@ export function initLivePreviewModal({
     if (PYTHON_EXTENSIONS.has(ext)) {
       hideWebNavigationControls();
       const renderNonce = String(generateBridgeNonce() || "");
-      const compiledPyHtml = buildStandalonePythonPreview(activeFile, hydratedSameFolderFiles, folder, {
+      const compiledPyHtml = buildStandalonePythonPreview(activeFile, files, folder, {
         bridgeNonce: renderNonce
       });
       showRunnableIframe({
@@ -1393,10 +1442,14 @@ export function initLivePreviewModal({
     // 6. Pestaña SQL (.sql): base de datos SQLite interactiva en WebAssembly
     if (SQL_EXTENSIONS.has(ext)) {
       hideWebNavigationControls();
-      const { buildSqlRunnerPreview } = await loadSqlRunner();
+      const { buildSqlRunnerPreview, loadSqlQueryHistory } = await loadSqlRunner();
       if (isStale()) return;
       const renderNonce = String(generateBridgeNonce() || "");
-      const compiledSqlHtml = buildSqlRunnerPreview(activeFile, { bridgeNonce: renderNonce });
+      const recentQueries = typeof loadSqlQueryHistory === "function" ? loadSqlQueryHistory(projectId) : [];
+      const compiledSqlHtml = buildSqlRunnerPreview(activeFile, {
+        bridgeNonce: renderNonce,
+        recentQueries
+      });
       showRunnableIframe({
         headerTitle: "Vista previa de SQL (SQLite)",
         badgeText: activeFile.path,
@@ -1414,7 +1467,7 @@ export function initLivePreviewModal({
     // 7. TypeScript / TSX (.ts / .tsx): ejecución offline en navegador o compilador remoto
     if (TS_EXTENSIONS.has(ext)) {
       if (tsRunOverride === "compiler") {
-        await showCRunnerView(activeFile, hydratedSameFolderFiles, seq);
+        await showCRunnerView(activeFile, hydratedSameFolderFiles, seq, projectId);
         return;
       }
       const savedHtml = getSavedPreviewHtml(projectId);
@@ -1476,7 +1529,7 @@ export function initLivePreviewModal({
       JAVA_EXTENSIONS.has(ext) ||
       CSHARP_EXTENSIONS.has(ext)
     ) {
-      await showCRunnerView(activeFile, hydratedSameFolderFiles, seq);
+      await showCRunnerView(activeFile, hydratedSameFolderFiles, seq, projectId);
       return;
     }
 

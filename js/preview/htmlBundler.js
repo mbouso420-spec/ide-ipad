@@ -825,7 +825,7 @@ export function bundleHtmlWithFolderAssets(
   });
 
   html = html.replace(/\bstyle\s*=\s*(["'])([\s\S]*?)\1/gi, (fullAttr, quote, styleBody) => {
-    if (!styleBody || !/url\s*\(/i.test(styleBody)) return fullAttr;
+    if (!styleBody || !/(?:url|image-set)\s*\(/i.test(styleBody)) return fullAttr;
     const decodedStyle = decodeHtmlEntities(styleBody);
     const inlined = inlineCssUrls(decodedStyle, dir);
     const safeInlined = quote === '"' ? inlined.replace(/"/g, "'") : inlined.replace(/'/g, '"');

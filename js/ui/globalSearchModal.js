@@ -1,4 +1,8 @@
-import { searchInFiles } from "../search/projectSearch.js";
+import {
+  searchInProjectFiles,
+  buildReplaceAllPreview,
+  replaceInProjectFiles
+} from "../search/projectSearch.js";
 import { icon } from "./icons.js";
 import { keyboardRouter } from "./keyboardRouter.js";
 import { escapeHtml } from "../utils/dom.js";
@@ -6,7 +10,7 @@ import { escapeHtml } from "../utils/dom.js";
 /**
  * Controlador del Diálogo de Búsqueda Global en Archivos (Cmd/Ctrl + Shift + F)
  */
-export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
+export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll }) {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = controller ? { signal: controller.signal } : undefined;
   const dialog = document.getElementById("global-search-dialog");
@@ -28,6 +32,141 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
   let flatMatchItems = [];
   let renderedRows = [];
   let selectedIndex = 0;
+  let lastSearchResult = null;
+  let pendingPreview = null;
+
+  // Montaje dinámico de filtros de ruta y controles de reemplazo (sin modificar index.html)
+  const mountedNodes = [];
+  const headerHost =
+    dialog?.querySelector?.(".search-dialog-header") ||
+    (statsEl?.parentElement && statsEl.parentElement !== document.body ? statsEl.parentElement : null) ||
+    dialog;
+
+  let includeInput = document.getElementById("global-search-include");
+  let excludeInput = document.getElementById("global-search-exclude");
+  let replaceInput = document.getElementById("global-search-replace-input");
+  let replaceAllBtn = document.getElementById("btn-global-replace-all");
+  let replacePreviewEl = document.getElementById("global-search-replace-preview");
+
+  function insertIntoHeader(node) {
+    if (!headerHost || !node) return;
+    if (statsEl && statsEl.parentElement === headerHost && typeof headerHost.insertBefore === "function") {
+      headerHost.insertBefore(node, statsEl);
+    } else if (typeof headerHost.appendChild === "function") {
+      headerHost.appendChild(node);
+    }
+    mountedNodes.push(node);
+  }
+
+  if (headerHost && typeof document.createElement === "function") {
+    if (!includeInput || !excludeInput) {
+      const filtersRow = document.createElement("div");
+      filtersRow.className = "search-filters-row";
+      if (filtersRow.style) {
+        filtersRow.style.display = "grid";
+        filtersRow.style.gridTemplateColumns = "1fr 1fr";
+        filtersRow.style.gap = "var(--space-xs, 6px)";
+      }
+
+      if (!includeInput) {
+        includeInput = document.createElement("input");
+        includeInput.type = "text";
+        includeInput.id = "global-search-include";
+        includeInput.className = "field-control search-filter-input";
+        includeInput.setAttribute("aria-label", "Incluir archivos");
+        includeInput.placeholder = "Incluir archivos (ej. *.js, src/)";
+        includeInput.autocomplete = "off";
+        includeInput.spellcheck = false;
+      }
+
+      if (!excludeInput) {
+        excludeInput = document.createElement("input");
+        excludeInput.type = "text";
+        excludeInput.id = "global-search-exclude";
+        excludeInput.className = "field-control search-filter-input";
+        excludeInput.setAttribute("aria-label", "Excluir archivos");
+        excludeInput.placeholder = "Excluir archivos (ej. dist/, tests/, *.min.js)";
+        excludeInput.autocomplete = "off";
+        excludeInput.spellcheck = false;
+      }
+
+      filtersRow.appendChild(includeInput);
+      filtersRow.appendChild(excludeInput);
+      insertIntoHeader(filtersRow);
+    }
+
+    if (!replaceInput || !replaceAllBtn) {
+      const replaceRow = document.createElement("div");
+      replaceRow.className = "search-replace-row";
+      if (replaceRow.style) {
+        replaceRow.style.display = "flex";
+        replaceRow.style.alignItems = "center";
+        replaceRow.style.gap = "var(--space-xs, 6px)";
+      }
+
+      if (!replaceInput) {
+        replaceInput = document.createElement("input");
+        replaceInput.type = "text";
+        replaceInput.id = "global-search-replace-input";
+        replaceInput.className = "field-control search-replace-input";
+        replaceInput.setAttribute("aria-label", "Reemplazar por");
+        replaceInput.placeholder = "Reemplazar por…";
+        replaceInput.autocomplete = "off";
+        replaceInput.spellcheck = false;
+        if (replaceInput.style) {
+          replaceInput.style.flex = "1";
+        }
+      }
+
+      if (!replaceAllBtn) {
+        replaceAllBtn = document.createElement("button");
+        replaceAllBtn.type = "button";
+        replaceAllBtn.id = "btn-global-replace-all";
+        replaceAllBtn.className = "btn btn-secondary btn-sm";
+        replaceAllBtn.textContent = "Reemplazar todo";
+        replaceAllBtn.disabled = true;
+      }
+
+      replaceRow.appendChild(replaceInput);
+      replaceRow.appendChild(replaceAllBtn);
+      insertIntoHeader(replaceRow);
+    }
+
+    if (!replacePreviewEl) {
+      replacePreviewEl = document.createElement("div");
+      replacePreviewEl.id = "global-search-replace-preview";
+      replacePreviewEl.className = "search-replace-preview";
+      replacePreviewEl.hidden = true;
+      replacePreviewEl.setAttribute("role", "region");
+      replacePreviewEl.setAttribute("aria-label", "Vista previa de reemplazo masivo");
+      if (replacePreviewEl.style) {
+        replacePreviewEl.style.border = "var(--rule-hair, 1px) solid var(--color-rule, #334155)";
+        replacePreviewEl.style.borderRadius = "var(--radius-card, 8px)";
+        replacePreviewEl.style.background = "var(--color-paper-2, rgba(15, 23, 42, 0.45))";
+        replacePreviewEl.style.padding = "var(--space-sm, 10px)";
+        replacePreviewEl.style.marginTop = "var(--space-xs, 6px)";
+        replacePreviewEl.style.fontSize = "var(--text-xs, 12px)";
+      }
+      if (typeof headerHost.appendChild === "function") {
+        headerHost.appendChild(replacePreviewEl);
+        mountedNodes.push(replacePreviewEl);
+      }
+    }
+  }
+
+  function hideReplacePreview() {
+    pendingPreview = null;
+    if (replacePreviewEl) {
+      replacePreviewEl.hidden = true;
+      replacePreviewEl.innerHTML = "";
+    }
+  }
+
+  function updateReplaceButtonState() {
+    if (!replaceAllBtn) return;
+    const hasMatches = Boolean(lastSearchResult && lastSearchResult.totalMatches > 0 && !lastSearchResult.error);
+    replaceAllBtn.disabled = !hasMatches;
+  }
 
   function open() {
     if (!dialog) return;
@@ -36,6 +175,12 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
     if (input) {
       input.value = "";
     }
+    if (replaceInput) {
+      replaceInput.value = "";
+    }
+    lastSearchResult = null;
+    hideReplacePreview();
+    updateReplaceButtonState();
     flatMatchItems = [];
     renderedRows = [];
     selectedIndex = 0;
@@ -51,16 +196,23 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
     if (focusRaf && typeof window.cancelAnimationFrame === "function") {
       window.cancelAnimationFrame(focusRaf);
     }
-    focusRaf = window.requestAnimationFrame(() => {
-      focusRaf = 0;
-      input?.focus();
-    });
+    if (typeof window.requestAnimationFrame === "function") {
+      focusRaf = window.requestAnimationFrame(() => {
+        focusRaf = 0;
+        input?.focus();
+      });
+    } else {
+      input?.focus?.();
+    }
   }
 
   function clearSearchCache() {
     flatMatchItems = [];
     renderedRows = [];
     selectedIndex = 0;
+    lastSearchResult = null;
+    hideReplacePreview();
+    updateReplaceButtonState();
     if (resultsEl) {
       resultsEl.innerHTML = "";
     }
@@ -81,21 +233,31 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
   }
 
   function performSearch() {
+    hideReplacePreview();
     const query = input ? input.value : "";
     if (!query.trim()) {
       flatMatchItems = [];
       renderedRows = [];
       selectedIndex = 0;
+      lastSearchResult = null;
+      updateReplaceButtonState();
       renderEmptyState("Escribí un texto o expresión regular para buscar en todo el proyecto.");
       return;
     }
 
+    const includePattern = includeInput ? includeInput.value : "";
+    const excludePattern = excludeInput ? excludeInput.value : "";
     const files = typeof getFiles === "function" ? getFiles() : [];
-    const searchRes = searchInFiles(files, query, {
+    const searchRes = searchInProjectFiles(files, query, {
       caseSensitive: isCaseSensitive,
       matchWholeWord: isMatchWholeWord,
-      isRegex
+      isRegex,
+      includePattern,
+      excludePattern
     });
+
+    lastSearchResult = searchRes;
+    updateReplaceButtonState();
 
     if (searchRes.error) {
       renderedRows = [];
@@ -116,6 +278,174 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
 
     selectedIndex = 0;
     renderResults(searchRes, query);
+  }
+
+  function renderReplacePreviewPanel(preview) {
+    if (!replacePreviewEl) return;
+    if (!preview || preview.error) {
+      hideReplacePreview();
+      if (preview?.error) renderErrorState(preview.error);
+      return;
+    }
+    if (preview.totalReplacements <= 0 || preview.filesAffected <= 0) {
+      hideReplacePreview();
+      return;
+    }
+
+    pendingPreview = preview;
+    const repText = preview.totalReplacements === 1
+      ? "1 reemplazo"
+      : `${preview.totalReplacements} reemplazos`;
+    const filesText = preview.filesAffected === 1
+      ? "1 archivo"
+      : `${preview.filesAffected} archivos`;
+
+    const samplesHtml = preview.samples.map((sample) => {
+      const linesHtml = sample.lines.map((ln) => `
+        <div class="search-preview-line code-font" style="margin-top:4px;padding:4px 6px;border-radius:4px;background:var(--color-editor-bg, rgba(0,0,0,0.2));overflow:hidden;text-overflow:ellipsis;">
+          <div style="opacity:0.75;">L${ln.line} − ${escapeHtml(ln.before)}</div>
+          <div style="font-weight:600;">L${ln.line} + ${escapeHtml(ln.after)}</div>
+        </div>
+      `).join("");
+      const omittedLinesHtml = sample.omittedLines > 0
+        ? `<div style="opacity:0.7;margin-top:2px;">… y ${sample.omittedLines} línea(s) más en este archivo</div>`
+        : "";
+      return `
+        <div class="search-preview-file" style="margin-top:6px;">
+          <div style="font-weight:600;">${escapeHtml(sample.path)} <span style="opacity:0.7;">(${sample.totalMatches})</span></div>
+          ${linesHtml}
+          ${omittedLinesHtml}
+        </div>
+      `;
+    }).join("");
+
+    const omittedFilesHtml = preview.omittedFiles > 0
+      ? `<div class="search-preview-more" style="opacity:0.75;margin-top:6px;">… y ${preview.omittedFiles} archivo(s) más.</div>`
+      : "";
+
+    replacePreviewEl.innerHTML = "";
+
+    const previewHeader = document.createElement("div");
+    previewHeader.className = "search-replace-preview-header";
+    if (previewHeader.style) {
+      previewHeader.style.display = "flex";
+      previewHeader.style.alignItems = "center";
+      previewHeader.style.justifyContent = "space-between";
+      previewHeader.style.gap = "8px";
+      previewHeader.style.flexWrap = "wrap";
+    }
+
+    const summaryTitle = document.createElement("strong");
+    summaryTitle.textContent = `Vista previa: ${repText} en ${filesText}`;
+
+    const actionsWrap = document.createElement("div");
+    actionsWrap.className = "search-replace-preview-actions";
+    if (actionsWrap.style) {
+      actionsWrap.style.display = "flex";
+      actionsWrap.style.gap = "6px";
+    }
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.id = "btn-confirm-replace-all";
+    confirmBtn.className = "btn btn-primary btn-sm";
+    confirmBtn.textContent = "Confirmar reemplazo";
+    confirmBtn.addEventListener("click", () => {
+      confirmReplaceAll();
+    }, listenOpts);
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.id = "btn-cancel-replace-all";
+    cancelBtn.className = "btn btn-ghost btn-sm";
+    cancelBtn.textContent = "Cancelar";
+    cancelBtn.addEventListener("click", () => {
+      hideReplacePreview();
+    }, listenOpts);
+
+    actionsWrap.appendChild(confirmBtn);
+    actionsWrap.appendChild(cancelBtn);
+    previewHeader.appendChild(summaryTitle);
+    previewHeader.appendChild(actionsWrap);
+
+    const samplesContainer = document.createElement("div");
+    samplesContainer.className = "search-replace-preview-samples";
+    if (samplesContainer.style) {
+      samplesContainer.style.maxHeight = "180px";
+      samplesContainer.style.overflowY = "auto";
+      samplesContainer.style.marginTop = "4px";
+    }
+    samplesContainer.innerHTML = `${samplesHtml}${omittedFilesHtml}`;
+
+    replacePreviewEl.appendChild(previewHeader);
+    replacePreviewEl.appendChild(samplesContainer);
+    replacePreviewEl.hidden = false;
+  }
+
+  function requestReplaceAllPreview() {
+    if (!lastSearchResult || lastSearchResult.error || lastSearchResult.totalMatches <= 0) {
+      hideReplacePreview();
+      return;
+    }
+    const query = input ? input.value : "";
+    const replacement = replaceInput ? replaceInput.value : "";
+    const preview = buildReplaceAllPreview(lastSearchResult, query, replacement, {
+      caseSensitive: isCaseSensitive,
+      matchWholeWord: isMatchWholeWord,
+      isRegex
+    });
+    renderReplacePreviewPanel(preview);
+  }
+
+  async function confirmReplaceAll() {
+    if (!pendingPreview) return;
+    const query = input ? input.value : "";
+    const replacement = replaceInput ? replaceInput.value : "";
+    const includePattern = includeInput ? includeInput.value : "";
+    const excludePattern = excludeInput ? excludeInput.value : "";
+    const files = typeof getFiles === "function" ? getFiles() : [];
+
+    const replaceRes = replaceInProjectFiles(files, query, replacement, {
+      caseSensitive: isCaseSensitive,
+      matchWholeWord: isMatchWholeWord,
+      isRegex,
+      includePattern,
+      excludePattern
+    });
+
+    hideReplacePreview();
+
+    if (replaceRes.error) {
+      renderErrorState(replaceRes.error);
+      return;
+    }
+
+    if (typeof onReplaceAll === "function") {
+      await onReplaceAll(replaceRes, {
+        query,
+        replacement,
+        includePattern,
+        excludePattern,
+        caseSensitive: isCaseSensitive,
+        matchWholeWord: isMatchWholeWord,
+        isRegex
+      });
+    } else if (dialog && typeof dialog.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      dialog.dispatchEvent(new CustomEvent("ide:global-replace-all", { detail: replaceRes }));
+    }
+
+    if (typeof onReplaceAll === "function") {
+      performSearch();
+    }
+    if (statsEl) {
+      const repLabel = replaceRes.totalReplacements === 1
+        ? "1 reemplazo"
+        : `${replaceRes.totalReplacements} reemplazos`;
+      const fileLabel = replaceRes.filesAffected === 1
+        ? "1 archivo"
+        : `${replaceRes.filesAffected} archivos`;
+      statsEl.textContent = `Reemplazo aplicado: ${repLabel} en ${fileLabel}`;
+    }
   }
 
   function renderEmptyState(message) {
@@ -259,11 +589,22 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
     onSelectMatch?.(match);
   }, listenOpts);
 
-  input?.addEventListener("input", () => {
+  const scheduleSearch = () => {
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       performSearch();
     }, 150);
+  };
+
+  input?.addEventListener("input", scheduleSearch, listenOpts);
+  includeInput?.addEventListener("input", scheduleSearch, listenOpts);
+  excludeInput?.addEventListener("input", scheduleSearch, listenOpts);
+  replaceInput?.addEventListener("input", () => {
+    hideReplacePreview();
+  }, listenOpts);
+
+  replaceAllBtn?.addEventListener("click", () => {
+    requestReplaceAllPreview();
   }, listenOpts);
 
   input?.addEventListener("keydown", (e) => {
@@ -321,6 +662,10 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch }) {
       }
       clearSearchCache();
       controller?.abort();
+      for (const node of mountedNodes) {
+        node?.remove?.();
+      }
+      mountedNodes.length = 0;
     }
   };
 }

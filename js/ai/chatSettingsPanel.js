@@ -25,6 +25,7 @@ import {
   validateApiKey
 } from "./providers.js";
 import {
+  CONTROL_CHARS_RE,
   checkAuthLockout,
   computeTokenFingerprint,
   formatRemainingCooldown,
@@ -34,6 +35,32 @@ import {
   validateCredentialFormat
 } from "../security/credentialGuard.js";
 import { broadcastWorkspaceChange } from "../storage/workspaceDb.js";
+
+const NON_LATIN1_RE = /[^\x00-\xff]/;
+const NON_ASCII_PRINTABLE_RE = /[^\x20-\x7e]/;
+
+export function inspectInvalidApiKeyChars(rawVal) {
+  if (typeof rawVal !== "string" || rawVal.length === 0) {
+    return "";
+  }
+  if (CONTROL_CHARS_RE.test(rawVal)) {
+    return "La clave pegada contiene caracteres de control o saltos de línea y no se guardó. Copiala nuevamente sin formato.";
+  }
+  if (NON_LATIN1_RE.test(rawVal)) {
+    return "La clave pegada contiene caracteres Unicode no válidos (fuera de Latin-1/ASCII) y no se guardó. Revisá que no haya símbolos ocultos al copiar.";
+  }
+  const trimmed = rawVal.trim();
+  if (!trimmed) {
+    return "La clave pegada solo contiene espacios y no se guardó.";
+  }
+  if (/\s/.test(trimmed)) {
+    return "La clave pegada contiene espacios internos y no se guardó. Pegala en una sola línea sin espacios.";
+  }
+  if (NON_ASCII_PRINTABLE_RE.test(trimmed)) {
+    return "La clave pegada contiene caracteres fuera de ASCII imprimible y no se guardó. Revisá que la copia sea válida.";
+  }
+  return "";
+}
 
 export function createChatSettingsPanel({
   onKeysImported,
@@ -138,6 +165,21 @@ export function createChatSettingsPanel({
     toggleKeyVisBtn.setAttribute("aria-label", visible ? "Ocultar clave" : "Mostrar clave");
   }
 
+  function setProviderHelpFeedback(message, isError = false) {
+    if (providerHelpEl) {
+      providerHelpEl.textContent = message;
+      providerHelpEl.classList?.toggle("is-error", Boolean(isError));
+      providerHelpEl.setAttribute?.("role", isError ? "alert" : "status");
+    }
+    if (apiKeyInput) {
+      if (isError) {
+        apiKeyInput.setAttribute?.("aria-invalid", "true");
+      } else {
+        apiKeyInput.removeAttribute?.("aria-invalid");
+      }
+    }
+  }
+
   function syncApiKeyMaskPlaceholder(providerId) {
     keyVisible = false;
     syncKeyVisibilityButton(false);
@@ -147,6 +189,7 @@ export function createChatSettingsPanel({
     setKeyPresence(provider.id, savedKey);
     apiKeyInput.value = "";
     apiKeyInput.type = "password";
+    apiKeyInput.removeAttribute?.("aria-invalid");
     apiKeyInput.placeholder = savedKey
       ? `Guardada (${maskCredentialPreview(savedKey)}) — pegá otra para cambiar`
       : provider.keyPlaceholder;
@@ -254,9 +297,9 @@ export function createChatSettingsPanel({
       const savedKey = getApiKey(provider.id);
       const current = getCurrentKeyCheck(provider.id, savedKey);
       if (current && (current.status === "invalid" || current.status === "locked") && current.message) {
-        providerHelpEl.textContent = redactSensitiveTokens(current.message, [savedKey]);
+        setProviderHelpFeedback(redactSensitiveTokens(current.message, [savedKey]), true);
       } else {
-        providerHelpEl.textContent = provider.helpText;
+        setProviderHelpFeedback(provider.helpText, false);
       }
     }
 
@@ -335,7 +378,7 @@ export function createChatSettingsPanel({
       keyChecks.set(providerId, { fingerprint: keyFp, status: "invalid", message: fmt.reason });
       updateModelStrip();
       if (providerId === activeProviderId && providerHelpEl && announce) {
-        providerHelpEl.textContent = fmt.reason;
+        setProviderHelpFeedback(fmt.reason, true);
       }
       return;
     }
@@ -471,12 +514,44 @@ export function createChatSettingsPanel({
     }
   }, listenOpts);
 
-  apiKeyInput?.addEventListener("input", () => {
-    const rawVal = apiKeyInput.value;
-    if (!rawVal.trim()) {
+  apiKeyInput?.addEventListener("paste", (event) => {
+    const pasted = event?.clipboardData?.getData?.("text");
+    if (typeof pasted !== "string" || pasted.length === 0) {
       return;
     }
+    const charError = inspectInvalidApiKeyChars(pasted);
+    if (charError) {
+      event.preventDefault?.();
+      clearKeyCheckTimer();
+      setProviderHelpFeedback(charError, true);
+    }
+  }, listenOpts);
+
+  apiKeyInput?.addEventListener("input", () => {
+    const rawVal = apiKeyInput.value;
+    if (rawVal.length === 0) {
+      apiKeyInput.removeAttribute?.("aria-invalid");
+      return;
+    }
+    const charError = inspectInvalidApiKeyChars(rawVal);
+    if (charError) {
+      clearKeyCheckTimer();
+      setProviderHelpFeedback(charError, true);
+      return;
+    }
+    const trimmed = rawVal.trim();
     saveApiKey(activeProviderId, rawVal);
+    const persistedKey = getApiKey(activeProviderId);
+    if (persistedKey !== trimmed) {
+      clearKeyCheckTimer();
+      setProviderHelpFeedback(
+        "No se pudo guardar la clave pegada porque contiene caracteres inválidos o el almacenamiento no está disponible.",
+        true
+      );
+      return;
+    }
+    apiKeyInput.removeAttribute?.("aria-invalid");
+    providerHelpEl?.classList?.remove("is-error");
     refreshKeyPresenceCache(activeProviderId);
     syncCredentialsBackup();
     scheduleKeyValidation(activeProviderId, 700, true);
@@ -512,6 +587,8 @@ export function createChatSettingsPanel({
     refreshKeyPresenceCache(activeProviderId);
     syncCredentialsBackup();
     syncApiKeyMaskPlaceholder(activeProviderId);
+    const provider = AI_PROVIDERS[activeProviderId] ?? AI_PROVIDERS.gemini;
+    setProviderHelpFeedback(provider.helpText, false);
     scheduleKeyValidation(activeProviderId, 0, false);
     onSettingsChanged?.();
   }, listenOpts);

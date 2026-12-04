@@ -98,7 +98,7 @@ describe("Bóveda Cifrada de Credenciales (AES-GCM 256 + PBKDF2-SHA256)", () => 
   });
 
   test("Valida contraseña mínima, iteraciones seguras y formatos inválidos", async () => {
-    assert.equal(DEFAULT_PBKDF2_ITERATIONS, 310_000);
+    assert.equal(DEFAULT_PBKDF2_ITERATIONS, 600_000);
     assert.equal(MIN_PASSPHRASE_LENGTH, 10);
 
     await assert.rejects(
@@ -171,7 +171,7 @@ describe("Bóveda Cifrada de Credenciales (AES-GCM 256 + PBKDF2-SHA256)", () => 
       return el;
     };
 
-    const waitUntil = async (pred, timeoutMs = 1500) => {
+    const waitUntil = async (pred, timeoutMs = 5000) => {
       const deadline = Date.now() + timeoutMs;
       while (!pred() && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 15));

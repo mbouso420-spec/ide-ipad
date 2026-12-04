@@ -1276,6 +1276,10 @@ export function buildRuntimeAssetsBridgeScript(
       var dataUrl = typeof d.dataUrl === "string" && d.dataUrl.indexOf("data:image/") === 0 ? d.dataUrl : null;
       if (dataUrl) {
         registerResolvedUrlInMap(String(d.canonicalPath || ref), dataUrl);
+        if (ref && d.canonicalPath && ref !== d.canonicalPath && !resolveUrl(ref)) {
+          var normRefKey = cleanNormPath(decodeRef(ref));
+          if (normRefKey) registerResolvedUrlInMap(normRefKey, dataUrl);
+        }
       } else if (ref) {
         missedAssetRefs[ref] = true;
       }
@@ -1293,34 +1297,28 @@ export function buildRuntimeAssetsBridgeScript(
     var origSetAttr = Element.prototype.setAttribute;
     var origSetAttrNS = typeof Element.prototype.setAttributeNS === "function" ? Element.prototype.setAttributeNS : null;
 
-    function requestAssetFromParent(el, attrName, rawRef) {
-      if (!canResolveFromParent || !el || el.nodeType !== 1 || !isLocalRelativeRef(rawRef)) return;
-      if (missedAssetRefs[rawRef]) return;
-      try { origSetAttr.call(el, "data-studio-resolving", "1"); } catch (_) {}
-      var cb = function (dataUrl) {
-        try {
-          if (typeof el.removeAttribute === "function") {
-            el.removeAttribute("data-studio-resolving");
-          } else {
-            origSetAttr.call(el, "data-studio-resolving", "");
-          }
-        } catch (_) {}
-        if (dataUrl) {
-          var currentAttr = el.getAttribute ? el.getAttribute(attrName) : null;
-          if (currentAttr === null || currentAttr === rawRef) {
-            origSetAttr.call(el, attrName, dataUrl);
-          }
+    function clearResolvingAttr(el) {
+      try {
+        if (typeof el.removeAttribute === "function") {
+          el.removeAttribute("data-studio-resolving");
         } else {
-          try {
-            parent.postMessage({
-              source: "studio-ide-preview",
-              nonce: bridgeNonce,
-              level: "warn",
-              text: '[Vista previa] No se pudo cargar la imagen local: "' + String(rawRef).slice(0, 120) + '" (verificá que exista en el repositorio y pese ≤ 25 MB; si ya estaba en GitHub, tocá Repositorio → Actualizar remoto).'
-            }, "*");
-          } catch (_) {}
+          origSetAttr.call(el, "data-studio-resolving", "");
         }
-      };
+      } catch (_) {}
+    }
+
+    function warnMissingAsset(rawRef) {
+      try {
+        parent.postMessage({
+          source: "studio-ide-preview",
+          nonce: bridgeNonce,
+          level: "warn",
+          text: '[Vista previa] No se pudo cargar la imagen local: "' + String(rawRef).slice(0, 120) + '" (verificá que exista en el repositorio y pese ≤ 25 MB; si ya estaba en GitHub, tocá Repositorio → Actualizar remoto).'
+        }, "*");
+      } catch (_) {}
+    }
+
+    function fetchAssetFromParent(rawRef, cb) {
       if (inFlightAssetRefs[rawRef]) {
         inFlightAssetRefs[rawRef].push(cb);
         return;
@@ -1340,6 +1338,94 @@ export function buildRuntimeAssetsBridgeScript(
         delete inFlightAssetRefs[rawRef];
         cb(null);
       }
+    }
+
+    function extractUnresolvedSrcsetRefs(rawSrcset) {
+      if (!rawSrcset || typeof rawSrcset !== "string") return [];
+      var parts = [];
+      var cur = "";
+      for (var i = 0; i < rawSrcset.length; i++) {
+        var ch = rawSrcset.charAt(i);
+        if (ch === ",") {
+          var tr = cur.trim();
+          if (/^data:[^\\s,]*$/i.test(tr)) {
+            cur += ch;
+            continue;
+          }
+          parts.push(cur);
+          cur = "";
+          continue;
+        }
+        cur += ch;
+      }
+      if (cur) parts.push(cur);
+      var out = [];
+      var seen = Object.create(null);
+      for (var p = 0; p < parts.length; p++) {
+        var trimmed = parts[p].trim();
+        if (!trimmed) continue;
+        var dm = /^(.*?)(\\s+\\d+(?:\\.\\d+)?[wx])$/i.exec(trimmed);
+        var u = (dm ? dm[1] : trimmed).trim();
+        if (!u || seen[u] || missedAssetRefs[u] || !isLocalRelativeRef(u) || resolveUrl(u)) continue;
+        seen[u] = true;
+        out.push(u);
+      }
+      return out;
+    }
+
+    function requestAssetFromParent(el, attrName, rawRef, attrNs) {
+      if (!canResolveFromParent || !el || el.nodeType !== 1 || !isLocalRelativeRef(rawRef)) return;
+      if (missedAssetRefs[rawRef]) return;
+      try { origSetAttr.call(el, "data-studio-resolving", "1"); } catch (_) {}
+      fetchAssetFromParent(rawRef, function (dataUrl) {
+        clearResolvingAttr(el);
+        if (dataUrl) {
+          if (attrName === "xlink:href") {
+            var curXlink = el.getAttribute ? el.getAttribute("xlink:href") : null;
+            if (curXlink === null || curXlink === rawRef) {
+              origSetAttr.call(el, "href", dataUrl);
+              if (origSetAttrNS) {
+                try { origSetAttrNS.call(el, attrNs || "http://www.w3.org/1999/xlink", "xlink:href", dataUrl); } catch (_) {}
+              }
+            }
+          } else {
+            var currentAttr = el.getAttribute ? el.getAttribute(attrName) : null;
+            if (currentAttr === null || currentAttr === rawRef) {
+              if (attrNs && origSetAttrNS) {
+                try { origSetAttrNS.call(el, attrNs, attrName, dataUrl); } catch (_) {}
+              }
+              origSetAttr.call(el, attrName, dataUrl);
+            }
+          }
+        } else {
+          warnMissingAsset(rawRef);
+        }
+      });
+    }
+
+    function requestSrcsetAssetsFromParent(el, rawSrcset) {
+      if (!canResolveFromParent || !el || el.nodeType !== 1 || !rawSrcset) return;
+      var missingRefs = extractUnresolvedSrcsetRefs(rawSrcset);
+      if (missingRefs.length === 0) return;
+      try { origSetAttr.call(el, "data-studio-resolving", "1"); } catch (_) {}
+      var pending = missingRefs.length;
+      missingRefs.forEach(function (ref) {
+        fetchAssetFromParent(ref, function (dataUrl) {
+          pending -= 1;
+          if (pending <= 0) {
+            clearResolvingAttr(el);
+          }
+          if (dataUrl) {
+            var curSet = el.getAttribute ? el.getAttribute("srcset") : null;
+            var nextSet = resolveSrcset(curSet || rawSrcset);
+            if (nextSet && nextSet !== curSet) {
+              origSetAttr.call(el, "srcset", nextSet);
+            }
+          } else {
+            warnMissingAsset(ref);
+          }
+        });
+      });
     }
 
     function patchElementMedia(el, attrName) {
@@ -1364,6 +1450,9 @@ export function buildRuntimeAssetsBridgeScript(
           if (resolvedSet && resolvedSet !== curSrcset) {
             origSetAttr.call(el, "srcset", resolvedSet);
           }
+          if (canResolveFromParent) {
+            requestSrcsetAssetsFromParent(el, resolvedSet || curSrcset);
+          }
         }
       }
       if ((checkAll || attrName === "poster") && tag === "VIDEO") {
@@ -1372,6 +1461,8 @@ export function buildRuntimeAssetsBridgeScript(
           var resolvedPoster = resolveUrl(curPoster);
           if (resolvedPoster && curPoster !== resolvedPoster) {
             origSetAttr.call(el, "poster", resolvedPoster);
+          } else if (!resolvedPoster && canResolveFromParent && isLocalRelativeRef(curPoster)) {
+            requestAssetFromParent(el, "poster", curPoster);
           }
         }
       }
@@ -1381,6 +1472,8 @@ export function buildRuntimeAssetsBridgeScript(
           var resolvedHref = resolveUrl(curHref);
           if (resolvedHref && curHref !== resolvedHref) {
             origSetAttr.call(el, "href", resolvedHref);
+          } else if (!resolvedHref && canResolveFromParent && isLocalRelativeRef(curHref)) {
+            requestAssetFromParent(el, "href", curHref);
           }
         }
         var curXlink = el.getAttribute("xlink:href");
@@ -1391,6 +1484,8 @@ export function buildRuntimeAssetsBridgeScript(
             if (origSetAttrNS) {
               try { origSetAttrNS.call(el, "http://www.w3.org/1999/xlink", "xlink:href", resolvedXlink); } catch (_) {}
             }
+          } else if (!resolvedXlink && canResolveFromParent && isLocalRelativeRef(curXlink)) {
+            requestAssetFromParent(el, "xlink:href", curXlink);
           }
         }
       }
@@ -1425,25 +1520,31 @@ export function buildRuntimeAssetsBridgeScript(
       var lowerName = String(name || "").toLowerCase();
       var tagUpper = String(this.tagName || "").toUpperCase();
       var rawValStr = String(value);
-      var needsParentResolve = false;
+      var parentResolveAttr = "";
+      var needsSrcsetResolve = false;
       if (lowerName === "src" && (tagUpper === "IMG" || tagUpper === "SOURCE" || tagUpper === "VIDEO" || tagUpper === "AUDIO" || tagUpper === "INPUT")) {
         var r = resolveUrl(rawValStr);
         if (r) value = r;
-        else if (tagUpper === "IMG" && canResolveFromParent && isLocalRelativeRef(rawValStr)) needsParentResolve = true;
+        else if (tagUpper === "IMG" && canResolveFromParent && isLocalRelativeRef(rawValStr)) parentResolveAttr = "src";
       } else if (lowerName === "srcset" && (tagUpper === "IMG" || tagUpper === "SOURCE")) {
         value = resolveSrcset(rawValStr);
+        if (canResolveFromParent) needsSrcsetResolve = true;
       } else if (lowerName === "poster" && tagUpper === "VIDEO") {
         var rp = resolveUrl(rawValStr);
         if (rp) value = rp;
+        else if (canResolveFromParent && isLocalRelativeRef(rawValStr)) parentResolveAttr = "poster";
       } else if (lowerName === "style") {
         value = rewriteCssUrls(rawValStr);
       } else if ((lowerName === "href" || lowerName === "xlink:href") && tagUpper === "IMAGE") {
         var rh = resolveUrl(rawValStr);
         if (rh) value = rh;
+        else if (canResolveFromParent && isLocalRelativeRef(rawValStr)) parentResolveAttr = lowerName;
       }
       var setRet = origSetAttr.call(this, name, value);
-      if (needsParentResolve) {
-        requestAssetFromParent(this, "src", rawValStr);
+      if (parentResolveAttr) {
+        requestAssetFromParent(this, parentResolveAttr, rawValStr);
+      } else if (needsSrcsetResolve) {
+        requestSrcsetAssetsFromParent(this, String(value));
       }
       return setRet;
     };
@@ -1452,15 +1553,22 @@ export function buildRuntimeAssetsBridgeScript(
       Element.prototype.setAttributeNS = function (ns, name, value) {
         var lowerName = String(name || "").toLowerCase();
         var tagUpper = String(this.tagName || "").toUpperCase();
+        var rawValStr = String(value);
+        var needsParentResolve = false;
         if ((lowerName === "href" || lowerName === "xlink:href") && tagUpper === "IMAGE") {
-          var rns = resolveUrl(String(value));
+          var rns = resolveUrl(rawValStr);
           if (rns) value = rns;
+          else if (canResolveFromParent && isLocalRelativeRef(rawValStr)) needsParentResolve = true;
         }
-        return origSetAttrNS.call(this, ns, name, value);
+        var nsRet = origSetAttrNS.call(this, ns, name, value);
+        if (needsParentResolve) {
+          requestAssetFromParent(this, lowerName, rawValStr, ns);
+        }
+        return nsRet;
       };
     }
 
-    function wrapUrlProp(proto, prop, resolverFn, triggerParentOnMiss) {
+    function wrapUrlProp(proto, prop, resolverFn, parentAttr) {
       try {
         var desc = Object.getOwnPropertyDescriptor(proto, prop);
         if (desc && desc.configurable && typeof desc.set === "function") {
@@ -1472,8 +1580,10 @@ export function buildRuntimeAssetsBridgeScript(
               var rawStr = String(val == null ? "" : val);
               var r = resolverFn(rawStr);
               var res = desc.set.call(this, r || val);
-              if (!r && triggerParentOnMiss && canResolveFromParent && isLocalRelativeRef(rawStr)) {
-                requestAssetFromParent(this, "src", rawStr);
+              if (parentAttr === "srcset" && canResolveFromParent) {
+                requestSrcsetAssetsFromParent(this, String(r || rawStr));
+              } else if (!r && parentAttr && canResolveFromParent && isLocalRelativeRef(rawStr)) {
+                requestAssetFromParent(this, parentAttr, rawStr);
               }
               return res;
             }
@@ -1482,18 +1592,18 @@ export function buildRuntimeAssetsBridgeScript(
       } catch (_) {}
     }
     if (typeof HTMLImageElement !== "undefined") {
-      wrapUrlProp(HTMLImageElement.prototype, "src", resolveUrl, true);
-      wrapUrlProp(HTMLImageElement.prototype, "srcset", resolveSrcset);
+      wrapUrlProp(HTMLImageElement.prototype, "src", resolveUrl, "src");
+      wrapUrlProp(HTMLImageElement.prototype, "srcset", resolveSrcset, "srcset");
     }
     if (typeof HTMLSourceElement !== "undefined") {
       wrapUrlProp(HTMLSourceElement.prototype, "src", resolveUrl);
-      wrapUrlProp(HTMLSourceElement.prototype, "srcset", resolveSrcset);
+      wrapUrlProp(HTMLSourceElement.prototype, "srcset", resolveSrcset, "srcset");
     }
     if (typeof HTMLMediaElement !== "undefined") {
       wrapUrlProp(HTMLMediaElement.prototype, "src", resolveUrl);
     }
     if (typeof HTMLVideoElement !== "undefined") {
-      wrapUrlProp(HTMLVideoElement.prototype, "poster", resolveUrl);
+      wrapUrlProp(HTMLVideoElement.prototype, "poster", resolveUrl, "poster");
     }
     if (typeof HTMLInputElement !== "undefined") {
       wrapUrlProp(HTMLInputElement.prototype, "src", resolveUrl);

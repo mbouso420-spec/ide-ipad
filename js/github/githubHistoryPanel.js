@@ -1,3 +1,4 @@
+import { icon } from "../ui/icons.js";
 import { isAbortError } from "../net/networkErrors.js";
 import { formatSafeErrorMessage } from "../security/credentialGuard.js";
 import { setGithubStatus as setStatus } from "./githubLocalBackupPanel.js";
@@ -73,6 +74,8 @@ export function initGithubHistoryPanel({
   getGithubToken,
   fetchRepoCommits,
   fetchCommitDetail,
+  onDiffCommitFile,
+  onRestoreCommitFile,
   sectionEl,
   listEl,
   statusEl,
@@ -184,6 +187,84 @@ export function initGithubHistoryPanel({
 
       fileStatsEl.append(fAddSpan, fDelSpan);
       li.append(badge, fileNameEl, fileStatsEl);
+
+      const statusKey = String(file?.status || "modified").toLowerCase();
+      const isRemoved = statusKey === "removed" || statusKey === "deleted";
+      const fileNameStr = String(file?.filename || "");
+      const canDiff = !isRemoved && Boolean(fileNameStr) && typeof onDiffCommitFile === "function";
+      const canRestore = !isRemoved && Boolean(fileNameStr) && typeof onRestoreCommitFile === "function";
+
+      if (canDiff || canRestore) {
+        const actionsWrap = document.createElement("div");
+        actionsWrap.className = "gh-history-file-actions";
+
+        if (canDiff) {
+          const diffBtn = document.createElement("button");
+          diffBtn.type = "button";
+          diffBtn.className = "btn btn-ghost btn-sm gh-history-file-btn gh-history-diff-btn";
+          diffBtn.setAttribute("data-history-action", "diff");
+          diffBtn.setAttribute("aria-label", `Comparar ${fileNameStr} con la versión local`);
+          diffBtn.title = "Comparar contra archivo local";
+          diffBtn.innerHTML = `${icon("gitCompare")}<span>Diff</span>`;
+          diffBtn.addEventListener("click", async () => {
+            if (destroyed || diffBtn.disabled) return;
+            diffBtn.disabled = true;
+            diffBtn.setAttribute("aria-busy", "true");
+            try {
+              await onDiffCommitFile({ commit, file });
+            } catch (err) {
+              if (!destroyed && statusEl) {
+                setStatus(
+                  statusEl,
+                  formatSafeErrorMessage(err, [getGithubToken?.() || ""], "No se pudo comparar el archivo del commit."),
+                  "error"
+                );
+              }
+            } finally {
+              if (!destroyed) {
+                diffBtn.disabled = false;
+                diffBtn.removeAttribute("aria-busy");
+              }
+            }
+          });
+          actionsWrap.appendChild(diffBtn);
+        }
+
+        if (canRestore) {
+          const restoreBtn = document.createElement("button");
+          restoreBtn.type = "button";
+          restoreBtn.className = "btn btn-ghost btn-sm gh-history-file-btn gh-history-restore-btn";
+          restoreBtn.setAttribute("data-history-action", "restore");
+          restoreBtn.setAttribute("aria-label", `Restaurar ${fileNameStr} desde este commit`);
+          restoreBtn.title = "Restaurar esta versión en el workspace local";
+          restoreBtn.innerHTML = `${icon("undo")}<span>Restaurar</span>`;
+          restoreBtn.addEventListener("click", async () => {
+            if (destroyed || restoreBtn.disabled) return;
+            restoreBtn.disabled = true;
+            restoreBtn.setAttribute("aria-busy", "true");
+            try {
+              await onRestoreCommitFile({ commit, file });
+            } catch (err) {
+              if (!destroyed && statusEl) {
+                setStatus(
+                  statusEl,
+                  formatSafeErrorMessage(err, [getGithubToken?.() || ""], "No se pudo restaurar el archivo del commit."),
+                  "error"
+                );
+              }
+            } finally {
+              if (!destroyed) {
+                restoreBtn.disabled = false;
+                restoreBtn.removeAttribute("aria-busy");
+              }
+            }
+          });
+          actionsWrap.appendChild(restoreBtn);
+        }
+
+        li.appendChild(actionsWrap);
+      }
+
       filesList.appendChild(li);
     }
 
