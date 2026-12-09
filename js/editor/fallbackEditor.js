@@ -531,8 +531,8 @@ export function createFallbackEditor({
     insertAtCursor: insertInTextarea,
     replaceSelection,
     replaceEntireDocument,
-    addErrorMarker(lineNum, errorMessage) {
-      const { marker } = errorMarkers.addMarker(activeFileId, lineNum, errorMessage);
+    addErrorMarker(lineNum, errorMessage, meta = null) {
+      const { marker } = errorMarkers.addMarker(activeFileId, lineNum, errorMessage, meta);
       const { offset } = getLineStartOffset(marker.lineNum);
       textarea.setSelectionRange(offset, offset);
       syncFallbackErrorRuler();

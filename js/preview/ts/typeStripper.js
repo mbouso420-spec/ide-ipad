@@ -509,7 +509,8 @@ function classifyParamParen(tokens, openParenIdx, stack) {
     if (t.type === "punct" && t.value === ":") {
       const stopSet = isMethodOrFunc ? METHOD_RET_TYPE_STOP : RET_TYPE_STOP;
       const retEnd = skipTypeAnnotation(tokens, afterClose + 1, stopSet);
-      if (retEnd < tokens.length && (tokens[retEnd].value === "=>" || tokens[retEnd].value === "{")) {
+      const retSigIdx = isMethodOrFunc ? nextSigIndex(tokens, retEnd) : retEnd;
+      if (retSigIdx < tokens.length && (tokens[retSigIdx].value === "=>" || tokens[retSigIdx].value === "{")) {
         return { isParams: true, isMethodOrFunc };
       }
     }
@@ -717,6 +718,7 @@ export function stripTypeScriptFromTokens(tokens) {
   let inImportExportClause = false;
   let inCaseExpr = false;
   let pendingClassBody = false;
+  let pendingFunctionBodyIdx = -1;
   let pendingConstructorParams = null;
   let constructorParenDepth = -1;
   let injectConstructorThis = null;
@@ -1182,8 +1184,14 @@ export function stripTypeScriptFromTokens(tokens) {
           lastClosedParen.isMethodOrFunc;
         const stopIdx = skipTypeAnnotation(tokens, i + 1, useMethodStop ? METHOD_RET_TYPE_STOP : RET_TYPE_STOP);
         const stopTok = tokens[stopIdx];
-        const canStripInObj = prev.value === ")" && (stopTok?.value === "{" || stopTok?.value === "=>");
+        const nextSigIdx = nextSigIndex(tokens, stopIdx);
+        const nextSigTok = nextSigIdx < tokens.length ? tokens[nextSigIdx] : null;
+        const canStripInObj =
+          prev.value === ")" && (nextSigTok?.value === "{" || nextSigTok?.value === "=>");
         if (!brace?.isObject || canStripInObj) {
+          if (prev.value === ")" && nextSigTok?.value === "{") {
+            pendingFunctionBodyIdx = nextSigIdx;
+          }
           if (stopTok && (stopTok.value === "{" || stopTok.value === "=>") && out.length > 0 && !/\s$/.test(out)) {
             out += " ";
           }
@@ -1310,14 +1318,20 @@ export function stripTypeScriptFromTokens(tokens) {
         i += 1;
         continue;
       }
+      const isPendingFuncBody = i === pendingFunctionBodyIdx;
+      if (isPendingFuncBody) {
+        pendingFunctionBodyIdx = -1;
+      }
       const parentBrace = findTopBrace(stack);
       const parentParen = currentParen();
       const isPattern = Boolean(
-        !inImportExportClause &&
+        !isPendingFuncBody &&
+          !inImportExportClause &&
           !parentBrace?.isObject &&
           ((inVarDecl && !inVarInit && !parentParen) || parentParen?.isParams)
       );
       const isObj =
+        !isPendingFuncBody &&
         !isPattern &&
         !inImportExportClause &&
         (!inVarDecl || inVarInit) &&
@@ -1325,7 +1339,11 @@ export function stripTypeScriptFromTokens(tokens) {
         prev.type === "punct" &&
         OBJ_BEFORE_PUNCT.has(prev.value);
       const isObjFromKeyword =
-        !isPattern && prev && prev.type === "ident" && EXPR_START_KEYWORDS.has(prev.value);
+        !isPendingFuncBody &&
+        !isPattern &&
+        prev &&
+        prev.type === "ident" &&
+        EXPR_START_KEYWORDS.has(prev.value);
       const braceIsObject = Boolean(isObj || isObjFromKeyword);
       stack.push({ kind: "brace", isObject: braceIsObject, isPattern, inClass: false });
       out += tok.value;

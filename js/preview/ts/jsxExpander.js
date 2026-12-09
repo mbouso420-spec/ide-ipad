@@ -74,6 +74,28 @@ function __studioAppendChildren(parent, list) {
 }
 `;
 
+function indexToLineCol(src, index) {
+  const safeIdx = Math.max(0, Math.min(src.length, Number(index) || 0));
+  let line = 1;
+  let lastNl = -1;
+  for (let i = 0; i < safeIdx; i += 1) {
+    if (src.charCodeAt(i) === 10) {
+      line += 1;
+      lastNl = i;
+    }
+  }
+  return { line, column: safeIdx - lastNl };
+}
+
+function createJsxSyntaxError(src, index, message) {
+  const { line, column } = indexToLineCol(src, index);
+  const err = new Error(message);
+  err.line = line;
+  err.column = column;
+  err.isJsxSyntaxError = true;
+  return err;
+}
+
 function skipQuoted(src, idx, quote) {
   let j = idx + 1;
   while (j < src.length) {
@@ -227,7 +249,7 @@ export function expandJsxInSource(source, fileName, transpileExprFn) {
             try {
               parsed = parseJsxElement(src, p);
             } catch (err) {
-              if (err instanceof Error && err.message.startsWith("Etiqueta JSX")) {
+              if (err instanceof Error && (err.isJsxSyntaxError || err.message.startsWith("Etiqueta JSX"))) {
                 throw err;
               }
               parsed = null;
@@ -297,7 +319,7 @@ export function expandJsxInSource(source, fileName, transpileExprFn) {
     }
 
     if (stopOnCloseCurly) {
-      throw new Error(`Llave JSX sin cerrar en ${fileName}`);
+      throw createJsxSyntaxError(src, Math.max(0, startIdx - 1), `Llave JSX sin cerrar en ${fileName}`);
     }
     chunks.push(src.slice(segCursor));
     return { inner: chunks.join(""), endIdx: src.length };
@@ -462,7 +484,11 @@ export function expandJsxInSource(source, fileName, transpileExprFn) {
           if (gt === -1) return null;
           const closeTag = src.slice(closeStart, gt).trim();
           if (isFragment ? closeTag !== "" : closeTag !== tagName) {
-            throw new Error(`Etiqueta JSX </${closeTag}> no coincide con <${tagName}>`);
+            throw createJsxSyntaxError(
+              src,
+              p,
+              `Etiqueta JSX </${closeTag}> no coincide con <${tagName}>`
+            );
           }
           p = gt + 1;
           closedTag = true;

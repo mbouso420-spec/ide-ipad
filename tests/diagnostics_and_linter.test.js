@@ -105,6 +105,82 @@ export const Banner = ({ title }: Props) => (
       assert.match(offlineTsErrs[0].message, /^\[TS\]/);
     });
 
+    test("lintTypeScript propaga línea y columna reales en errores JSX desbalanceados y valida retornos genéricos", async () => {
+      const genericReturnTs = [
+        "interface TaskItem { id: number; title: string; }",
+        "interface ApiResult<T> { ok: boolean; data: T; }",
+        "export class Store {",
+        "  add(title: string): ApiResult<TaskItem> {",
+        "    const item: TaskItem = { id: 1, title };",
+        "    return { ok: true, data: item };",
+        "  }",
+        "}"
+      ].join("\n");
+      assert.deepEqual(
+        await liveLinter.lintDocument("src/store.ts", genericReturnTs, { parseJsFn: acorn.parse }),
+        []
+      );
+
+      const mismatchedJsx = [
+        "/* cabecera",
+        "   multilínea */",
+        "export function Board() {",
+        "  return (",
+        "    <main>",
+        "      <header>Título</h2>",
+        "    </main>",
+        "  );",
+        "}"
+      ].join("\n");
+
+      const errsWithAcorn = await liveLinter.lintDocument("src/Board.tsx", mismatchedJsx, {
+        parseJsFn: acorn.parse
+      });
+      assert.equal(errsWithAcorn.length, 1);
+      assert.equal(errsWithAcorn[0].line, 6);
+      assert.equal(errsWithAcorn[0].column, 21);
+      assert.equal(errsWithAcorn[0].severity, "error");
+      assert.match(errsWithAcorn[0].message, /^\[TSX\] Etiqueta JSX <\/h2> no coincide con <header>/);
+
+      // También debe reportar la línea/columna exacta en modo 100% offline (sin Acorn)
+      const errsOffline = await liveLinter.lintDocument("src/Board.tsx", mismatchedJsx, {
+        parseJsFn: null
+      });
+      assert.equal(errsOffline.length, 1);
+      assert.equal(errsOffline[0].line, 6);
+      assert.equal(errsOffline[0].column, 21);
+
+      const mismatchedFragment = [
+        "export const Frag = () => (",
+        "  <>",
+        "    <p>Hola</p>",
+        "  </div>",
+        ");"
+      ].join("\n");
+      const fragErrs = await liveLinter.lintDocument("src/Frag.tsx", mismatchedFragment, {
+        parseJsFn: acorn.parse
+      });
+      assert.equal(fragErrs.length, 1);
+      assert.equal(fragErrs[0].line, 4);
+      assert.equal(fragErrs[0].column, 3);
+      assert.match(fragErrs[0].message, /<\/div>.*<>/);
+
+      const unclosedCurlyTsx = [
+        "export const Item = ({ label }: { label: string }) => (",
+        "  <li>",
+        "    {label",
+        "  </li>",
+        ");"
+      ].join("\n");
+      const curlyErrs = await liveLinter.lintDocument("src/Item.tsx", unclosedCurlyTsx, {
+        parseJsFn: acorn.parse
+      });
+      assert.equal(curlyErrs.length, 1);
+      assert.equal(curlyErrs[0].line, 3);
+      assert.equal(curlyErrs[0].column, 5);
+      assert.match(curlyErrs[0].message, /Llave JSX sin cerrar/);
+    });
+
     test("lintCss detecta comentarios/cadenas sin cerrar, llaves desbalanceadas, declaraciones malformadas y reglas vacías", async () => {
       const validCss = `
 /* tema */

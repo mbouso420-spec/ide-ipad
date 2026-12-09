@@ -215,4 +215,13 @@ describe("v1.5.2: Errores de C, Panel de Diagnósticos, Cuotas Multi-IA, Persist
     assert.equal(btn.getAttribute("title"), "Nuevo archivo");
     assert.equal(document.getElementById("ide-hover-tooltip"), null);
   });
+
+  test("Warnings GCC conservan severidad/columna y replaceEntireDocument aísla el historial de Undo", async () => {
+    const previewSrc = await fs.readFile(path.join(ROOT_DIR, "js", "ui", "livePreviewModal.js"), "utf-8");
+    assert.match(previewSrc, /onErrorMarker\(err\.line,\s*err\.message,\s*\{\s*severity:\s*err\.severity,\s*column:\s*err\.column\s*\}\)/);
+
+    const editorSrc = await fs.readFile(path.join(ROOT_DIR, "js", "editor", "editorManager.js"), "utf-8");
+    assert.match(editorSrc, /isolateHistory:\s*cmdMod\.isolateHistory/);
+    assert.match(editorSrc, /annotations:\s*isolateHistory\.of\("full"\)/);
+  });
 });

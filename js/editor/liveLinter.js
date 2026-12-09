@@ -1146,8 +1146,11 @@ export async function lintTypeScript(code, ext = "ts", { parseFn = null } = {}) 
       transpiledCode = transpiledCode.slice(JSX_RUNTIME_HELPER.length);
     }
   } catch (err) {
-    const line = Math.min(maxLines, Math.max(1, Number(err?.line || err?.loc?.line) || 1));
-    const column = Math.max(1, Number(err?.column || err?.loc?.column) || 1);
+    const rawLine = err?.line ?? err?.loc?.line;
+    const rawColumn =
+      err?.column ?? (typeof err?.loc?.column === "number" ? err.loc.column + 1 : undefined);
+    const line = Math.min(maxLines, Math.max(1, Number(rawLine) || 1));
+    const column = Math.max(1, Number(rawColumn) || 1);
     return [{
       line,
       column,

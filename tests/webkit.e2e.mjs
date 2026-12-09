@@ -93,14 +93,14 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
       "WebKit no debe descargar runtimes pesados (Pyodide/SQLite/tsc) durante el arranque en frío"
     );
 
-    // 1. Verificar Service Worker v47 accesible y sin desborde horizontal en iPad vertical (820x1180)
+    // 1. Verificar Service Worker v48 accesible y sin desborde horizontal en iPad vertical (820x1180)
     const swAssetOk = await page.evaluate(async () => {
       const res = await fetch("./sw.js");
       if (!res.ok) return false;
       const text = await res.text();
-      return text.includes("studio-ide-shell-v47");
+      return text.includes("studio-ide-shell-v48");
     });
-    assert.equal(swAssetOk, true, "sw.js debe servir studio-ide-shell-v47 en WebKit");
+    assert.equal(swAssetOk, true, "sw.js debe servir studio-ide-shell-v48 en WebKit");
 
     const portraitOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth

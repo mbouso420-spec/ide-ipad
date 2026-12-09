@@ -252,7 +252,7 @@ body[data-right-open="false"] #panel-assistant .panel-title {
   display: none !important;
 }
 
-@container panel-left (max-width: 210px) {
+@container panel-left (max-width: 270px) {
   .panel-title {
     display: none !important;
   }

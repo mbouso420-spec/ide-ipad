@@ -464,6 +464,7 @@ export async function createEditorManager({
     defaultKeymap,
     history,
     historyKeymap,
+    isolateHistory,
     indentWithTab,
     undo,
     redo,
@@ -595,11 +596,14 @@ export async function createEditorManager({
   const addErrorEffect = StateEffect?.define ? StateEffect.define() : null;
   const clearErrorEffect = StateEffect?.define ? StateEffect.define() : null;
 
-  const errorLineDeco = (msg) =>
+  const errorLineDeco = (msg, severity) =>
     Decoration?.line
       ? Decoration.line({
           attributes: {
-            class: /warning/i.test(String(msg || "")) ? "cm-error-line cm-warning-line" : "cm-error-line",
+            class:
+              severity === "warning" || (severity !== "error" && /warning/i.test(String(msg || "")))
+                ? "cm-error-line cm-warning-line"
+                : "cm-error-line",
             title: msg || "Error de compilación"
           }
         })
@@ -615,11 +619,11 @@ export async function createEditorManager({
             let markers = underlying.map(tr.changes);
             for (const effect of tr.effects) {
               if (effect.is(addErrorEffect)) {
-                const { lineNum, errorMessage } = effect.value;
+                const { lineNum, errorMessage, severity } = effect.value;
                 const totalLines = tr.state.doc.lines;
                 const targetLine = Math.min(Math.max(1, lineNum), totalLines);
                 const lineObj = tr.state.doc.line(targetLine);
-                const deco = errorLineDeco(errorMessage);
+                const deco = errorLineDeco(errorMessage, severity);
                 if (deco) {
                   markers = markers.update({
                     add: [deco.range(lineObj.from)],
@@ -1434,22 +1438,32 @@ export async function createEditorManager({
         targetOffset = idx;
       }
     }
-    // Reemplaza el documento y sitúa el cursor en una única transacción atómica (1 paso de Undo)
+    // Reemplaza el documento y sitúa el cursor en una única transacción atómica aislada en el historial (1 paso de Undo)
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: nextText },
       selection: { anchor: targetOffset, head: targetOffset },
-      scrollIntoView: true
+      scrollIntoView: true,
+      ...(isolateHistory && typeof isolateHistory.of === "function"
+        ? { annotations: isolateHistory.of("full") }
+        : {})
     });
     view.focus();
     emitSelection(view.state);
   }
 
-  function addErrorMarker(lineNum, errorMessage, { jumpToLine = true } = {}) {
-    const { marker, isFirstForFile } = errorMarkers.addMarker(activeFileId, lineNum, errorMessage);
+  function addErrorMarker(lineNum, errorMessage, { jumpToLine = true, severity = undefined, column = undefined } = {}) {
+    const { marker, isFirstForFile } = errorMarkers.addMarker(activeFileId, lineNum, errorMessage, {
+      severity,
+      column
+    });
 
     if (view && addErrorEffect) {
       view.dispatch({
-        effects: addErrorEffect.of({ lineNum: marker.lineNum, errorMessage: marker.errorMessage })
+        effects: addErrorEffect.of({
+          lineNum: marker.lineNum,
+          errorMessage: marker.errorMessage,
+          severity: marker.severity
+        })
       });
       if (jumpToLine && isFirstForFile) {
         goToLine(marker.lineNum);
@@ -1722,6 +1736,7 @@ async function loadCodeMirrorModules() {
     defaultKeymap: cmdMod.defaultKeymap,
     history: cmdMod.history,
     historyKeymap: cmdMod.historyKeymap,
+    isolateHistory: cmdMod.isolateHistory ?? null,
     indentWithTab: cmdMod.indentWithTab,
     undo: cmdMod.undo,
     redo: cmdMod.redo,

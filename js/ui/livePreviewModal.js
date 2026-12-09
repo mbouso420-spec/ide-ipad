@@ -28,7 +28,7 @@ const PREVIEW_SANDBOX_BY_MODE = Object.freeze({
   image: "allow-scripts",
   python: "allow-scripts",
   sql: "allow-scripts",
-  web: "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+  web: "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
 });
 
 let sqlRunnerModPromise = null;
@@ -1210,7 +1210,10 @@ export function initLivePreviewModal({
             for (const { err } of primaryByLine.values()) {
               if (emitted >= 8) break;
               if (typeof onErrorMarker === "function") {
-                onErrorMarker(err.line, err.message);
+                onErrorMarker(err.line, err.message, {
+                  severity: err.severity,
+                  column: err.column
+                });
                 emitted += 1;
               }
             }

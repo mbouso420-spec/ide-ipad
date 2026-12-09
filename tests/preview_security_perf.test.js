@@ -462,9 +462,15 @@ describe("Preview Security & iPadOS Performance Hardening", () => {
       });
 
       try {
-        // 1. HTML preview -> web sandbox (no allow-modals, no allow-downloads) + capped image preloads
+        // 1. HTML preview -> web sandbox (allows scripts + forms + popups; no allow-same-origin, no allow-modals, no allow-downloads, no allow-top-navigation) + capped image preloads
         await modal.openPreview();
-        assert.equal(dom.iframe.getAttribute("sandbox"), "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+        const webSandbox = dom.iframe.getAttribute("sandbox");
+        assert.equal(webSandbox, "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox");
+        assert.equal(webSandbox.includes("allow-forms"), true);
+        assert.equal(webSandbox.includes("allow-same-origin"), false);
+        assert.equal(webSandbox.includes("allow-modals"), false);
+        assert.equal(webSandbox.includes("allow-downloads"), false);
+        assert.equal(webSandbox.includes("allow-top-navigation"), false);
         assert.ok(preloadedIds.length <= 24, `expected <= 24 eager image preloads, got ${preloadedIds.length}`);
         assert.ok(dom.iframe.srcdoc.includes('var bridgeNonce = "test-nonce-1"'));
 
@@ -503,27 +509,52 @@ describe("Preview Security & iPadOS Performance Hardening", () => {
         activeFileId = "README.md";
         await modal.openPreview();
         assert.equal(dom.iframe.hasAttribute("sandbox"), true);
-        assert.equal(dom.iframe.attributes.get("sandbox"), "");
+        const mdSandbox = dom.iframe.attributes.get("sandbox");
+        assert.equal(mdSandbox, "");
         dom.dialog.close();
 
         // 3. Python preview -> "allow-scripts"
         activeFileId = "main.py";
         await modal.openPreview();
-        assert.equal(dom.iframe.getAttribute("sandbox"), "allow-scripts");
+        const pySandbox = dom.iframe.getAttribute("sandbox");
+        assert.equal(pySandbox, "allow-scripts");
         dom.dialog.close();
 
         // 4. SQL preview -> "allow-scripts"
         activeFileId = "query.sql";
         await modal.openPreview();
-        assert.equal(dom.iframe.getAttribute("sandbox"), "allow-scripts");
+        const sqlSandbox = dom.iframe.getAttribute("sandbox");
+        assert.equal(sqlSandbox, "allow-scripts");
         dom.dialog.close();
 
         // 5. Standalone image preview -> "allow-scripts"
         includeHtml = false;
         activeFileId = "pic.png";
         await modal.openPreview();
-        assert.equal(dom.iframe.getAttribute("sandbox"), "allow-scripts");
+        const imgSandbox = dom.iframe.getAttribute("sandbox");
+        assert.equal(imgSandbox, "allow-scripts");
         dom.dialog.close();
+
+        // Explicit cross-mode security invariants:
+        // markdown / python / sql / image must NOT have allow-forms, and NO mode may ever have allow-same-origin
+        for (const [mode, val] of [
+          ["markdown", mdSandbox],
+          ["python", pySandbox],
+          ["sql", sqlSandbox],
+          ["image", imgSandbox]
+        ]) {
+          assert.equal(val.includes("allow-forms"), false, `${mode} sandbox must not include allow-forms`);
+          assert.equal(val.includes("allow-same-origin"), false, `${mode} sandbox must not include allow-same-origin`);
+        }
+        for (const [mode, val] of [
+          ["web", webSandbox],
+          ["markdown", mdSandbox],
+          ["python", pySandbox],
+          ["sql", sqlSandbox],
+          ["image", imgSandbox]
+        ]) {
+          assert.equal(val.includes("allow-same-origin"), false, `${mode} sandbox must not include allow-same-origin`);
+        }
       } finally {
         modal.destroy();
         window.addEventListener = origAdd;

@@ -734,8 +734,8 @@ async function initApp() {
                 .filter(Boolean);
               await githubLazySync.ensureFilesLoaded(targets);
             },
-            onErrorMarker(lineNum, errorMessage) {
-              editor?.addErrorMarker?.(lineNum, errorMessage);
+            onErrorMarker(lineNum, errorMessage, meta) {
+              editor?.addErrorMarker?.(lineNum, errorMessage, meta);
             },
             onClearErrorMarkers() {
               editor?.clearErrorMarkers?.();

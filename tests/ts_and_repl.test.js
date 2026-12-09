@@ -268,4 +268,146 @@ describe("Transpilador Offline TypeScript / JSX y Mini-REPL", () => {
 
     dialog.close();
   });
+
+  test("Regresión TS: funciones, métodos y arrows con retorno genérico (>, >>, >>>) no clasifican el cuerpo como objeto literal", () => {
+    const tsCode = `
+      interface TaskItem { id: number; title: string; }
+      interface ApiResult<T> { ok: boolean; data: T; }
+
+      class TaskStore {
+        private seq: number = 0;
+
+        add(title: string): ApiResult<TaskItem> {
+          const id: number = ++this.seq;
+          const item: TaskItem = { id, title };
+          return { ok: true, data: item };
+        }
+
+        groupById(items: TaskItem[]): Map<string, Array<number>> {
+          const map: Map<string, Array<number>> = new Map();
+          for (const it of items) {
+            const ids: number[] = map.get(it.title) || [];
+            ids.push(it.id);
+            map.set(it.title, ids);
+          }
+          return map;
+        }
+
+        deepWrap(item: TaskItem): Array<Map<string, Array<TaskItem>>> {
+          const inner: Map<string, Array<TaskItem>> = new Map();
+          inner.set(item.title, [item]);
+          return [inner];
+        }
+
+        multilineBrace(title: string): ApiResult<TaskItem>
+        {
+          const item: TaskItem = { id: 99, title };
+          return { ok: true, data: item };
+        }
+      }
+
+      function buildStandalone(title: string): ApiResult<TaskItem> {
+        const item: TaskItem = { id: 42, title };
+        return { ok: true, data: item };
+      }
+
+      const objSvc = {
+        create(title: string): ApiResult<TaskItem> {
+          const item: TaskItem = { id: 7, title };
+          return { ok: true, data: item };
+        }
+      };
+
+      const arrowBlock = (title: string): ApiResult<TaskItem> => {
+        const item: TaskItem = { id: 5, title };
+        return { ok: true, data: item };
+      };
+
+      const arrowObj = (a: number): ApiResult<{ a: number }> => ({ ok: true, data: { a } });
+      const cmpWithObj: boolean = 10 > ({ valueOf() { return 5; } } as any);
+      const cmpDirectObj: boolean = 10 > { valueOf: () => 5 };
+
+      const store = new TaskStore();
+      const r1 = store.add("Alpha");
+      const r2 = store.multilineBrace("Beta");
+      const r3 = buildStandalone("Gamma");
+      const r4 = objSvc.create("Delta");
+      const r5 = arrowBlock("Epsilon");
+      const r6 = arrowObj(12);
+      const grouped = store.groupById([r1.data]);
+      const wrapped = store.deepWrap(r1.data);
+
+      globalThis.__genRet = {
+        r1,
+        r2,
+        r3,
+        r4,
+        r5,
+        r6,
+        groupSize: grouped.get("Alpha")?.length,
+        wrappedTitle: wrapped[0].get("Alpha")?.[0]?.title,
+        cmpWithObj,
+        cmpDirectObj
+      };
+    `;
+
+    const { code, usedJsx } = transpileTypeScriptAndJsx(tsCode, { jsx: false, fileName: "store.ts" });
+    assert.equal(usedJsx, false);
+    assert.doesNotThrow(() => acorn.parse(code, { ecmaVersion: "latest", sourceType: "module" }));
+
+    const ctx = { globalThis: {} };
+    vm.runInNewContext(code, ctx);
+    const out = JSON.parse(JSON.stringify(ctx.globalThis.__genRet));
+    assert.deepEqual(out.r1, { ok: true, data: { id: 1, title: "Alpha" } });
+    assert.deepEqual(out.r2, { ok: true, data: { id: 99, title: "Beta" } });
+    assert.deepEqual(out.r3, { ok: true, data: { id: 42, title: "Gamma" } });
+    assert.deepEqual(out.r4, { ok: true, data: { id: 7, title: "Delta" } });
+    assert.deepEqual(out.r5, { ok: true, data: { id: 5, title: "Epsilon" } });
+    assert.deepEqual(out.r6, { ok: true, data: { a: 12 } });
+    assert.equal(out.groupSize, 1);
+    assert.equal(out.wrappedTitle, "Alpha");
+    assert.equal(out.cmpWithObj, true);
+    assert.equal(out.cmpDirectObj, true);
+  });
+
+  test("Regresión JSX: errores de etiqueta desbalanceada y llave sin cerrar adjuntan line y column 1-based exactos", () => {
+    const mismatchedSrc = [
+      "// comentario previo",
+      "export function Card() {",
+      "  return (",
+      "    <section>",
+      "      <span>Hola</div>",
+      "    </section>",
+      "  );",
+      "}"
+    ].join("\n");
+
+    assert.throws(
+      () => transpileTypeScriptAndJsx(mismatchedSrc, { jsx: true, fileName: "Card.tsx" }),
+      (err) => {
+        assert.match(err.message, /Etiqueta JSX <\/div> no coincide con <span>/);
+        assert.equal(err.line, 5);
+        assert.equal(err.column, 17);
+        return true;
+      }
+    );
+
+    const unclosedCurlySrc = [
+      "export const View = (name: string) => (",
+      "  <div>",
+      "    <span>{name</span>",
+      "  </div>",
+      ");"
+    ].join("\n");
+
+    assert.throws(
+      () => transpileTypeScriptAndJsx(unclosedCurlySrc, { jsx: true, fileName: "View.tsx" }),
+      (err) => {
+        assert.match(err.message, /Llave JSX sin cerrar/);
+        assert.equal(err.line, 3);
+        assert.equal(err.column, 11);
+        return true;
+      }
+    );
+  });
 });
