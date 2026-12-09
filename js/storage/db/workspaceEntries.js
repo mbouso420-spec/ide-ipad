@@ -239,13 +239,17 @@ export async function upsertEntry(
   return writtenRecord;
 }
 
-export async function updateFileContent(projectId, path, newContent) {
+export async function updateFileContent(projectId, path, newContent, options = null) {
   const cleanPath = normalizePath(path);
   if (!cleanPath) {
     throw new Error("La ruta no puede estar vacía.");
   }
+  const hasExplicitEditedAt =
+    options && typeof options.editedAt === "number" && Number.isFinite(options.editedAt) && options.editedAt > 0;
+  const writeTs = hasExplicitEditedAt ? options.editedAt : Date.now();
   const key = makeFileKey(projectId, cleanPath);
   let updatedRecord = null;
+  let skippedStale = false;
   let needsUpsert = false;
 
   await openDbTransaction(
@@ -275,7 +279,7 @@ export async function updateFileContent(projectId, path, newContent) {
                 base64: null,
                 baseBase64: null,
                 deleted: false,
-                updatedAt: Date.now()
+                updatedAt: writeTs
               };
               store.put(updatedRecord);
               return;
@@ -287,10 +291,20 @@ export async function updateFileContent(projectId, path, newContent) {
             updatedRecord = existing;
             return;
           }
+          if (
+            hasExplicitEditedAt &&
+            typeof existing.updatedAt === "number" &&
+            Number.isFinite(existing.updatedAt) &&
+            writeTs < existing.updatedAt
+          ) {
+            updatedRecord = existing;
+            skippedStale = true;
+            return;
+          }
           existing.content = newContent;
           existing.contentLoaded = true;
           existing.deleted = false;
-          existing.updatedAt = Date.now();
+          existing.updatedAt = writeTs;
           updatedRecord = existing;
           store.put(existing);
         };
@@ -308,7 +322,7 @@ export async function updateFileContent(projectId, path, newContent) {
       skipIfDeleted: true
     });
   }
-  if (updatedRecord && !updatedRecord.deleted && !updatedRecord.isFolder) {
+  if (!skippedStale && updatedRecord && !updatedRecord.deleted && !updatedRecord.isFolder) {
     broadcastWorkspaceChange({ type: "FILE_UPDATED", projectId, path: cleanPath });
   }
   return updatedRecord;

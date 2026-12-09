@@ -343,10 +343,20 @@ export function resolveTxError(ev, tx, fallbackMsg = "Error en transacción de I
   return tx?.error || ev?.target?.error || new Error(fallbackMsg);
 }
 
+function isRecoverableIdbConnectionError(err) {
+  if (!err) return false;
+  const name = String(err.name || "");
+  const message = String(err.message || "");
+  if (name === "InvalidStateError" || name === "UnknownError") return true;
+  return /connection.*(?:lost|closed|closing)|database.*(?:closed|closing|deleted)|backing store/i.test(
+    message
+  );
+}
+
 /**
  * Abre una transacción de IndexedDB y ejecuta `setupFn(tx)` sincrónicamente en el mismo turno
- * (evitando auto-commit en Safari/WebKit). Si la conexión en caché se cerró (`InvalidStateError`),
- * reabre la base y reintenta una vez automáticamente.
+ * (evitando auto-commit en Safari/WebKit). Si la conexión en caché se cerró o Safari/iPadOS
+ * recicló el daemon de IndexedDB en segundo plano, reabre la base y reintenta una vez automáticamente.
  * @template T
  * @param {string|string[]} stores
  * @param {"readonly"|"readwrite"} mode
@@ -354,20 +364,20 @@ export function resolveTxError(ev, tx, fallbackMsg = "Error en transacción de I
  * @returns {Promise<T>}
  */
 export async function openDbTransaction(stores, mode, setupFn) {
-  let db = await openDb();
-  let tx;
-  try {
-    tx = db.transaction(stores, mode);
-  } catch (err) {
-    if (err && (err.name === "InvalidStateError" || /closing|closed/i.test(String(err.message || "")))) {
-      dbPromise = null;
-      db = await openDb();
-      tx = db.transaction(stores, mode);
-    } else {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const db = await openDb();
+    try {
+      const tx = db.transaction(stores, mode);
+      return await setupFn(tx);
+    } catch (err) {
+      if (attempt === 0 && isRecoverableIdbConnectionError(err)) {
+        dbPromise = null;
+        continue;
+      }
       throw err;
     }
   }
-  return setupFn(tx);
+  throw new Error("No se pudo abrir la transacción de IndexedDB.");
 }
 
 export function getRecord(storeName, key) {

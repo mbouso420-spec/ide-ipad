@@ -114,8 +114,10 @@ export function createExplorerActions({
       if (getActiveProject()?.id !== sourceProjectId) return;
       if (!isFolder) {
         await openOrFocusFile(path);
+        explorer.setAutosaveStatus("Archivo guardado en IndexedDB");
       } else {
         renderWorkspaceView();
+        explorer.setAutosaveStatus("Carpeta guardada en IndexedDB");
       }
       await github.refreshTopbarBadge();
     } catch (error) {

@@ -20,7 +20,7 @@ export function createAutosaveManager({
   refreshStorageIndicator,
   refreshTopbarBadge
 }) {
-  /** @type {Map<string, { timerId: number, projectId: string, filePath: string, content: string, inFlight: Promise<unknown> | null }>} */
+  /** @type {Map<string, { timerId: number, projectId: string, filePath: string, content: string, editedAt: number, inFlight: Promise<unknown> | null }>} */
   const saveTimers = new Map();
   /** @type {Map<string, Promise<unknown>>} */
   const inFlightByKey = new Map();
@@ -29,6 +29,27 @@ export function createAutosaveManager({
   const listenOpts = controller ? { signal: controller.signal } : undefined;
   let destroyed = false;
   let requestedPersistOnInteraction = false;
+  let lastEditTimestamp = 0;
+
+  function nextMonotonicEditTimestamp() {
+    const now = Date.now();
+    lastEditTimestamp = now > lastEditTimestamp ? now : lastEditTimestamp + 1;
+    return lastEditTimestamp;
+  }
+
+  function snapshotProjectToEmergencyBackup(projectId) {
+    const storage = typeof window !== "undefined" ? window.localStorage : null;
+    if (!storage || !projectId) return;
+    const items = [];
+    for (const item of saveTimers.values()) {
+      if (item && item.projectId === projectId && item.filePath && typeof item.content === "string") {
+        items.push(item);
+      }
+    }
+    if (items.length > 0) {
+      writeEmergencyBackup(items, storage, projectId, tabInstanceId);
+    }
+  }
   const setTimer = typeof window !== "undefined" && typeof window.setTimeout === "function"
     ? window.setTimeout.bind(window)
     : setTimeout;
@@ -90,7 +111,7 @@ export function createAutosaveManager({
         }
       }
       try {
-        await updateFileContent(item.projectId, item.filePath, item.content);
+        await updateFileContent(item.projectId, item.filePath, item.content, { editedAt: item.editedAt });
       } catch (saveErr) {
         if (isQuotaExceededError(saveErr)) {
           let freed = 0;
@@ -105,7 +126,7 @@ export function createAutosaveManager({
             freed = 0;
           }
           if (freed > 0) {
-            await updateFileContent(item.projectId, item.filePath, item.content);
+            await updateFileContent(item.projectId, item.filePath, item.content, { editedAt: item.editedAt });
           } else {
             throw saveErr;
           }
@@ -144,14 +165,20 @@ export function createAutosaveManager({
       clearTimer(prev.timerId);
     }
 
+    const editedAt = nextMonotonicEditTimestamp();
     if (delay < 0) {
-      saveTimers.set(timerKey, { timerId: 0, projectId, filePath, content, inFlight: null });
+      saveTimers.set(timerKey, { timerId: 0, projectId, filePath, content, editedAt, inFlight: null });
+      snapshotProjectToEmergencyBackup(projectId);
       setAutosaveStatus?.("Modificado (Guardar con Cmd+S)");
       return;
     }
 
     setAutosaveStatus?.("Guardando…");
-    const item = { timerId: 0, projectId, filePath, content, inFlight: null };
+    const item = { timerId: 0, projectId, filePath, content, editedAt, inFlight: null };
+    saveTimers.set(timerKey, item);
+    // Respaldo síncrono inmediato en localStorage antes del debounce de IndexedDB:
+    // protege contra cierres abruptos u OOM-kill en Split View de iPadOS sin perder texto.
+    snapshotProjectToEmergencyBackup(projectId);
     item.timerId = setTimer(async () => {
       item.timerId = 0;
       if (destroyed) return;
@@ -170,8 +197,6 @@ export function createAutosaveManager({
         );
       }
     }, delay);
-
-    saveTimers.set(timerKey, item);
   }
 
   async function flushFile(projectId, filePath) {

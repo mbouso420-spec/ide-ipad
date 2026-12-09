@@ -114,7 +114,7 @@ describe("v1.5.2: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
       keys: async () => [
         "studio-ide-runtime-v2",
         "studio-ide-shell-v44",
-        "studio-ide-shell-v46"
+        "studio-ide-shell-v47"
       ]
     };
 
@@ -126,10 +126,10 @@ describe("v1.5.2: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
     assert.ok(badge, "Debe crear el indicador #pwa-app-version dentro del bloque PWA");
     assert.equal(badge.parentElement, pwaBlock);
     assert.equal(info.version, "1.5.2");
-    assert.equal(info.swCacheVersion, "v46");
-    assert.equal(badge.textContent, "Studio IDE v1.5.2 · Caché SW v46");
+    assert.equal(info.swCacheVersion, "v47");
+    assert.equal(badge.textContent, "Studio IDE v1.5.2 · Caché SW v47");
     assert.equal(badge.getAttribute("data-app-version"), "1.5.2");
-    assert.equal(badge.getAttribute("data-sw-cache"), "v46");
+    assert.equal(badge.getAttribute("data-sw-cache"), "v47");
 
     modal.destroy();
   });

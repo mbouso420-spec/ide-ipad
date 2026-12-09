@@ -999,7 +999,8 @@ async function initApp() {
   window?.addEventListener?.(
     "studio-pwa-before-reload",
     () => {
-      void autosaveManager.flushPendingSaves();
+      // Volcar respaldo síncrono en localStorage antes de window.location.reload() y disparar flush a IndexedDB
+      autosaveManager.backupAndFlush();
     },
     appListenOpts
   );
