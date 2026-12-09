@@ -118,6 +118,7 @@ export async function compileAndRunWithClang({
     ...safeExtras,
     safeOpt,
     "-Wall",
+    "-ferror-limit=5",
     "-o",
     "program.wasm"
   ];

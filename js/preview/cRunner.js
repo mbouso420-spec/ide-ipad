@@ -541,7 +541,7 @@ export function buildWandboxPayload({ activeFile, companionFiles = [], stdin = "
     options
   } = resolveCompilationUnit({ activeFile, companionFiles });
 
-  const rawOptions = isCppFamily ? ["-O2", "-Wall", "-lm"] : [];
+  const rawOptions = isCppFamily ? ["-O2", "-Wall", "-fmax-errors=5", "-lm"] : [];
   if (extraSourceFiles.length > 0) {
     rawOptions.unshift(...extraSourceFiles);
   }
@@ -956,20 +956,27 @@ export function parseGccErrors(output) {
     errors.push(issue);
   };
 
+  const GCC_CONTEXT_LINE_RE =
+    /^(?:in function\b|in file included from\b|at top level\b|from\s+[^\s:]+:\d+|in expansion of macro\b|expanded from macro\b|each undeclared identifier is reported only once\b|for each function it appears in\b|previous (?:definition|declaration) of\b|in instantiation of\b|required from\b)/i;
+
   // GCC / Clang / Go / TypeScript pretty (`file:line:col - error TSxxxx: msg`)
   const regex = /(?:^|\n)(?:[^\s:(]+):(\d+)(?::(\d+))?(?::\s*|\s+-\s+)(?:(fatal error|error|warning|note)(?:\s+([A-Z]{1,6}\d{1,6}))?:\s*)?([^\r\n]+)/gi;
   let match;
   while ((match = regex.exec(output)) !== null) {
     const line = parseInt(match[1], 10);
     const column = match[2] ? parseInt(match[2], 10) : 1;
-    const severity = (match[3] || "error").toLowerCase();
-    if (severity === "note") continue;
+    const explicitSeverity = (match[3] || "").toLowerCase();
+    if (explicitSeverity === "note") continue;
+    const severity = explicitSeverity || "error";
     const diagCode = match[4] ? `${match[4]}: ` : "";
     const rawMessage = `${diagCode}${match[5].trim()}`
       .replace(/__studio_scanf\b/g, "scanf")
       .replace(/__studio_getchar\b/g, "getchar")
       .replace(/__studio_fgets\b/g, "fgets");
     if (rawMessage.includes("__studio_")) continue;
+    if (!explicitSeverity && GCC_CONTEXT_LINE_RE.test(rawMessage)) continue;
+    if (/^\d+\s+errors?\s+generated\.?$/i.test(rawMessage)) continue;
+    if (/^compilation terminated\b/i.test(rawMessage)) continue;
     if (!isNaN(line)) {
       pushIssue({
         line,

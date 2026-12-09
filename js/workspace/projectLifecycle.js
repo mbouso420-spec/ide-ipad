@@ -12,6 +12,7 @@ import {
   setSavedActiveProjectId
 } from "../storage/workspaceDb.js";
 import { isBinaryFile } from "../storage/fileImport.js";
+import { readSessionTabsFallback } from "./tabManager.js";
 
 /**
  * Ciclo de vida de proyectos, pestañas, carga perezosa de entradas, formateo y renderizado de vista.
@@ -204,7 +205,10 @@ export function createProjectLifecycle({
 
     const filesOnly = getFilesOnly();
     const validPaths = new Set(filesOnly.map((f) => f.id));
-    let nextOpenTabs = (nextProj.openTabIds || []).filter((id) => validPaths.has(id));
+    const fallbackTabs = readSessionTabsFallback(nextProj.id);
+    const idbOpenTabs = (nextProj.openTabIds || []).filter((id) => validPaths.has(id));
+    const fallbackOpenTabs = (fallbackTabs?.openTabIds || []).filter((id) => validPaths.has(id));
+    let nextOpenTabs = idbOpenTabs.length > 0 ? idbOpenTabs : fallbackOpenTabs;
     const shouldAutoOpenFirst =
       nextOpenTabs.length === 0 &&
       filesOnly.length > 0 &&
@@ -212,10 +216,13 @@ export function createProjectLifecycle({
     if (shouldAutoOpenFirst) {
       nextOpenTabs = [filesOnly[0].id];
     }
-    let nextActiveId =
+    const preferredActive =
       nextProj.activeFileId && nextOpenTabs.includes(nextProj.activeFileId)
         ? nextProj.activeFileId
-        : nextOpenTabs[0] || null;
+        : fallbackTabs?.activeFileId && nextOpenTabs.includes(fallbackTabs.activeFileId)
+          ? fallbackTabs.activeFileId
+          : null;
+    let nextActiveId = preferredActive || nextOpenTabs[0] || null;
 
     if (nextActiveId) {
       const activeTarget = filesOnly.find((f) => f.id === nextActiveId);

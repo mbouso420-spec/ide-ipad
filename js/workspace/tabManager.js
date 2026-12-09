@@ -1,5 +1,46 @@
 import { icon } from "../ui/icons.js";
 import { escapeHtml } from "../utils/dom.js";
+import { readStoredValue, saveStoredValue } from "../utils/storage.js";
+
+const SESSION_TABS_KEY_PREFIX = "ide.workspace.sessionTabs.";
+
+export function readSessionTabsFallback(projectId) {
+  if (!projectId) return null;
+  try {
+    const raw = readStoredValue(`${SESSION_TABS_KEY_PREFIX}${projectId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const openTabIds = Array.isArray(parsed.openTabIds)
+      ? parsed.openTabIds.filter((id) => typeof id === "string" && id)
+      : [];
+    const activeFileId = typeof parsed.activeFileId === "string" && parsed.activeFileId
+      ? parsed.activeFileId
+      : null;
+    return { openTabIds, activeFileId };
+  } catch {
+    return null;
+  }
+}
+
+export function writeSessionTabsFallback(projectId, openTabIds, activeFileId) {
+  if (!projectId) return;
+  try {
+    const cleanTabs = Array.isArray(openTabIds)
+      ? openTabIds.filter((id) => typeof id === "string" && id).slice(0, 40)
+      : [];
+    saveStoredValue(
+      `${SESSION_TABS_KEY_PREFIX}${projectId}`,
+      JSON.stringify({
+        openTabIds: cleanTabs,
+        activeFileId: typeof activeFileId === "string" ? activeFileId : null,
+        updatedAt: Date.now()
+      })
+    );
+  } catch {
+    // Almacenamiento lleno o bloqueado: IndexedDB sigue siendo la fuente principal
+  }
+}
 
 /**
  * Gestiona la tira de pestañas abiertas, actualización incremental del indicador dirty,
@@ -87,6 +128,8 @@ export function createTabManager({
     const nextActive = getActiveFileId?.() ?? null;
     activeProject.openTabIds = nextTabs;
     activeProject.activeFileId = nextActive;
+    // Espejo síncrono en localStorage para sobrevivir cierres abruptos de PWA en iPadOS
+    writeSessionTabsFallback(projectId, nextTabs, nextActive);
 
     const task = async () => {
       if (typeof saveProjectTabsState === "function") {

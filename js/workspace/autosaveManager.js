@@ -4,6 +4,7 @@ import {
   getTabInstanceId
 } from "../storage/emergencyBackup.js";
 import { evictCleanGithubCache } from "../storage/storageQuota.js";
+import { requestPersistentStorage } from "../storage/workspaceDb.js";
 import { isQuotaExceededError, readStoredValue } from "../utils/storage.js";
 
 export const AUTOSAVE_STORAGE_KEY = "studio_autosave_delay";
@@ -27,6 +28,7 @@ export function createAutosaveManager({
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = controller ? { signal: controller.signal } : undefined;
   let destroyed = false;
+  let requestedPersistOnInteraction = false;
   const setTimer = typeof window !== "undefined" && typeof window.setTimeout === "function"
     ? window.setTimeout.bind(window)
     : setTimeout;
@@ -131,6 +133,10 @@ export function createAutosaveManager({
 
   function scheduleAutosave(projectId, filePath, content) {
     if (destroyed) return;
+    if (!requestedPersistOnInteraction) {
+      requestedPersistOnInteraction = true;
+      void requestPersistentStorage();
+    }
     const delay = getAutosaveDelay();
     const timerKey = `${projectId}::${filePath}`;
     const prev = saveTimers.get(timerKey);
@@ -306,6 +312,8 @@ export function createAutosaveManager({
         backupAndFlush();
       }
     }, listenOpts);
+    // Page Lifecycle API: Safari/iPadOS y navegadores móviles disparan `freeze` antes de suspender memoria
+    document.addEventListener("freeze", backupAndFlush, listenOpts);
   }
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", backupAndFlush, listenOpts);

@@ -1,6 +1,6 @@
 # Manual de Usuario — Studio IDE
 
-> **Versión:** `1.5.1`
+> **Versión:** `1.5.2`
 
 Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad o PC, dominar todos los atajos de teclado y gestos táctiles, diagnosticar errores al escribir, crear proyectos desde plantillas, gestionar ramas y commits selectivos en GitHub, previsualizar sitios web multi-página y compilar C/C++ incluso sin conexión, además de programar asistido por inteligencia artificial gratuita.
 
@@ -36,7 +36,7 @@ Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad
 
 ### Paso C: Actualizar la app en el iPad (sin barra de navegador)
 - **Aviso automático en 1 toque:** cuando haya una versión nueva publicada, aparecerá un cartel flotante abajo en el centro (**"Nueva versión disponible · Actualizar"**). Al tocar **Actualizar**, el IDE guarda tus cambios pendientes y recarga a la nueva versión automáticamente.
-- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.5.1 · Caché SW v45`), junto a los botones **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
+- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.5.2 · Caché SW v46`), junto a los botones **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
 
 ---
 

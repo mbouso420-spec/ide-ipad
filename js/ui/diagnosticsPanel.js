@@ -8,13 +8,15 @@ import { icon } from "./icons.js";
  * @param {{
  *   panelEl?: HTMLElement | null,
  *   statusBtnEl?: HTMLElement | null,
- *   onJumpToLine?: (line: number, column?: number) => void
+ *   onJumpToLine?: (line: number, column?: number) => void,
+ *   onClearDiagnostics?: () => void
  * }} [options]
  */
 export function initDiagnosticsPanel({
   panelEl = typeof document !== "undefined" ? document.getElementById("diagnostics-panel") : null,
   statusBtnEl = typeof document !== "undefined" ? document.getElementById("status-diagnostics-btn") : null,
-  onJumpToLine = null
+  onJumpToLine = null,
+  onClearDiagnostics = null
 } = {}) {
   const listenerController = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = listenerController ? { signal: listenerController.signal } : undefined;
@@ -81,13 +83,28 @@ export function initDiagnosticsPanel({
       titleGroup.appendChild(fileBadge);
     }
 
+    const actionsGroup = document.createElement("div");
+    actionsGroup.className = "diagnostics-panel-actions";
+
+    if (currentDiagnostics.length > 0 && typeof onClearDiagnostics === "function") {
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "btn btn-ghost btn-sm diagnostics-clear-btn";
+      clearBtn.setAttribute("aria-label", "Limpiar todos los errores y marcadores del editor");
+      clearBtn.setAttribute("title", "Quitar errores del editor");
+      clearBtn.textContent = "Limpiar";
+      actionsGroup.appendChild(clearBtn);
+    }
+
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "btn btn-ghost btn-sm btn-icon diagnostics-close-btn";
     closeBtn.setAttribute("aria-label", "Cerrar panel de diagnósticos");
+    closeBtn.setAttribute("title", "Ocultar panel de diagnósticos");
     closeBtn.innerHTML = icon("x");
+    actionsGroup.appendChild(closeBtn);
 
-    header.append(titleGroup, closeBtn);
+    header.append(titleGroup, actionsGroup);
     panelEl.appendChild(header);
 
     if (currentDiagnostics.length === 0) {
@@ -169,7 +186,17 @@ export function initDiagnosticsPanel({
   }, listenOpts);
 
   panelEl?.addEventListener("click", (event) => {
+    if (event.target?.closest?.(".diagnostics-clear-btn")) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      currentDiagnostics = [];
+      onClearDiagnostics?.();
+      close();
+      return;
+    }
     if (event.target?.closest?.(".diagnostics-close-btn")) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
       close();
       return;
     }

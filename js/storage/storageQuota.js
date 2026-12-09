@@ -75,6 +75,24 @@ export async function getStorageQuotaEstimate() {
   };
 }
 
+/**
+ * Consulta si el navegador confirmó almacenamiento persistente (`navigator.storage.persisted()`),
+ * lo cual protege IndexedDB contra limpiezas automáticas en Safari/iPadOS.
+ * @returns {Promise<{ supported: boolean, persisted: boolean }>}
+ */
+export async function getPersistentStorageStatus() {
+  try {
+    const storageApi = typeof navigator !== "undefined" ? navigator.storage : null;
+    if (storageApi && typeof storageApi.persisted === "function") {
+      const persisted = Boolean(await storageApi.persisted());
+      return { supported: true, persisted };
+    }
+  } catch {
+    // Entornos sin API StorageManager o restringidos por sandbox
+  }
+  return { supported: false, persisted: false };
+}
+
 function estimateCachedEntryBytes(entry) {
   if (!entry) return 0;
   let bytes = 0;

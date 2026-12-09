@@ -1195,9 +1195,23 @@ export function initLivePreviewModal({
             if (typeof onClearErrorMarkers === "function") {
               onClearErrorMarkers();
             }
+            // Deduplicar a 1 diagnóstico primario por línea (priorizando error sobre warning)
+            // y acotar a los primeros 8 puntos para evitar inundar el editor con cascadas GCC/Clang.
+            const primaryByLine = new Map();
             for (const err of errors) {
+              if (!err || !(err.line > 0)) continue;
+              const prev = primaryByLine.get(err.line);
+              const isWarning = /warning/i.test(String(err.severity || err.message || ""));
+              if (!prev || (prev.isWarning && !isWarning)) {
+                primaryByLine.set(err.line, { err, isWarning });
+              }
+            }
+            let emitted = 0;
+            for (const { err } of primaryByLine.values()) {
+              if (emitted >= 8) break;
               if (typeof onErrorMarker === "function") {
                 onErrorMarker(err.line, err.message);
+                emitted += 1;
               }
             }
           } else if (success) {

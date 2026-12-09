@@ -1058,6 +1058,9 @@ export async function createEditorManager({
             if (enableAutocomplete) refreshAutocompleteBar(update.state);
             if (isLiveLintablePath(activeFileId)) {
               scheduleLiveLint(activeFileId);
+            } else if (errorMarkers.getMarkers(activeFileId).length > 0) {
+              // Limpiar marcadores de compilación anteriores (C/C++/Python) apenas el usuario edita el archivo
+              clearErrorMarkers();
             }
           } else if (update.docChanged && isSyncingExternal) {
             minimap?.render({ debounced: true });

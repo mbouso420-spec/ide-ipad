@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v45";
+const SHELL_CACHE = "studio-ide-shell-v46";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -112,6 +112,7 @@ const APP_SHELL_URLS = [
   "./js/ui/statusBarController.js",
   "./js/ui/symbolBar.js",
   "./js/ui/themeManager.js",
+  "./js/ui/tooltipController.js",
   "./js/utils/dom.js",
   "./js/utils/encoding.js",
   "./js/utils/storage.js",

@@ -1,0 +1,218 @@
+import "./setup.js";
+import { describe, test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { buildWandboxPayload, parseGccErrors } from "../js/preview/cRunner.js";
+import { compileAndRunWithClang } from "../js/preview/clangWorker.js";
+import { initDiagnosticsPanel } from "../js/ui/diagnosticsPanel.js";
+import { initSettingsModal } from "../js/ui/settingsModal.js";
+import { keyboardRouter } from "../js/ui/keyboardRouter.js";
+import { getPersistentStorageStatus } from "../js/storage/storageQuota.js";
+import {
+  readSessionTabsFallback,
+  writeSessionTabsFallback
+} from "../js/workspace/tabManager.js";
+import {
+  computeTooltipPosition,
+  initTooltipController,
+  resolveTooltipText
+} from "../js/ui/tooltipController.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, "..");
+
+describe("v1.5.2: Errores de C, Panel de Diagnósticos, Cuotas Multi-IA, Persistencia y Tooltips", () => {
+  const originalNavigatorStorage = navigator.storage;
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    keyboardRouter.modalStack = [];
+    document.body.children = [];
+  });
+
+  afterEach(() => {
+    Object.defineProperty(navigator, "storage", {
+      value: originalNavigatorStorage,
+      configurable: true,
+      writable: true
+    });
+  });
+
+  test("C/C++ limita cascada de errores (-fmax-errors=5 / -ferror-limit=5) y parseGccErrors filtra líneas de contexto", async () => {
+    const payload = buildWandboxPayload({
+      activeFile: { path: "main.c", content: "int main() { return 0 }\n" }
+    });
+    assert.ok(payload["compiler-option-raw"].includes("-fmax-errors=5"));
+
+    let capturedArgs = null;
+    await compileAndRunWithClang({
+      isC: true,
+      mainFileName: "main.c",
+      files: { "main.c": "int main() { return 0; }" },
+      runClangFn: async (args) => {
+        capturedArgs = args;
+        return {};
+      }
+    });
+    assert.ok(Array.isArray(capturedArgs) && capturedArgs.includes("-ferror-limit=5"));
+
+    const noisyGccStderr = [
+      "main.c:4:1: In function 'main':",
+      "main.c:5:12: error: expected ';' before '}' token",
+      "main.c:5:12: each undeclared identifier is reported only once for each function it appears in",
+      "main.c:5:12: note: suggested alternative: 'printf'",
+      "main.c:5:12: compilation terminated due to -fmax-errors=5.",
+      "main.c:2:5: warning: unused variable 'x' [-Wunused-variable]"
+    ].join("\n");
+
+    const parsed = parseGccErrors(noisyGccStderr);
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].line, 5);
+    assert.equal(parsed[0].severity, "error");
+    assert.equal(parsed[1].line, 2);
+    assert.equal(parsed[1].severity, "warning");
+  });
+
+  test("css/editor.css oculta el cartel flotante .cm-error-line::after por defecto para no tapar código en Split Screen", async () => {
+    const editorCss = await fs.readFile(path.join(ROOT_DIR, "css", "editor.css"), "utf-8");
+    assert.match(editorCss, /\.cm-error-line::after\s*\{[^}]*opacity:\s*0;[^}]*visibility:\s*hidden;/s);
+    assert.match(editorCss, /@media\s*\(hover:\s*hover\)\s*and\s*\(min-width:\s*1080px\)\s*\{\s*\.cm-error-line:hover::after/);
+  });
+
+  test("initDiagnosticsPanel ofrece botón Limpiar que borra marcadores del editor y X que oculta el panel", () => {
+    const panelEl = document.createElement("section");
+    panelEl.id = "diagnostics-panel";
+    panelEl.hidden = true;
+    const statusBtnEl = document.createElement("button");
+    statusBtnEl.id = "status-diagnostics-btn";
+    document.body.append(panelEl, statusBtnEl);
+
+    let clearedCount = 0;
+    const panel = initDiagnosticsPanel({
+      panelEl,
+      statusBtnEl,
+      onClearDiagnostics() {
+        clearedCount += 1;
+      }
+    });
+
+    panel.update([{ line: 5, column: 1, severity: "error", message: "expected ';'" }], "main.c");
+    panel.open();
+    assert.equal(panel.isOpen(), true);
+    assert.equal(panelEl.hidden, false);
+
+    const clearBtn = panelEl.querySelector(".diagnostics-clear-btn");
+    assert.ok(clearBtn, "Debe renderizar el botón Limpiar cuando hay diagnósticos");
+    clearBtn.click();
+    assert.equal(clearedCount, 1);
+    assert.equal(panel.isOpen(), false);
+    assert.equal(panelEl.hidden, true);
+
+    panel.update([{ line: 8, column: 2, severity: "warning", message: "unused var" }], "main.c");
+    panel.open();
+    const closeBtn = panelEl.querySelector(".diagnostics-close-btn");
+    assert.ok(closeBtn, "Debe renderizar el botón X para ocultar el panel");
+    closeBtn.click();
+    assert.equal(clearedCount, 1, "Cerrar con X no debe disparar onClearDiagnostics");
+    assert.equal(panel.isOpen(), false);
+    assert.equal(panelEl.hidden, true);
+
+    panel.destroy();
+  });
+
+  test("Configuración → Modelos muestra horario de restablecimiento en TODOS los proveedores IA (sin API key)", () => {
+    const dialog = document.createElement("dialog");
+    dialog.id = "settings-dialog";
+    dialog.open = false;
+    dialog.showModal = function () { this.open = true; };
+    dialog.close = function () { this.open = false; };
+
+    const modelsPanel = document.createElement("div");
+    modelsPanel.id = "settings-panel-models";
+    modelsPanel.setAttribute("data-tab", "models");
+    const modelsList = document.createElement("div");
+    modelsList.id = "settings-active-models-list";
+    modelsPanel.appendChild(modelsList);
+    dialog.appendChild(modelsPanel);
+    document.body.appendChild(dialog);
+
+    const modal = initSettingsModal({ editor: null });
+    modal.open();
+
+    for (const providerId of ["gemini", "groq", "openrouter", "mistral"]) {
+      assert.ok(
+        modelsList.innerHTML.includes(`data-quota-reset-el="${providerId}"`),
+        `Debe mostrar horario/ventana de reset para ${providerId}`
+      );
+    }
+    assert.equal(localStorage.length, 0, "No debe contaminar localStorage");
+    modal.close();
+    modal.destroy();
+  });
+
+  test("Persistencia: getPersistentStorageStatus y espejo de pestañas de sesión en localStorage", async () => {
+    Object.defineProperty(navigator, "storage", {
+      value: { persisted: async () => true },
+      configurable: true,
+      writable: true
+    });
+    const status = await getPersistentStorageStatus();
+    assert.deepEqual(status, { supported: true, persisted: true });
+
+    writeSessionTabsFallback("espacio-local", ["src/main.c", "src/test.c"], "src/test.c");
+    const restored = readSessionTabsFallback("espacio-local");
+    assert.deepEqual(restored, {
+      openTabIds: ["src/main.c", "src/test.c"],
+      activeFileId: "src/test.c"
+    });
+  });
+
+  test("tooltipController muestra tooltip con mouse, ignora touch, evita doble title y clampa en viewport", () => {
+    const btn = document.createElement("button");
+    btn.id = "btn-new-file";
+    btn.setAttribute("title", "Nuevo archivo");
+    btn.getBoundingClientRect = () => ({
+      left: 10,
+      top: 10,
+      right: 42,
+      bottom: 42,
+      width: 32,
+      height: 32
+    });
+    document.body.appendChild(btn);
+
+    assert.equal(resolveTooltipText(btn), "Nuevo archivo");
+
+    const pos = computeTooltipPosition(
+      { left: 2, top: 750, right: 34, bottom: 782, width: 32, height: 32 },
+      { width: 200, height: 30 },
+      { width: 420, height: 790 }
+    );
+    assert.equal(pos.placement, "top");
+    assert.ok(pos.left >= 8 && pos.left + 200 <= 412);
+
+    const ctrl = initTooltipController({ rootDoc: document, showDelayMs: 0 });
+    const tip = document.getElementById("ide-hover-tooltip");
+    assert.ok(tip);
+    assert.equal(tip.hidden, true);
+
+    // Touch no debe abrir tooltip
+    btn.dispatchEvent({ type: "pointerover", bubbles: true, target: btn, pointerType: "touch" });
+    assert.equal(tip.hidden, true);
+
+    // Mouse debe abrir tooltip y guardar temporalmente el title nativo
+    btn.dispatchEvent({ type: "pointerover", bubbles: true, target: btn, pointerType: "mouse" });
+    assert.equal(tip.hidden, false);
+    assert.equal(tip.textContent, "Nuevo archivo");
+    assert.equal(btn.getAttribute("title"), null);
+
+    // Al destruir debe restaurar el title nativo y remover el elemento
+    ctrl.destroy();
+    assert.equal(btn.getAttribute("title"), "Nuevo archivo");
+    assert.equal(document.getElementById("ide-hover-tooltip"), null);
+  });
+});

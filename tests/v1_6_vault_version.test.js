@@ -53,7 +53,7 @@ function buildStorageSettingsDom() {
   return { dialog, storagePanel, pwaBlock, statusEl };
 }
 
-describe("v1.5.1: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA", () => {
+describe("v1.5.2: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA", () => {
   const hadCaches = "caches" in globalThis;
   const originalCaches = globalThis.caches;
 
@@ -108,13 +108,13 @@ describe("v1.5.1: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
   });
 
   test("Indicador de versión en Configuración → Almacenamiento renderiza versión y caché SW activa", async () => {
-    assert.equal(APP_VERSION, "1.5.1");
+    assert.equal(APP_VERSION, "1.5.2");
 
     globalThis.caches = {
       keys: async () => [
         "studio-ide-runtime-v2",
         "studio-ide-shell-v44",
-        "studio-ide-shell-v45"
+        "studio-ide-shell-v46"
       ]
     };
 
@@ -125,22 +125,22 @@ describe("v1.5.1: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
     const badge = document.getElementById("pwa-app-version");
     assert.ok(badge, "Debe crear el indicador #pwa-app-version dentro del bloque PWA");
     assert.equal(badge.parentElement, pwaBlock);
-    assert.equal(info.version, "1.5.1");
-    assert.equal(info.swCacheVersion, "v45");
-    assert.equal(badge.textContent, "Studio IDE v1.5.1 · Caché SW v45");
-    assert.equal(badge.getAttribute("data-app-version"), "1.5.1");
-    assert.equal(badge.getAttribute("data-sw-cache"), "v45");
+    assert.equal(info.version, "1.5.2");
+    assert.equal(info.swCacheVersion, "v46");
+    assert.equal(badge.textContent, "Studio IDE v1.5.2 · Caché SW v46");
+    assert.equal(badge.getAttribute("data-app-version"), "1.5.2");
+    assert.equal(badge.getAttribute("data-sw-cache"), "v46");
 
     modal.destroy();
   });
 
-  test("Indicador de versión maneja ausencia de caches y errores de caches.keys() con fallback limpio a v1.5.1", async () => {
+  test("Indicador de versión maneja ausencia de caches y errores de caches.keys() con fallback limpio a v1.5.2", async () => {
     delete globalThis.caches;
 
     const fallbackInfo = await resolveInstalledAppVersionInfo();
-    assert.equal(fallbackInfo.version, "1.5.1");
+    assert.equal(fallbackInfo.version, "1.5.2");
     assert.equal(fallbackInfo.swCacheVersion, null);
-    assert.equal(fallbackInfo.label, "Studio IDE v1.5.1");
+    assert.equal(fallbackInfo.label, "Studio IDE v1.5.2");
 
     const { pwaBlock } = buildStorageSettingsDom();
     const modal = initSettingsModal({ editor: null });
@@ -149,7 +149,7 @@ describe("v1.5.1: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
     const badge = document.getElementById("pwa-app-version");
     assert.ok(badge);
     assert.equal(badge.parentElement, pwaBlock);
-    assert.equal(badge.textContent, "Studio IDE v1.5.1");
+    assert.equal(badge.textContent, "Studio IDE v1.5.2");
     assert.equal(badge.getAttribute("data-sw-cache"), null);
 
     // También debe recuperarse limpiamente si caches.keys() rechaza
@@ -160,7 +160,7 @@ describe("v1.5.1: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
     };
     const errorFallback = await modal.refreshAppVersionInfo();
     assert.equal(errorFallback.swCacheVersion, null);
-    assert.equal(badge.textContent, "Studio IDE v1.5.1");
+    assert.equal(badge.textContent, "Studio IDE v1.5.2");
 
     modal.destroy();
   });

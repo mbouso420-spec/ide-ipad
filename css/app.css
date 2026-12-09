@@ -1238,3 +1238,24 @@
     font-size: var(--text-touch-input);
   }
 }
+
+/* Tooltip flotante al pasar el cursor (mouse/trackpad en iPadOS y escritorio) */
+.ide-hover-tooltip {
+  position: fixed;
+  z-index: 9999;
+  max-width: min(260px, calc(100vw - 16px));
+  padding: 5px 9px;
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule-strong);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.35;
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+  user-select: none;
+  white-space: normal;
+  word-break: break-word;
+}

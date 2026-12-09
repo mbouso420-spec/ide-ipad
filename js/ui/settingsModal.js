@@ -1,5 +1,5 @@
 import { keyboardRouter } from "./keyboardRouter.js";
-import { getStorageQuotaEstimate, formatStorageBytes } from "../storage/storageQuota.js";
+import { getStorageQuotaEstimate, getPersistentStorageStatus, formatStorageBytes } from "../storage/storageQuota.js";
 import { broadcastWorkspaceChange } from "../storage/workspaceDb.js";
 import { escapeHtml, downloadBlob } from "../utils/dom.js";
 import { readStoredValue, saveStoredValue, removeStoredValue } from "../utils/storage.js";
@@ -36,13 +36,14 @@ import {
   getModelContextWindow,
   getProviderQuotaStatus,
   getProviderLocalUsage,
+  getNextOfficialQuotaResetAt,
   formatQuotaResetLabel,
   evaluateQuotaRecord,
   validateApiKey,
   fetchLiveFreeModels
 } from "../ai/providers.js";
 
-export const APP_VERSION = "1.5.1";
+export const APP_VERSION = "1.5.2";
 const SW_SHELL_CACHE_PREFIX = "studio-ide-shell-";
 const MAX_VAULT_FILE_BYTES = 1024 * 1024;
 const QUOTA_TICK_INTERVAL_MS = 1000;
@@ -530,11 +531,16 @@ export function initSettingsModal({
         stateTransitioned = true;
         break;
       }
+      const unconfiguredSchedule = !simulationPreset && !hasKey
+        ? getNextOfficialQuotaResetAt(p.id, nowMs)
+        : null;
       const effectiveResetAt =
         quota?.resetAt ||
         (!simulationPreset && hasKey
           ? quota?.scheduledResetAt || (localUsage?.periodResetAt > nowMs ? localUsage.periodResetAt : null)
-          : null);
+          : unconfiguredSchedule?.resetAt > nowMs
+            ? unconfiguredSchedule.resetAt
+            : null);
       if (effectiveResetAt && effectiveResetAt > nowMs) {
         anyActiveCountdown = true;
         const resetEl = modelsListEl?.querySelector?.(`[data-quota-reset-el="${p.id}"]`);
@@ -807,7 +813,9 @@ export function initSettingsModal({
       quota.scheduledResetLabel ||
       (localUsage?.periodResetAt && localUsage.periodResetAt > nowMs
         ? formatQuotaResetLabel(localUsage.periodResetAt, nowMs)
-        : quota.resetCadence);
+        : quota.resetKind === "rolling24h"
+          ? "Ventana móvil 24 h (se calcula al enviar)"
+          : quota.resetCadence);
 
     if (quota.state === "limited") {
       return {
@@ -913,11 +921,15 @@ export function initSettingsModal({
         const localUsage = !keyFailedVerify && hasKey && !isSimulated ? getProviderLocalUsage(p.id, nowMs) : null;
         const quotaInfo = quota ? formatQuotaSummary(quota, localUsage, isSimulated, nowMs) : null;
 
+        const unconfiguredSchedule =
+          !keyFailedVerify && !hasKey && !isSimulated ? getNextOfficialQuotaResetAt(p.id, nowMs) : null;
         const effectiveResetAt =
           quota?.resetAt ||
           (!keyFailedVerify && hasKey && !isSimulated
             ? quota?.scheduledResetAt || (localUsage?.periodResetAt > nowMs ? localUsage.periodResetAt : null)
-            : null);
+            : unconfiguredSchedule?.resetAt > nowMs
+              ? unconfiguredSchedule.resetAt
+              : null);
 
         if (effectiveResetAt && effectiveResetAt > nowMs) {
           hasActiveCountdown = true;
@@ -964,10 +976,16 @@ export function initSettingsModal({
           </div>`;
           } else {
             const cadence = p.resetCadence || p.freeQuota || "";
+            const unconfiguredResetLabel = unconfiguredSchedule?.resetAt
+              ? formatQuotaResetLabel(unconfiguredSchedule.resetAt, nowMs)
+              : unconfiguredSchedule?.resetKind === "rolling24h"
+                ? "Ventana móvil 24 h (se calcula al enviar)"
+                : "";
             quotaHtml = `
           <div class="models-provider-quota" data-quota-state="unconfigured" data-quota-provider="${escapeHtml(p.id)}">
             <div class="models-quota-row">
               <span class="models-quota-main">Sin API key · ${escapeHtml(cadence)}</span>
+              ${unconfiguredResetLabel ? `<span class="models-quota-reset" data-quota-reset-el="${escapeHtml(p.id)}">${escapeHtml(unconfiguredResetLabel)}</span>` : ""}
             </div>
           </div>`;
           }
@@ -1185,13 +1203,21 @@ export function initSettingsModal({
   async function refreshStorageInfo() {
     if (!quotaTextEl) return;
     try {
-      const estimate = await getStorageQuotaEstimate();
+      const [estimate, persistStatus] = await Promise.all([
+        getStorageQuotaEstimate(),
+        getPersistentStorageStatus()
+      ]);
       const quota = estimate?.quotaBytes ?? estimate?.quota ?? 0;
       const usage = estimate?.usageBytes ?? estimate?.usage ?? 0;
+      const persistSuffix = persistStatus?.persisted
+        ? " · Persistencia protegida"
+        : "";
       if (estimate && quota > 0) {
-        quotaTextEl.textContent = `${formatStorageBytes(usage)} usados de ${formatStorageBytes(quota)} disponibles`;
+        quotaTextEl.textContent = `${formatStorageBytes(usage)} usados de ${formatStorageBytes(quota)} disponibles${persistSuffix}`;
       } else {
-        quotaTextEl.textContent = "Almacenamiento persistente activo en IndexedDB";
+        quotaTextEl.textContent = persistStatus?.persisted
+          ? "Almacenamiento persistente protegido en IndexedDB"
+          : "Almacenamiento persistente activo en IndexedDB";
       }
     } catch (_) {
       quotaTextEl.textContent = "IndexedDB activo";

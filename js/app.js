@@ -10,6 +10,7 @@ import { initSettingsModal } from "./ui/settingsModal.js";
 import { confirmDialogAsync } from "./ui/confirmDialog.js";
 import { createStatusBarController } from "./ui/statusBarController.js";
 import { initDiagnosticsPanel } from "./ui/diagnosticsPanel.js";
+import { initTooltipController } from "./ui/tooltipController.js";
 import { applyDocumentEdit, createEditorManager } from "./editor/editorManager.js";
 import { createSplitEditorController } from "./editor/splitEditorController.js";
 import { createBinaryPreview } from "./ui/binaryPreview.js";
@@ -83,6 +84,7 @@ async function initApp() {
   registerPwaServiceWorker();
   void requestPersistentStorage();
   keyboardRouter.attach();
+  const tooltipController = initTooltipController();
 
   const appListeners = typeof AbortController === "function" ? new AbortController() : null;
   const appListenOpts = appListeners ? { signal: appListeners.signal } : undefined;
@@ -232,6 +234,9 @@ async function initApp() {
       if (typeof line === "number" && line > 0) {
         editor?.goToLine?.(line);
       }
+    },
+    onClearDiagnostics() {
+      editor?.clearErrorMarkers?.();
     }
   });
 
@@ -1052,6 +1057,7 @@ async function initApp() {
       livePreviewModal?.destroy?.();
       githubLazySync?.cancelPreviewPreload?.();
       layout?.destroy?.();
+      tooltipController?.destroy?.();
       keyboardRouter?.destroy?.();
     }
   };

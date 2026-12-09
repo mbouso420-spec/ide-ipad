@@ -223,6 +223,8 @@ export function createFallbackEditor({
       onDocChange?.(activeFileId, nextValue);
       if (isLiveLintablePath(activeFileId)) {
         scheduleLiveLint(activeFileId);
+      } else if (errorMarkers.getMarkers(activeFileId).length > 0) {
+        clearErrorMarkers();
       }
     }
   }
