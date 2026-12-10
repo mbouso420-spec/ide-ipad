@@ -1430,75 +1430,163 @@ export async function saveProjectToGist(token, { projectName, entries, existingG
   return formatGistResult(res);
 }
 
+const VALID_GIST_ID_RE = /^[a-zA-Z0-9_-]{5,64}$/;
+
 /**
- * Obtiene la lista de proyectos respaldados en Gists privados de GitHub del usuario.
- * @param {string} token
+ * Extrae y valida un ID de Gist de GitHub desde un ID directo o una URL de gist.github.com.
+ * Acepta formatos como:
+ * - "a1b2c3d4e5f6"
+ * - "https://gist.github.com/usuario/a1b2c3d4e5f6"
+ * - "https://gist.github.com/a1b2c3d4e5f6#file-main-c"
+ * - "gist.github.com/usuario/a1b2c3d4e5f6/revisions"
+ * @param {string} rawInput
+ * @returns {string}
  */
-export async function fetchUserGistBackups(token, { signal = null } = {}) {
+export function parseGistIdInput(rawInput) {
+  const text = String(rawInput || "").trim();
+  if (!text || text.length > 500) return "";
+  if (VALID_GIST_ID_RE.test(text)) {
+    return text;
+  }
+  const normalizedUrl = /^https?:\/\//i.test(text)
+    ? text
+    : /^gist\.github\.com\//i.test(text)
+      ? `https://${text}`
+      : "";
+  if (!normalizedUrl) return "";
+  try {
+    const parsed = new URL(normalizedUrl);
+    if (parsed.hostname.toLowerCase() !== "gist.github.com") return "";
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    if (segments.length === 0) return "";
+    // Formatos soportados: /<id>, /<user>/<id>, /<user>/<id>/raw, /<user>/<id>/revisions, /<user>/<id>/<sha>
+    const candidate = segments.length === 1 ? segments[0] : segments[1];
+    return VALID_GIST_ID_RE.test(candidate) ? candidate : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Obtiene la lista de Gists del usuario en GitHub.
+ * Por defecto filtra solo los respaldos de Studio IDE (`includeAll: false`);
+ * con `includeAll: true` devuelve todos los Gists ordenados poniendo primero los de Studio IDE.
+ * @param {string} token
+ * @param {{ signal?: AbortSignal | null, includeAll?: boolean }} [options]
+ */
+export async function fetchUserGistBackups(token, { signal = null, includeAll = false } = {}) {
   if (!token) return [];
   const client = await createGithubClient(token);
   const list = await client.request("GET /gists", { per_page: 50, signal });
   if (!Array.isArray(list)) return [];
 
-  return list
-    .filter((g) => {
-      const desc = String(g.description || "");
-      return desc.startsWith("[Studio IDE Backup]") || Boolean(g.files && g.files["studio_project.json"]);
-    })
-    .map((g) => {
-      const rawName = String(g.description || "").replace(/^\[Studio IDE Backup\]\s*/i, "").trim();
-      const name = rawName || String(g.id || "").slice(0, 8);
-      return {
-        id: g.id,
-        name,
-        description: g.description,
-        updatedAt: g.updated_at,
-        url: g.html_url
-      };
+  const mapped = [];
+  for (const g of list) {
+    if (!g || !g.id) continue;
+    const desc = String(g.description || "");
+    const filesObj = g.files && typeof g.files === "object" ? g.files : {};
+    const fileNames = Object.keys(filesObj);
+    const isStudioBackup = desc.startsWith("[Studio IDE Backup]") || Boolean(filesObj["studio_project.json"]);
+    if (!includeAll && !isStudioBackup) continue;
+
+    const rawName = desc.replace(/^\[Studio IDE Backup\]\s*/i, "").trim();
+    const firstVisibleFile = fileNames.find((fn) => fn !== "studio_project.json") || fileNames[0] || "";
+    const name = rawName || firstVisibleFile || String(g.id).slice(0, 8);
+    const visibleFileCount = isStudioBackup
+      ? Math.max(0, fileNames.filter((fn) => fn !== "studio_project.json").length)
+      : fileNames.length;
+
+    mapped.push({
+      id: g.id,
+      name,
+      description: g.description,
+      updatedAt: g.updated_at,
+      url: g.html_url,
+      isStudioBackup,
+      isPublic: Boolean(g.public),
+      fileCount: visibleFileCount
     });
+  }
+
+  if (includeAll) {
+    mapped.sort((a, b) => Number(b.isStudioBackup) - Number(a.isStudioBackup));
+  }
+  return mapped;
 }
 
 const TRUSTED_GIST_RAW_URL_RE = /^https:\/\/(gist\.githubusercontent\.com|api\.github\.com)\//i;
 
+async function fetchTrustedGistRawText(rawUrl, errorLabel = "el contenido del Gist") {
+  const safeUrl = String(rawUrl || "");
+  if (!TRUSTED_GIST_RAW_URL_RE.test(safeUrl)) {
+    throw new Error(`El archivo truncado del Gist tiene una URL de descarga no confiable (${errorLabel}).`);
+  }
+  const timeout = createRequestTimeoutSignal();
+  try {
+    const rawRes = await fetch(safeUrl, { signal: timeout.signal, credentials: "omit" });
+    if (!rawRes.ok) {
+      throw new Error(`No se pudo descargar ${errorLabel} completo del Gist (HTTP ${rawRes.status}).`);
+    }
+    if (rawRes.url && !TRUSTED_GIST_RAW_URL_RE.test(String(rawRes.url))) {
+      throw new Error(`Redirección inesperada al descargar ${errorLabel}.`);
+    }
+    const rawLen = Number(rawRes.headers?.get?.("content-length") || 0);
+    if (rawLen > 10 * 1024 * 1024) {
+      throw new Error(`El archivo del Gist supera el límite máximo permitido (10 MB).`);
+    }
+    const text = await rawRes.text();
+    if (text.length > 10 * 1024 * 1024) {
+      throw new Error(`El archivo del Gist supera el límite máximo permitido (10 MB).`);
+    }
+    return text;
+  } finally {
+    timeout.dispose();
+  }
+}
+
 /**
- * Descarga y extrae los archivos de un Gist de respaldo de Studio IDE.
+ * Descarga y extrae los archivos de un Gist de GitHub (respaldo de Studio IDE o Gist manual).
+ * Acepta tanto un ID de Gist como una URL de `gist.github.com`.
+ * Si no hay token, intenta abrirlo como Gist público.
  * @param {string} token
- * @param {string} gistId
+ * @param {string} gistIdOrUrl
  */
-export async function fetchGistBackupContent(token, gistId) {
-  if (!token) throw new Error("Conectá tu token de GitHub.");
-  const client = await createGithubClient(token);
-  const gist = await client.request("GET /gists/{gist_id}", { gist_id: gistId });
+export async function fetchGistBackupContent(token, gistIdOrUrl) {
+  const rawArg = String(gistIdOrUrl || "").trim();
+  const gistId = parseGistIdInput(rawArg) || (/^[a-zA-Z0-9_-]{1,64}$/.test(rawArg) ? rawArg : "");
+  if (!gistId) {
+    throw new Error("Ingresá un ID o una URL válida de Gist (ej: https://gist.github.com/usuario/id).");
+  }
+
+  let gist;
+  if (token) {
+    const client = await createGithubClient(token);
+    gist = await client.request("GET /gists/{gist_id}", { gist_id: gistId });
+  } else {
+    const timeout = createRequestTimeoutSignal();
+    try {
+      const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+        headers: { Accept: "application/vnd.github+json" },
+        signal: timeout.signal,
+        credentials: "omit"
+      });
+      if (!res.ok) {
+        if (res.status === 404 || res.status === 401 || res.status === 403) {
+          throw new Error("No se encontró ese Gist público. Si es un Gist privado, conectá tu token de GitHub arriba.");
+        }
+        throw new Error(`No se pudo descargar el Gist desde GitHub (HTTP ${res.status}).`);
+      }
+      gist = await res.json();
+    } finally {
+      timeout.dispose();
+    }
+  }
   const manifestFile = gist.files && gist.files["studio_project.json"];
 
   if (manifestFile) {
     let manifestRawContent = manifestFile.content || "";
     if (manifestFile.truncated || !manifestRawContent) {
-      const rawUrl = String(manifestFile.raw_url || "");
-      if (!TRUSTED_GIST_RAW_URL_RE.test(rawUrl)) {
-        throw new Error("El manifiesto del Gist está truncado y su URL de descarga no es confiable.");
-      }
-      const timeout = createRequestTimeoutSignal();
-      try {
-        const rawRes = await fetch(rawUrl, { signal: timeout.signal, credentials: "omit" });
-        if (!rawRes.ok) {
-          throw new Error(`No se pudo descargar el manifiesto completo del Gist (HTTP ${rawRes.status}).`);
-        }
-        if (rawRes.url && !TRUSTED_GIST_RAW_URL_RE.test(String(rawRes.url))) {
-          throw new Error("Redirección inesperada al descargar el manifiesto del Gist.");
-        }
-        const rawLen = Number(rawRes.headers?.get?.("content-length") || 0);
-        if (rawLen > 10 * 1024 * 1024) {
-          throw new Error("El manifiesto del Gist supera el límite máximo permitido (10 MB).");
-        }
-        const text = await rawRes.text();
-        if (text.length > 10 * 1024 * 1024) {
-          throw new Error("El manifiesto del Gist supera el límite máximo permitido (10 MB).");
-        }
-        manifestRawContent = text;
-      } finally {
-        timeout.dispose();
-      }
+      manifestRawContent = await fetchTrustedGistRawText(manifestFile.raw_url, "el manifiesto");
     }
 
     let parsed;
@@ -1574,15 +1662,24 @@ export async function fetchGistBackupContent(token, gistId) {
     if (filename === "studio_project.json") continue;
     const safePath = sanitizeRemoteRepoPath(decodeFallbackGistFilename(filename));
     if (!safePath) continue;
+    let fileContent = typeof fileObj?.content === "string" ? fileObj.content : "";
+    if (fileObj?.truncated && fileObj?.raw_url) {
+      fileContent = await fetchTrustedGistRawText(fileObj.raw_url, safePath);
+    }
     entries.push({
       path: safePath,
-      content: typeof fileObj?.content === "string" ? fileObj.content : "",
+      content: fileContent,
       isFolder: false
     });
   }
 
+  const cleanDesc = String(gist.description || "").replace(/^\[Studio IDE Backup\]\s*/i, "").trim();
+  const fallbackName = entries[0]?.path
+    ? `gist-${entries[0].path.split("/").pop().replace(/\.[^.]+$/, "")}`
+    : "proyecto-restaurado";
+
   return {
-    projectName: gist.description ? gist.description.replace(/^\[Studio IDE Backup\]\s*/i, "") : "proyecto-restaurado",
+    projectName: cleanDesc || fallbackName,
     entries
   };
 }

@@ -631,7 +631,7 @@
 
         <section class="gh-section" aria-labelledby="gh-clone-heading">
           <div class="gh-section-head">
-            <h3 id="gh-clone-heading" class="gh-section-title">2. Abrir repositorio o guardar copia sin internet</h3>
+            <h3 id="gh-clone-heading" class="gh-section-title">2. Abrir repositorio o Gist</h3>
           </div>
 
           <div class="field-group">
@@ -673,6 +673,33 @@
             </button>
           </div>
           <p id="gh-clone-status" class="gh-status-msg">También podés elegir tus repositorios directo en el selector del Explorador sin descargarlos.</p>
+
+          <div class="gh-gist-subsection">
+            <div class="field-group">
+              <label for="gh-gist-select" class="field-label">Abrir o restaurar desde tus Gists</label>
+              <select id="gh-gist-select" class="field-control">
+                <option value="">Conectá tu token arriba para listar tus Gists…</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="gh-manual-gist" class="field-label">O pegá la URL o ID de un Gist</label>
+              <div class="field-row">
+                <input
+                  type="text"
+                  id="gh-manual-gist"
+                  class="field-control code-font field-grow-2"
+                  placeholder="https://gist.github.com/usuario/id o ID del Gist"
+                  spellcheck="false"
+                  autocomplete="off"
+                >
+                <button type="button" id="btn-gh-restore-gist" class="btn btn-sm" disabled>
+                  <span data-icon="cloudDownload"></span>
+                  <span>Abrir Gist</span>
+                </button>
+              </div>
+            </div>
+            <p id="gh-gist-restore-status" class="gh-status-msg">Crea un proyecto nuevo restaurado sin sobrescribir tu trabajo actual.</p>
+          </div>
         </section>
 
         <section id="gh-sync-section" class="gh-section" aria-labelledby="gh-sync-heading" hidden>
@@ -808,20 +835,6 @@
             </div>
 
             <p id="gh-local-backup-status" class="gh-status-msg"></p>
-          </div>
-
-          <div class="field-group">
-            <label for="gh-gist-select" class="field-label">Restaurar proyectos guardados en tus Gists</label>
-            <div class="field-row">
-              <select id="gh-gist-select" class="field-control">
-                <option value="">Tocá para listar tus respaldos en Gists…</option>
-              </select>
-              <button type="button" id="btn-gh-restore-gist" class="btn btn-sm" disabled>
-                <span data-icon="cloudDownload"></span>
-                <span>Restaurar</span>
-              </button>
-            </div>
-            <p id="gh-gist-restore-status" class="gh-status-msg"></p>
           </div>
         </section>
       </div>

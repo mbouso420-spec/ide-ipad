@@ -302,9 +302,9 @@ describe("Respaldo en la Nube con GitHub (Gists y Repositorios)", () => {
   test("fetchUserGistBackups lista y filtra gists de Studio IDE", async () => {
     installFakeGithub({
       "GET /gists": () => [200, [
-        { id: "g1", description: "[Studio IDE Backup] Calculadora C++", updated_at: "2026-11-04T12:00:00Z", html_url: "https://gist.github.com/g1", files: { "studio_project.json": {} } },
+        { id: "g1", description: "[Studio IDE Backup] Calculadora C++", updated_at: "2026-11-04T12:00:00Z", html_url: "https://gist.github.com/g1", files: { "studio_project.json": {}, "main.cpp": {} } },
         { id: "g2", description: "Snippet suelto de python", updated_at: "2026-11-04T10:00:00Z", html_url: "https://gist.github.com/g2", files: { "test.py": {} } },
-        { id: "g3", description: "[Studio IDE Backup] Web App", updated_at: "2026-11-04T14:00:00Z", html_url: "https://gist.github.com/g3", files: { "studio_project.json": {} } }
+        { id: "g3", description: "[Studio IDE Backup] Web App", updated_at: "2026-11-04T14:00:00Z", html_url: "https://gist.github.com/g3", files: { "studio_project.json": {}, "index.html": {} } }
       ]]
     });
 
@@ -312,6 +312,71 @@ describe("Respaldo en la Nube con GitHub (Gists y Repositorios)", () => {
     assert.equal(list.length, 2, "Debe filtrar solo los 2 gists de Studio IDE");
     assert.equal(list[0].name, "Calculadora C++");
     assert.equal(list[1].name, "Web App");
+
+    const allList = await gh.fetchUserGistBackups(GH_TOK, { includeAll: true });
+    assert.equal(allList.length, 3, "includeAll debe incluir todos los Gists del usuario");
+    assert.equal(allList[0].isStudioBackup, true, "Los respaldos de Studio IDE deben ir primero");
+    assert.equal(allList[1].isStudioBackup, true);
+    assert.equal(allList[2].isStudioBackup, false);
+    assert.equal(allList[2].name, "Snippet suelto de python");
+    assert.equal(allList[2].fileCount, 1);
+  });
+
+  test("parseGistIdInput acepta IDs y URLs válidas de gist.github.com y rechaza hosts ajenos", () => {
+    assert.equal(gh.parseGistIdInput("a1b2c3d4e5f6"), "a1b2c3d4e5f6");
+    assert.equal(gh.parseGistIdInput("https://gist.github.com/mbouso/a1b2c3d4e5f6"), "a1b2c3d4e5f6");
+    assert.equal(gh.parseGistIdInput("https://gist.github.com/a1b2c3d4e5f6#file-main-c"), "a1b2c3d4e5f6");
+    assert.equal(gh.parseGistIdInput("gist.github.com/mbouso/a1b2c3d4e5f6/revisions"), "a1b2c3d4e5f6");
+    assert.equal(gh.parseGistIdInput("https://evil.example/mbouso/a1b2c3d4e5f6"), "");
+    assert.equal(gh.parseGistIdInput("../etc/passwd"), "");
+  });
+
+  test("fetchGistBackupContent acepta URL directa de Gist y permite Gist público sin token", async () => {
+    const manifestJson = JSON.stringify({
+      schema: "studio_ide_gist_backup_v1",
+      projectName: "Testing Final",
+      entries: [
+        { path: "testing/ej1.c", content: "int main(){return 0;}" }
+      ]
+    });
+
+    installFakeGithub({
+      "GET /gists/abc12345": () => [200, {
+        id: "abc12345",
+        description: "[Studio IDE Backup] Testing Final",
+        files: {
+          "studio_project.json": { content: manifestJson }
+        }
+      }]
+    });
+
+    const viaUrl = await gh.fetchGistBackupContent(GH_TOK, "https://gist.github.com/usuario/abc12345");
+    assert.equal(viaUrl.projectName, "Testing Final");
+    assert.equal(viaUrl.entries[0].path, "testing/ej1.c");
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      assert.equal(url, "https://api.github.com/gists/pub98765");
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: "pub98765",
+          description: "",
+          files: {
+            "practica.c": { content: "#include <stdio.h>\nint main(){return 0;}" }
+          }
+        })
+      };
+    };
+    try {
+      const publicData = await gh.fetchGistBackupContent("", "https://gist.github.com/alguien/pub98765");
+      assert.equal(publicData.projectName, "gist-practica");
+      assert.equal(publicData.entries.length, 1);
+      assert.equal(publicData.entries[0].path, "practica.c");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   test("fetchGistBackupContent extrae las entradas del manifest", async () => {

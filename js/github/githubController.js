@@ -1600,6 +1600,7 @@ export function initGithubController({
       isSessionConnected = true;
       onReposListChanged?.(reposCache);
       applyConnectedSessionUi(connectedUserLogin, reposCache);
+      localBackupPanel.refreshGistList();
 
       if (reposCache.length > 0) {
         if (manualRepoInput) manualRepoInput.value = reposCache[0].full_name;

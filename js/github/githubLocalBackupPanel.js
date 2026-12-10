@@ -2,6 +2,7 @@ import {
   fetchGistBackupContent,
   fetchUserGistBackups,
   getGithubToken,
+  parseGistIdInput,
   publishProjectAsNewRepository,
   saveProjectToGist
 } from "./githubService.js";
@@ -49,6 +50,7 @@ export function initGithubLocalBackupPanel({
   const cancelPublishBtn = document.getElementById("btn-gh-cancel-publish");
   const localBackupStatus = document.getElementById("gh-local-backup-status");
   const gistSelect = document.getElementById("gh-gist-select");
+  const manualGistInput = document.getElementById("gh-manual-gist");
   const restoreGistBtn = document.getElementById("btn-gh-restore-gist");
   const gistRestoreStatus = document.getElementById("gh-gist-restore-status");
 
@@ -59,13 +61,23 @@ export function initGithubLocalBackupPanel({
   const listenerController = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = listenerController ? { signal: listenerController.signal } : undefined;
 
+  function hasGistTarget() {
+    return Boolean((manualGistInput?.value || "").trim() || gistSelect?.value);
+  }
+
+  function syncRestoreGistButton() {
+    if (restoreGistBtn) {
+      restoreGistBtn.disabled = isPanelActionBusy || !hasGistTarget();
+    }
+  }
+
   function setActionBusy(busy) {
     isPanelActionBusy = busy;
     if (backupGistBtn) backupGistBtn.disabled = busy;
     if (confirmPublishBtn) confirmPublishBtn.disabled = busy;
     if (cancelPublishBtn) cancelPublishBtn.disabled = busy;
     if (publishRepoBtn) publishRepoBtn.disabled = busy;
-    if (restoreGistBtn) restoreGistBtn.disabled = busy || !gistSelect?.value;
+    syncRestoreGistButton();
   }
 
   function hidePublishRepoBox() {
@@ -88,85 +100,117 @@ export function initGithubLocalBackupPanel({
     }
     if (visible && project) {
       void refresh(project);
+    } else {
+      refreshGistList();
     }
   }
 
-  async function refresh(project) {
-    if (!project || destroyed) return;
-    hidePublishRepoBox();
-    if (localProjectNameEl) {
-      localProjectNameEl.textContent = project.name;
-    }
-    if (backupGistText) {
-      backupGistText.textContent = project.gistId ? "Actualizar Gist Privado" : "Respaldar en Gist Privado";
-    }
-    if (localBackupStatus) {
-      localBackupStatus.textContent = project.gistId
-        ? "Este proyecto ya tiene un Gist vinculado. Podés actualizarlo con un toque."
-        : "";
-      localBackupStatus.className = "gh-status-msg";
-    }
+  function formatGistOptionLabel(g) {
+    const dateStr = g.updatedAt ? new Date(g.updatedAt).toLocaleDateString() : "";
+    const filesHint = g.fileCount > 0 ? `${g.fileCount} arch.` : "";
+    const metaParts = [filesHint, dateStr].filter(Boolean);
+    return metaParts.length > 0 ? `${g.name} (${metaParts.join(" · ")})` : g.name;
+  }
 
+  function refreshGistList() {
+    if (destroyed || !gistSelect) return;
     const token = getGithubToken();
-    if (gistSelect) {
-      const seq = ++gistRefreshSeq;
-      if (!token) {
-        gistSelect.innerHTML = '<option value="">Conectá tu token arriba para listar tus respaldos en Gists</option>';
-        if (restoreGistBtn) restoreGistBtn.disabled = true;
-        return;
-      }
-
-      gistSelect.innerHTML = '<option value="">Cargando respaldos en Gists…</option>';
-      if (restoreGistBtn) restoreGistBtn.disabled = true;
-
-      gistFetchController?.abort();
-      gistFetchController = typeof AbortController === "function" ? new AbortController() : null;
-      const fetchSignal = gistFetchController ? gistFetchController.signal : null;
-
-      fetchUserGistBackups(token, { signal: fetchSignal })
-        .then((backups) => {
-          if (destroyed || seq !== gistRefreshSeq) return;
-          gistSelect.innerHTML = "";
-          if (backups.length === 0) {
-            gistSelect.innerHTML = '<option value="">No tenés respaldos de Studio IDE en tus Gists</option>';
-            if (restoreGistBtn) restoreGistBtn.disabled = true;
-            return;
-          }
-          const defaultOpt = document.createElement("option");
-          defaultOpt.value = "";
-          defaultOpt.textContent = `Elegí un proyecto para restaurar (${backups.length} disponibles)…`;
-          gistSelect.appendChild(defaultOpt);
-
-          for (const b of backups) {
-            const opt = document.createElement("option");
-            opt.value = b.id;
-            const dateStr = b.updatedAt ? new Date(b.updatedAt).toLocaleDateString() : "";
-            opt.textContent = `${b.name} ${dateStr ? `(${dateStr})` : ""}`;
-            gistSelect.appendChild(opt);
-          }
-          if (restoreGistBtn) restoreGistBtn.disabled = true;
-        })
-        .catch((err) => {
-          if (destroyed || seq !== gistRefreshSeq) return;
-          const msg = formatSafeErrorMessage(err, [token], "");
-          const isAuth401 = err?.status === 401 || err?.credentialRejected;
-          const isPermission403 =
-            err?.status === 403 &&
-            (msg.includes("Resource not accessible") ||
-              msg.includes("permiso") ||
-              msg.toLowerCase().includes("gist") ||
-              msg.toLowerCase().includes("scope"));
-          if (isAuth401) {
-            gistSelect.innerHTML = '<option value="">Token inválido o vencido (reconectá arriba)</option>';
-          } else if (isPermission403 || msg.includes("permiso para Gists")) {
-            gistSelect.innerHTML =
-              '<option value="">Tu token no tiene permiso para Gists (podés publicar en repositorio)</option>';
-          } else {
-            gistSelect.innerHTML = '<option value="">No se pudieron listar los Gists (revisá tu conexión)</option>';
-          }
-          if (restoreGistBtn) restoreGistBtn.disabled = true;
-        });
+    const seq = ++gistRefreshSeq;
+    if (!token) {
+      gistSelect.innerHTML =
+        '<option value="">Conectá tu token arriba para listar tus Gists (o pegá una URL pública abajo)</option>';
+      syncRestoreGistButton();
+      return;
     }
+
+    gistSelect.innerHTML = '<option value="">Cargando tus Gists de GitHub…</option>';
+    syncRestoreGistButton();
+
+    gistFetchController?.abort();
+    gistFetchController = typeof AbortController === "function" ? new AbortController() : null;
+    const fetchSignal = gistFetchController ? gistFetchController.signal : null;
+
+    fetchUserGistBackups(token, { signal: fetchSignal, includeAll: true })
+      .then((gists) => {
+        if (destroyed || seq !== gistRefreshSeq) return;
+        gistSelect.innerHTML = "";
+        if (gists.length === 0) {
+          gistSelect.innerHTML = '<option value="">No tenés Gists en tu cuenta todavía</option>';
+          syncRestoreGistButton();
+          return;
+        }
+        const defaultOpt = document.createElement("option");
+        defaultOpt.value = "";
+        defaultOpt.textContent = `Elegí un Gist para abrir (${gists.length} disponibles)…`;
+        gistSelect.appendChild(defaultOpt);
+
+        const studioBackups = gists.filter((g) => g.isStudioBackup);
+        const otherGists = gists.filter((g) => !g.isStudioBackup);
+
+        const appendOptions = (parent, list) => {
+          for (const g of list) {
+            const opt = document.createElement("option");
+            opt.value = g.id;
+            opt.textContent = formatGistOptionLabel(g);
+            parent.appendChild(opt);
+          }
+        };
+
+        if (studioBackups.length > 0 && otherGists.length > 0) {
+          const studioGroup = document.createElement("optgroup");
+          studioGroup.label = "Respaldos de Studio IDE";
+          appendOptions(studioGroup, studioBackups);
+          gistSelect.appendChild(studioGroup);
+
+          const otherGroup = document.createElement("optgroup");
+          otherGroup.label = "Otros Gists de tu cuenta";
+          appendOptions(otherGroup, otherGists);
+          gistSelect.appendChild(otherGroup);
+        } else {
+          appendOptions(gistSelect, gists);
+        }
+        syncRestoreGistButton();
+      })
+      .catch((err) => {
+        if (destroyed || seq !== gistRefreshSeq) return;
+        const msg = formatSafeErrorMessage(err, [token], "");
+        const isAuth401 = err?.status === 401 || err?.credentialRejected;
+        const isPermission403 =
+          err?.status === 403 &&
+          (msg.includes("Resource not accessible") ||
+            msg.includes("permiso") ||
+            msg.toLowerCase().includes("gist") ||
+            msg.toLowerCase().includes("scope"));
+        if (isAuth401) {
+          gistSelect.innerHTML = '<option value="">Token inválido o vencido (reconectá arriba)</option>';
+        } else if (isPermission403 || msg.includes("permiso para Gists")) {
+          gistSelect.innerHTML =
+            '<option value="">Tu token no tiene permiso para Gists (podés abrir uno público por URL)</option>';
+        } else {
+          gistSelect.innerHTML = '<option value="">No se pudieron listar los Gists (revisá tu conexión)</option>';
+        }
+        syncRestoreGistButton();
+      });
+  }
+
+  async function refresh(project) {
+    if (destroyed) return;
+    hidePublishRepoBox();
+    if (project) {
+      if (localProjectNameEl) {
+        localProjectNameEl.textContent = project.name;
+      }
+      if (backupGistText) {
+        backupGistText.textContent = project.gistId ? "Actualizar Gist Privado" : "Respaldar en Gist Privado";
+      }
+      if (localBackupStatus) {
+        localBackupStatus.textContent = project.gistId
+          ? "Este proyecto ya tiene un Gist vinculado. Podés actualizarlo con un toque."
+          : "";
+        localBackupStatus.className = "gh-status-msg";
+      }
+    }
+    refreshGistList();
   }
 
   backupGistBtn?.addEventListener("click", async () => {
@@ -355,31 +399,61 @@ export function initGithubLocalBackupPanel({
   }, listenOpts);
 
   gistSelect?.addEventListener("change", () => {
-    if (restoreGistBtn) {
-      restoreGistBtn.disabled = isPanelActionBusy || !gistSelect.value;
+    if (gistSelect.value && manualGistInput) {
+      manualGistInput.value = "";
+    }
+    syncRestoreGistButton();
+  }, listenOpts);
+
+  manualGistInput?.addEventListener("input", () => {
+    if (manualGistInput.value.trim() && gistSelect) {
+      gistSelect.value = "";
+    }
+    syncRestoreGistButton();
+  }, listenOpts);
+
+  manualGistInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!restoreGistBtn?.disabled) {
+        restoreGistBtn?.click();
+      }
     }
   }, listenOpts);
 
   restoreGistBtn?.addEventListener("click", async () => {
     if (isPanelActionBusy) return;
     const token = getGithubToken();
-    const gistId = gistSelect?.value;
-    if (!token || !gistId) return;
+    const manualRaw = (manualGistInput?.value || "").trim();
+    const rawTarget = manualRaw || String(gistSelect?.value || "").trim();
+    if (!rawTarget) return;
+
+    const gistId = parseGistIdInput(rawTarget) || (!manualRaw && /^[a-zA-Z0-9_-]{1,64}$/.test(rawTarget) ? rawTarget : "");
+    if (!gistId) {
+      setGithubStatus(
+        gistRestoreStatus,
+        "Ingresá un ID o una URL válida de Gist (ej: https://gist.github.com/usuario/id).",
+        "error"
+      );
+      manualGistInput?.focus();
+      return;
+    }
 
     setActionBusy(true);
-    setGithubStatus(gistRestoreStatus, "Descargando y restaurando proyecto desde Gist…", "neutral");
+    setGithubStatus(gistRestoreStatus, "Descargando y abriendo proyecto desde Gist…", "neutral");
 
     try {
       const gistData = await fetchGistBackupContent(token, gistId);
       const newProject = await createProjectFromGistBackup(gistData);
       if (destroyed) return;
-      setGithubStatus(gistRestoreStatus, `¡Proyecto '${newProject.name}' restaurado con éxito!`, "ok");
+      if (manualGistInput) manualGistInput.value = "";
+      setGithubStatus(gistRestoreStatus, `¡Proyecto '${newProject.name}' abierto con éxito desde Gist!`, "ok");
       await onProjectClonedOrSynced?.(newProject.id);
       dialog?.close();
     } catch (err) {
       if (destroyed) return;
-      const msg = formatSafeErrorMessage(err, [token], "No se pudo restaurar el Gist.");
-      setGithubStatus(gistRestoreStatus, `Error al restaurar: ${msg}`, "error");
+      const msg = formatSafeErrorMessage(err, [token], "No se pudo abrir el Gist.");
+      setGithubStatus(gistRestoreStatus, `Error al abrir Gist: ${msg}`, "error");
     } finally {
       if (!destroyed) setActionBusy(false);
     }
@@ -388,6 +462,7 @@ export function initGithubLocalBackupPanel({
   return {
     hidePublishRepoBox,
     setSectionVisible,
+    refreshGistList,
     refresh,
     destroy() {
       destroyed = true;
