@@ -820,6 +820,144 @@ export async function compileAndRunWithFallback({
   }
 }
 
+const RETRYABLE_WANDBOX_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
+
+const WANDBOX_FALLBACK_COMPILERS = Object.freeze({
+  "gcc-head-c": { compiler: "clang-head-c", options: "c17,warning" },
+  "gcc-head": { compiler: "clang-head", options: "c++20,warning" }
+});
+
+/**
+ * Determina si un error de Wandbox es transitorio y conviene reintentar automáticamente
+ * (cortes de red en Safari/iPadOS, HTTP 5xx/429, timeouts o HTML truncado de proxy).
+ * Nunca reintenta cancelaciones explícitas del usuario (`AbortError`).
+ * @param {any} err
+ * @returns {boolean}
+ */
+export function isRetryableWandboxError(err) {
+  if (!err || err.name === "AbortError") return false;
+  if (err.isTimeout) return true;
+  if (typeof err.status === "number" && RETRYABLE_WANDBOX_STATUSES.has(err.status)) {
+    return true;
+  }
+  if (err instanceof TypeError || err instanceof SyntaxError) {
+    return true;
+  }
+  const msg = String(err.message || "");
+  return /failed to fetch|load failed|networkerror|network request failed|respuesta inválida o vacía|tiempo de espera agotado/i.test(
+    msg
+  );
+}
+
+function sleepWithAbort(ms, signal) {
+  if (!(ms > 0)) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError("Compilación cancelada."));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timerId);
+      reject(createAbortError("Compilación cancelada."));
+    };
+    const timerId = setTimeout(() => {
+      if (signal && typeof signal.removeEventListener === "function") {
+        signal.removeEventListener("abort", onAbort);
+      }
+      resolve();
+    }, ms);
+    if (typeof timerId?.unref === "function") timerId.unref();
+    if (signal && typeof signal.addEventListener === "function") {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
+/**
+ * Envía el código a Wandbox con reintento automático ante errores transitorios de red/servidor
+ * y cambio automático a compilador alterno (Clang en Wandbox) en el último reintento para C/C++.
+ * @param {object} payload
+ * @param {{
+ *   fetchFn?: typeof fetch,
+ *   timeoutMs?: number,
+ *   signal?: AbortSignal | null,
+ *   maxRetries?: number,
+ *   baseDelayMs?: number,
+ *   onRetry?: (info: { attempt: number, maxAttempts: number, compiler: string, reason: string }) => void
+ * }} [options]
+ */
+export async function compileAndRunWandboxWithRetry(
+  payload,
+  {
+    fetchFn = (typeof window !== "undefined" ? window.fetch : fetch),
+    timeoutMs = 25000,
+    signal = null,
+    maxRetries = 2,
+    baseDelayMs = 450,
+    onRetry = () => {}
+  } = {}
+) {
+  const safeRetries = Math.max(0, Math.min(4, Math.trunc(Number(maxRetries) || 0)));
+  const maxAttempts = safeRetries + 1;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (signal?.aborted) {
+      throw createAbortError("Compilación cancelada.");
+    }
+    let attemptPayload = payload;
+    // En el último reintento de C/C++, si gcc-head falló repetidamente en Wandbox, probar con clang-head
+    if (
+      attempt === maxAttempts &&
+      attempt > 1 &&
+      payload &&
+      Object.prototype.hasOwnProperty.call(WANDBOX_FALLBACK_COMPILERS, payload.compiler)
+    ) {
+      const fb = WANDBOX_FALLBACK_COMPILERS[payload.compiler];
+      const rawOpts = String(payload["compiler-option-raw"] || "")
+        .replace(/-fmax-errors=\d+/g, "-ferror-limit=5");
+      attemptPayload = {
+        ...payload,
+        compiler: fb.compiler,
+        options: fb.options,
+        "compiler-option-raw": rawOpts
+      };
+    }
+
+    try {
+      return await compileAndRunWandbox(attemptPayload, fetchFn, timeoutMs, signal);
+    } catch (err) {
+      lastError = err;
+      if (signal?.aborted || err?.name === "AbortError") {
+        throw err;
+      }
+      if (attempt >= maxAttempts || !isRetryableWandboxError(err)) {
+        throw err;
+      }
+      const nextAttempt = attempt + 1;
+      const nextCompiler =
+        nextAttempt === maxAttempts &&
+        payload &&
+        Object.prototype.hasOwnProperty.call(WANDBOX_FALLBACK_COMPILERS, payload.compiler)
+          ? WANDBOX_FALLBACK_COMPILERS[payload.compiler].compiler
+          : payload?.compiler || "";
+      try {
+        onRetry({
+          attempt: nextAttempt,
+          maxAttempts,
+          compiler: nextCompiler,
+          reason: err?.message || "Error temporal de conexión"
+        });
+      } catch {
+        /* callback informativo opcional */
+      }
+      await sleepWithAbort(baseDelayMs * attempt, signal);
+    }
+  }
+
+  throw lastError || new Error("No se pudo conectar con el compilador remoto (Wandbox).");
+}
+
 /**
  * Envía el código a la API de Wandbox para su compilación y ejecución.
  * @param {object} payload
@@ -865,8 +1003,11 @@ export async function compileAndRunWandbox(
     }
     const fetchOpts = {
       method: "POST",
+      cache: "no-store",
+      credentials: "omit",
       headers: {
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        Accept: "application/json"
       },
       body: JSON.stringify(payload)
     };
@@ -875,7 +1016,9 @@ export async function compileAndRunWandbox(
     }
     const res = await fetchFn("https://wandbox.org/api/compile.json", fetchOpts);
     if (!res.ok) {
-      throw new Error(`Error en servidor de compilación (HTTP ${res.status}): ${res.statusText}`);
+      const httpErr = new Error(`Error en servidor de compilación (HTTP ${res.status}): ${res.statusText}`);
+      httpErr.status = res.status;
+      throw httpErr;
     }
     const jsonPromise = res.json();
     jsonPromise.catch(() => {});
@@ -905,14 +1048,18 @@ export async function compileAndRunWandbox(
     }
   } catch (err) {
     if (timedOut) {
-      throw new Error("Tiempo de espera agotado al conectar con el compilador remoto (Wandbox).");
+      const timeoutErr = new Error("Tiempo de espera agotado al conectar con el compilador remoto (Wandbox).");
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
     }
     if (externalSignal?.aborted) {
       if (err && err.name === "AbortError") throw err;
       throw createAbortError("Compilación cancelada.");
     }
     if (controller?.signal?.aborted) {
-      throw new Error("Tiempo de espera agotado al conectar con el compilador remoto (Wandbox).");
+      const timeoutErr = new Error("Tiempo de espera agotado al conectar con el compilador remoto (Wandbox).");
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
     }
     throw err;
   } finally {
@@ -1465,7 +1612,19 @@ export function mountCRunnerView(containerEl, {
         isCppFamily,
         wandboxPayload: payload,
         wasmPayload: null,
-        wandboxFn: (wp) => compileAndRunWandbox(wp, fetchFn, 25000, activeRequestController?.signal || null),
+        wandboxFn: (wp) =>
+          compileAndRunWandboxWithRetry(wp, {
+            fetchFn,
+            timeoutMs: 25000,
+            signal: activeRequestController?.signal || null,
+            maxRetries: 2,
+            baseDelayMs: 450,
+            onRetry: ({ attempt, maxAttempts, compiler: nextComp }) => {
+              if (isDestroyed) return;
+              const altTag = nextComp && nextComp !== wp.compiler ? ` (${nextComp})` : "";
+              termStatus.textContent = `Reintentando compilador remoto (${attempt}/${maxAttempts})${altTag}…`;
+            }
+          }),
         wasmFn: runWasm,
         signal: activeRequestController?.signal || null,
         onStatus: (msg) => {

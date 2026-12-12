@@ -224,4 +224,90 @@ describe("v1.5.2: Errores de C, Panel de Diagnósticos, Cuotas Multi-IA, Persist
     assert.match(editorSrc, /isolateHistory:\s*cmdMod\.isolateHistory/);
     assert.match(editorSrc, /annotations:\s*isolateHistory\.of\("full"\)/);
   });
+
+  test("compileAndRunWandboxWithRetry reintenta errores transitorios, cambia a clang-head-c en último intento y respeta AbortError", async () => {
+    const { compileAndRunWandboxWithRetry, isRetryableWandboxError } = await import("../js/preview/cRunner.js");
+    assert.equal(isRetryableWandboxError(new TypeError("Load failed")), true);
+    const err503 = Object.assign(new Error("HTTP 503"), { status: 503 });
+    assert.equal(isRetryableWandboxError(err503), true);
+    const abortErr = Object.assign(new Error("Aborted"), { name: "AbortError" });
+    assert.equal(isRetryableWandboxError(abortErr), false);
+
+    const seenCompilers = [];
+    const seenRawOpts = [];
+    const retryEvents = [];
+    let attemptNum = 0;
+    const flakyFetch = async (_url, init) => {
+      attemptNum += 1;
+      const body = JSON.parse(init.body);
+      seenCompilers.push(body.compiler);
+      seenRawOpts.push(body["compiler-option-raw"]);
+      if (attemptNum === 1) {
+        throw new TypeError("Load failed");
+      }
+      if (attemptNum === 2) {
+        return { ok: false, status: 503, statusText: "Service Unavailable" };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: "0", program_output: "OK-C\n" })
+      };
+    };
+
+    const res = await compileAndRunWandboxWithRetry(
+      {
+        compiler: "gcc-head-c",
+        code: "int main(){return 0;}",
+        options: "c17,warning",
+        "compiler-option-raw": "-O2\n-Wall\n-fmax-errors=5\n-lm"
+      },
+      {
+        fetchFn: flakyFetch,
+        maxRetries: 2,
+        baseDelayMs: 1,
+        onRetry: (info) => retryEvents.push(info)
+      }
+    );
+
+    assert.equal(res.success, true);
+    assert.equal(res.stdout, "OK-C\n");
+    assert.deepEqual(seenCompilers, ["gcc-head-c", "gcc-head-c", "clang-head-c"]);
+    assert.ok(seenRawOpts[2].includes("-ferror-limit=5"), "Fallback a clang-head-c debe traducir -fmax-errors a -ferror-limit");
+    assert.equal(retryEvents.length, 2);
+
+    // AbortError no debe reintentarse
+    let abortCalls = 0;
+    await assert.rejects(
+      () =>
+        compileAndRunWandboxWithRetry(
+          { compiler: "gcc-head-c", code: "int main(){}" },
+          {
+            fetchFn: async () => {
+              abortCalls += 1;
+              throw abortErr;
+            },
+            maxRetries: 2,
+            baseDelayMs: 1
+          }
+        ),
+      /Aborted/
+    );
+    assert.equal(abortCalls, 1);
+  });
+
+  test("LANGUAGE_SYMBOLS incluye símbolos rápidos < y > en C/C++ y lenguajes de programación", async () => {
+    const { LANGUAGE_SYMBOLS } = await import("../js/ui/symbolBar.js");
+    for (const lang of ["cpp", "rust", "go", "java", "csharp", "ts", "js", "python", "sql", "text"]) {
+      const keys = LANGUAGE_SYMBOLS[lang]?.keys || [];
+      assert.ok(
+        keys.some((k) => k.label === "<" && k.insert === "<" && k.cursorBack === 0),
+        `Falta botón '<' en ${lang}`
+      );
+      assert.ok(
+        keys.some((k) => k.label === ">" && k.insert === ">" && k.cursorBack === 0),
+        `Falta botón '>' en ${lang}`
+      );
+    }
+  });
 });
