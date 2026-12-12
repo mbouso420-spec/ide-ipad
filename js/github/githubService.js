@@ -1,6 +1,6 @@
 import { getKeyStorageMode, notifyCredentialsUpdated } from "../ai/providers.js";
 import { isValidBase64String, sanitizeRemoteRepoPath } from "../storage/db/dbCore.js";
-import { toFriendlyNetworkError } from "../net/networkErrors.js";
+import { createAbortError, toFriendlyNetworkError } from "../net/networkErrors.js";
 import {
   AuthLockoutError,
   CONTROL_CHARS_RE,
@@ -805,12 +805,6 @@ export async function fetchSingleRepoBlob({ token, owner, repo, blobSha, path = 
   return parsed.content;
 }
 
-function createAbortError(message = "Operación cancelada.") {
-  const err = new Error(message);
-  err.name = "AbortError";
-  return err;
-}
-
 function isFatalBatchBlobError(err) {
   if (!err) return false;
   return Boolean(
@@ -1467,6 +1461,16 @@ export function parseGistIdInput(rawInput) {
   }
 }
 
+export function resolveGistIdInput(rawInput, { allowShortId = false } = {}) {
+  const raw = String(rawInput || "").trim();
+  const parsed = parseGistIdInput(raw);
+  if (parsed) return parsed;
+  if (allowShortId && /^[a-zA-Z0-9_-]{1,64}$/.test(raw)) {
+    return raw;
+  }
+  return "";
+}
+
 /**
  * Obtiene la lista de Gists del usuario en GitHub.
  * Por defecto filtra solo los respaldos de Studio IDE (`includeAll: false`);
@@ -1552,8 +1556,7 @@ async function fetchTrustedGistRawText(rawUrl, errorLabel = "el contenido del Gi
  * @param {string} gistIdOrUrl
  */
 export async function fetchGistBackupContent(token, gistIdOrUrl) {
-  const rawArg = String(gistIdOrUrl || "").trim();
-  const gistId = parseGistIdInput(rawArg) || (/^[a-zA-Z0-9_-]{1,64}$/.test(rawArg) ? rawArg : "");
+  const gistId = resolveGistIdInput(gistIdOrUrl, { allowShortId: true });
   if (!gistId) {
     throw new Error("Ingresá un ID o una URL válida de Gist (ej: https://gist.github.com/usuario/id).");
   }

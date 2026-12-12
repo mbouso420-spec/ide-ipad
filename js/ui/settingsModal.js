@@ -36,6 +36,7 @@ import {
   getModelContextWindow,
   getProviderQuotaStatus,
   getProviderLocalUsage,
+  getUtcDayKey,
   getNextOfficialQuotaResetAt,
   formatQuotaResetLabel,
   evaluateQuotaRecord,
@@ -99,21 +100,13 @@ export const QUOTA_SIMULATION_PRESETS = Object.freeze([
   Object.freeze({ id: "reset", label: "Restablecido" })
 ]);
 
-function getUtcDayKeySafe(nowMs) {
-  try {
-    return new Date(nowMs).toISOString().slice(0, 10);
-  } catch {
-    return "";
-  }
-}
-
 function formatUsdAmount(value) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "";
   return `$${value.toFixed(2)}`;
 }
 
 function buildSimulatedQuotaRecords(presetId, baseNow) {
-  const dayUtc = getUtcDayKeySafe(baseNow);
+  const dayUtc = getUtcDayKey(baseNow);
   const map = new Map();
   if (presetId === "ready") {
     for (const id of Object.keys(AI_PROVIDERS)) {

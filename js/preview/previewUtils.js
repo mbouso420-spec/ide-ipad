@@ -6,9 +6,9 @@ import { CONTROL_CHARS_GLOBAL_RE } from "../security/credentialGuard.js";
 import { normalizePath } from "../storage/workspaceDb.js";
 import { getImageMimeType } from "../storage/fileImport.js";
 import { escapeHtml } from "../utils/dom.js";
-import { base64ToBytes, FORBIDDEN_PATH_SEGMENTS } from "../utils/encoding.js";
+import { base64ToBytes, escapeRegExp, FORBIDDEN_PATH_SEGMENTS } from "../utils/encoding.js";
 
-export { normalizePath, escapeHtml };
+export { normalizePath, escapeHtml, escapeRegExp };
 
 export const HTML_EXTENSIONS = new Set(["html", "htm"]);
 export const JS_EXTENSIONS = new Set(["js", "mjs", "cjs"]);
@@ -95,10 +95,6 @@ export function escapeHtmlText(str) {
   return escapeHtml(str ?? "");
 }
 
-export function escapeRegExp(str) {
-  return String(str ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 export function normalizeNfc(value) {
   const str = String(value ?? "");
   return typeof str.normalize === "function" ? str.normalize("NFC") : str;
@@ -177,6 +173,39 @@ export function normalizePreviewUrlRef(ref) {
     .replace(/[\u0000-\u001f\u007f]+/g, "")
     .trim()
     .toLowerCase();
+}
+
+const preconnectedOrigins = new Set();
+
+/**
+ * Inyecta bajo demanda un `<link rel="preconnect">` para un origen HTTPS externo
+ * (Wandbox, jsDelivr CDN, etc.) la primera vez que se usa un runtime que lo necesita,
+ * sin impactar el arranque en frío ni los lenguajes 100% locales.
+ * @param {string} origin
+ * @returns {boolean}
+ */
+export function ensureOriginPreconnect(origin) {
+  const clean = String(origin || "").trim();
+  if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(clean)) return false;
+  if (preconnectedOrigins.has(clean)) return true;
+  if (typeof document === "undefined" || !document.head || typeof document.createElement !== "function") {
+    return false;
+  }
+  try {
+    if (document.head.querySelector?.(`link[rel="preconnect"][href="${clean}"]`)) {
+      preconnectedOrigins.add(clean);
+      return true;
+    }
+    const link = document.createElement("link");
+    link.rel = "preconnect";
+    link.href = clean;
+    link.crossOrigin = "anonymous";
+    document.head.appendChild(link);
+    preconnectedOrigins.add(clean);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function isBlockedPreviewUrlScheme(ref) {

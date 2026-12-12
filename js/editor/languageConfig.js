@@ -124,3 +124,23 @@ export function getPathExtension(filePath) {
   if (dot <= slash || dot === clean.length - 1) return "";
   return clean.slice(dot + 1);
 }
+
+/**
+ * Convierte un índice de carácter 0-based en posición `{ line, column }` 1-based.
+ * @param {string} text
+ * @param {number} index
+ * @returns {{ line: number, column: number }}
+ */
+export function indexToLineCol(text, index) {
+  const src = String(text ?? "");
+  const safeIdx = Math.max(0, Math.min(src.length, Number(index) || 0));
+  let line = 1;
+  let lastNl = -1;
+  for (let i = 0; i < safeIdx; i += 1) {
+    if (src.charCodeAt(i) === 10) {
+      line += 1;
+      lastNl = i;
+    }
+  }
+  return { line, column: safeIdx - lastNl };
+}

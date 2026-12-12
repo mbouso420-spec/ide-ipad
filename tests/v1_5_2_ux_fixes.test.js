@@ -296,18 +296,159 @@ describe("v1.5.2: Errores de C, Panel de Diagnósticos, Cuotas Multi-IA, Persist
     assert.equal(abortCalls, 1);
   });
 
-  test("LANGUAGE_SYMBOLS incluye símbolos rápidos < y > en C/C++ y lenguajes de programación", async () => {
+  test("LANGUAGE_SYMBOLS incluye símbolos rápidos < y > en TODOS los lenguajes de código/marcado", async () => {
     const { LANGUAGE_SYMBOLS } = await import("../js/ui/symbolBar.js");
-    for (const lang of ["cpp", "rust", "go", "java", "csharp", "ts", "js", "python", "sql", "text"]) {
+    for (const lang of ["cpp", "rust", "go", "java", "csharp", "ts", "js", "python", "sql", "html", "css", "markdown", "text"]) {
       const keys = LANGUAGE_SYMBOLS[lang]?.keys || [];
       assert.ok(
         keys.some((k) => k.label === "<" && k.insert === "<" && k.cursorBack === 0),
         `Falta botón '<' en ${lang}`
       );
       assert.ok(
-        keys.some((k) => k.label === ">" && k.insert === ">" && k.cursorBack === 0),
+        keys.some((k) => k.label === ">" && (k.insert === ">" || k.insert === "> ") && k.cursorBack === 0),
         `Falta botón '>' en ${lang}`
       );
     }
+  });
+
+  test("selectAutoCompilerEngine y buildWandboxPayload: usa -O0 y elige motor según red, latencia y caché WASM", async () => {
+    const {
+      buildWandboxPayload,
+      selectAutoCompilerEngine,
+      compileAndRunWithFallback,
+      COMPILER_MODES
+    } = await import("../js/preview/cRunner.js");
+
+    const payload = buildWandboxPayload({
+      activeFile: { path: "main.c", content: "int main(){return 0;}" }
+    });
+    assert.ok(payload["compiler-option-raw"].includes("-O0"), "Wandbox C/C++ debe compilar con -O0 para menor latencia");
+    assert.ok(!payload["compiler-option-raw"].includes("-O2"), "No debe usar -O2 en compilación interactiva");
+
+    assert.equal(selectAutoCompilerEngine({ isOnline: false }).prefer, "wasm");
+    assert.equal(selectAutoCompilerEngine({ isOnline: true, connection: { effectiveType: "2g" } }).prefer, "wasm");
+    assert.equal(selectAutoCompilerEngine({ isOnline: true, connection: { rtt: 1800 } }).prefer, "wasm");
+    assert.equal(selectAutoCompilerEngine({ isOnline: true, connection: { saveData: true } }).prefer, "wasm");
+    assert.equal(selectAutoCompilerEngine({ isOnline: true, wasmWarm: true }).prefer, "wasm");
+    assert.equal(selectAutoCompilerEngine({ isOnline: true, wandboxAvgMs: 6200 }).prefer, "wasm");
+    assert.equal(selectAutoCompilerEngine({ isOnline: true, wandboxRecentFailureAt: 1000, now: 30000 }).prefer, "wasm");
+    assert.equal(selectAutoCompilerEngine({ isOnline: true, connection: { effectiveType: "4g", rtt: 80 }, wandboxAvgMs: 1400 }).prefer, "wandbox");
+
+    // Si AUTO elige WASM por red lenta pero WASM falla estando online, cae limpiamente a Wandbox
+    let wandboxCalls = 0;
+    const fallbackToWandbox = await compileAndRunWithFallback({
+      mode: COMPILER_MODES.AUTO,
+      isOnline: true,
+      connection: { effectiveType: "2g" },
+      isCppFamily: true,
+      wandboxPayload: payload,
+      wasmPayload: {},
+      wasmFn: async () => { throw new Error("WASM no cacheado"); },
+      wandboxFn: async () => {
+        wandboxCalls += 1;
+        return { status: 0, success: true, stdout: "OK-WB", stderr: "", compilerOut: "", compilerErr: "" };
+      }
+    });
+    assert.equal(wandboxCalls, 1);
+    assert.equal(fallbackToWandbox.engine, "wandbox");
+    assert.equal(fallbackToWandbox.stdout, "OK-WB");
+  });
+
+  test("clangWorker cachea binario program.wasm para reutilizarlo entre ejecuciones con distinto stdin", async () => {
+    const { compileAndRunWithClang, clearCompiledBinaryCache } = await import("../js/preview/clangWorker.js");
+    clearCompiledBinaryCache();
+
+    // Módulo WASM mínimo válido que exporta memory y _start() (no-op)
+    const minimalWasm = new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+      0x03, 0x02, 0x01, 0x00,
+      0x05, 0x03, 0x01, 0x00, 0x01,
+      0x07, 0x13, 0x02,
+      0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00,
+      0x06, 0x5f, 0x73, 0x74, 0x61, 0x72, 0x74, 0x00, 0x00,
+      0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b
+    ]);
+
+    let compileCalls = 0;
+    const mockClang = async () => {
+      compileCalls += 1;
+      return { "program.wasm": minimalWasm };
+    };
+
+    try {
+      const phases1 = [];
+      const r1 = await compileAndRunWithClang({
+        isC: true,
+        mainFileName: "main.c",
+        files: { "main.c": "int main(){return 0;}" },
+        stdin: "10\n",
+        useCache: true,
+        onPhase: (p) => phases1.push(p),
+        runClangFn: mockClang
+      });
+      assert.equal(r1.success, true);
+      assert.equal(r1.cachedBinary, false);
+      assert.equal(compileCalls, 1);
+      assert.ok(phases1.includes("compiling"));
+
+      const phases2 = [];
+      const r2 = await compileAndRunWithClang({
+        isC: true,
+        mainFileName: "main.c",
+        files: { "main.c": "int main(){return 0;}" },
+        stdin: "20\n",
+        useCache: true,
+        onPhase: (p) => phases2.push(p),
+        runClangFn: mockClang
+      });
+      assert.equal(r2.success, true);
+      assert.equal(r2.cachedBinary, true);
+      assert.equal(compileCalls, 1, "El segundo run con mismo código debe saltar compilación");
+      assert.deepEqual(phases2, ["running-cached"]);
+    } finally {
+      clearCompiledBinaryCache();
+    }
+  });
+
+  test("Paridad multi-lenguaje: caché Wandbox (Rust/Go/Java/C#/TS/C/C++), preconnect y reintentos en Python y SQL", async () => {
+    const { compileAndRunWandboxWithRetry, clearWandboxResultCache } = await import("../js/preview/cRunner.js");
+    const { buildStandalonePythonPreview } = await import("../js/preview/pythonRunner.js");
+    const { buildSqlRunnerPreview } = await import("../js/preview/sqlRunner.js");
+    const { ensureOriginPreconnect } = await import("../js/preview/previewUtils.js");
+
+    // 1. Preconnect seguro solo acepta orígenes HTTPS válidos
+    assert.equal(ensureOriginPreconnect("http://evil.example"), false);
+    assert.equal(ensureOriginPreconnect("javascript:alert(1)"), false);
+
+    // 2. Caché de ejecución Wandbox aplica a TODOS los lenguajes compilados (ej. Rust, Go, Java, C#)
+    clearWandboxResultCache();
+    let remoteCalls = 0;
+    const mockFetch = async () => {
+      remoteCalls += 1;
+      return { ok: true, status: 200, json: async () => ({ status: "0", program_output: "hello rust\n" }) };
+    };
+    try {
+      const rustPayload = { compiler: "rust-head", code: 'fn main(){println!("hello rust");}', stdin: "" };
+      const r1 = await compileAndRunWandboxWithRetry(rustPayload, { fetchFn: mockFetch, useCache: true });
+      const r2 = await compileAndRunWandboxWithRetry(rustPayload, { fetchFn: mockFetch, useCache: true });
+      const r3 = await compileAndRunWandboxWithRetry(rustPayload, { fetchFn: mockFetch, useCache: true, forceFresh: true });
+      assert.equal(r1.success, true);
+      assert.equal(r2.cachedRemote, true, "Segunda corrida idéntica en Rust debe reusar caché reciente");
+      assert.equal(r3.cachedRemote, undefined, "forceFresh debe saltar la caché y recompilar en servidor");
+      assert.equal(remoteCalls, 2);
+    } finally {
+      clearWandboxResultCache();
+    }
+
+    // 3. Python Pyodide y SQLite WASM comparten preconnect, TTL WASM unificado (120 s) y reintento automático de CDN
+    const pyHtml = buildStandalonePythonPreview({ path: "main.py", content: "print(1)" }, []);
+    assert.ok(pyHtml.includes('<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>'));
+    assert.ok(pyHtml.includes("WORKER_IDLE_TTL_MS = 120000"), "Python debe compartir TTL WASM de 120 s con Clang WASM");
+    assert.ok(pyHtml.includes("for (var attempt = 1; attempt <= 2; attempt += 1)"), "Python debe reintentar carga de Pyodide ante microcorte CDN");
+
+    const sqlHtml = buildSqlRunnerPreview({ path: "schema.sql", content: "SELECT 1;" });
+    assert.ok(sqlHtml.includes('<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>'));
+    assert.ok(sqlHtml.includes("Reintentando carga de SQLite WebAssembly"), "SQL debe reintentar inicialización de sql.js ante microcorte CDN");
   });
 });

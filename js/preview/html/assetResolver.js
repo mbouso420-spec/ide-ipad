@@ -4,6 +4,7 @@
 
 import { normalizePath } from "../../storage/workspaceDb.js";
 import { getImageMimeType, IMAGE_EXTENSIONS } from "../../storage/fileImport.js";
+import { isTouchOrMobileDevice } from "../../utils/dom.js";
 import {
   MAX_PREVIEW_ASSET_BYTES,
   MAX_TOTAL_INLINED_CSS,
@@ -943,13 +944,7 @@ export function isSensitivePreviewAssetPath(normPath) {
 }
 
 function getRuntimeAssetMapBudgetChars() {
-  const isTouchOrMobile = Boolean(
-    (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
-      (typeof navigator !== "undefined" &&
-        (/iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent || "") ||
-          (Number(navigator.maxTouchPoints) > 1 && /Macintosh/i.test(navigator.userAgent || ""))))
-  );
-  return isTouchOrMobile ? MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE : MAX_RUNTIME_ASSET_MAP_CHARS_DESKTOP;
+  return isTouchOrMobileDevice() ? MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE : MAX_RUNTIME_ASSET_MAP_CHARS_DESKTOP;
 }
 
 export function buildRuntimeAssetsBridgeScript(

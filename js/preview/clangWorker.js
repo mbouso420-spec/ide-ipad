@@ -1,5 +1,6 @@
 import { runWasiModule } from "./wasiRunner.js";
 import { FORBIDDEN_VIRTUAL_SEGMENTS, sanitizeVirtualSourcePath } from "./previewUtils.js";
+import { hashFnv1a } from "../utils/encoding.js";
 
 export { sanitizeVirtualSourcePath };
 
@@ -22,6 +23,49 @@ async function loadClangToolchain() {
 }
 
 const MAX_COMPILER_LOG_CHARS = 512 * 1024;
+const MAX_CACHED_WASM_ENTRIES = 2;
+const MAX_CACHED_WASM_BYTES = 2 * 1024 * 1024;
+const compiledBinaryCache = new Map();
+
+/**
+ * Limpia la caché en memoria de binarios `program.wasm` compilados.
+ */
+export function clearCompiledBinaryCache() {
+  compiledBinaryCache.clear();
+}
+
+function buildCompilationCacheKey({ isC, safeMain, safeExtras, safeOpt, files }) {
+  const parts = [
+    isC ? "c" : "cpp",
+    safeMain,
+    safeOpt,
+    safeExtras.join("|")
+  ];
+  const keys = Object.keys(files || {}).sort();
+  for (const k of keys) {
+    const val = files[k];
+    if (val instanceof Uint8Array) {
+      parts.push(`${k}:bin:${val.byteLength}:${hashFnv1a(val)}`);
+    } else {
+      const text = String(val ?? "");
+      parts.push(`${k}:txt:${text.length}:${hashFnv1a(text)}`);
+    }
+  }
+  return parts.join("\n");
+}
+
+function storeCompiledBinary(key, entry) {
+  if (!key || !(entry?.wasmBinary instanceof Uint8Array)) return;
+  if (entry.wasmBinary.byteLength === 0 || entry.wasmBinary.byteLength > MAX_CACHED_WASM_BYTES) return;
+  if (compiledBinaryCache.has(key)) {
+    compiledBinaryCache.delete(key);
+  }
+  compiledBinaryCache.set(key, entry);
+  while (compiledBinaryCache.size > MAX_CACHED_WASM_ENTRIES) {
+    const oldestKey = compiledBinaryCache.keys().next().value;
+    compiledBinaryCache.delete(oldestKey);
+  }
+}
 
 /**
  * Inserta una entrada en el árbol virtual jerárquico esperado por `@yowasp/clang`,
@@ -66,8 +110,41 @@ export async function compileAndRunWithClang({
   stdin = "",
   optLevel = "-O1",
   onPhase = () => {},
-  runClangFn = null
+  runClangFn = null,
+  useCache = runClangFn === null
 }) {
+  const safeMain = sanitizeVirtualSourcePath(mainFileName, isC ? "main.c" : "main.cpp");
+  const safeExtras = Array.isArray(extraSources)
+    ? extraSources.map((s) => sanitizeVirtualSourcePath(s, "")).filter(Boolean)
+    : [];
+  const safeOpt = /^-(?:O[0-3s]|Og)$/.test(String(optLevel || "")) ? String(optLevel) : "-O1";
+
+  const cacheKey = useCache
+    ? buildCompilationCacheKey({ isC, safeMain, safeExtras, safeOpt, files })
+    : "";
+
+  if (useCache && cacheKey && compiledBinaryCache.has(cacheKey)) {
+    const cached = compiledBinaryCache.get(cacheKey);
+    // Actualizar orden LRU
+    compiledBinaryCache.delete(cacheKey);
+    compiledBinaryCache.set(cacheKey, cached);
+    onPhase("running-cached");
+    const runResult = await runWasiModule(cached.wasmBinary, {
+      stdin: String(stdin || ""),
+      args: ["program.wasm"]
+    });
+    return {
+      status: runResult.exitCode,
+      success: runResult.exitCode === 0,
+      stdout: runResult.stdout,
+      stderr: runResult.stderr,
+      compilerOut: cached.compilerOut,
+      compilerErr: cached.compilerErr,
+      engine: "wasm-clang",
+      cachedBinary: true
+    };
+  }
+
   let runClang = runClangFn;
   if (typeof runClang !== "function") {
     onPhase("loading-toolchain");
@@ -79,10 +156,6 @@ export async function compileAndRunWithClang({
   }
 
   onPhase("compiling");
-  const safeMain = sanitizeVirtualSourcePath(mainFileName, isC ? "main.c" : "main.cpp");
-  const safeExtras = Array.isArray(extraSources)
-    ? extraSources.map((s) => sanitizeVirtualSourcePath(s, "")).filter(Boolean)
-    : [];
 
   let virtualFs = Object.create(null);
   for (const [k, v] of Object.entries(files || {})) {
@@ -111,7 +184,6 @@ export async function compileAndRunWithClang({
   };
 
   const compilerCmd = isC ? "clang" : "clang++";
-  const safeOpt = /^-(?:O[0-3s]|Og)$/.test(String(optLevel || "")) ? String(optLevel) : "-O1";
   const args = [
     compilerCmd,
     safeMain,
@@ -169,6 +241,14 @@ export async function compileAndRunWithClang({
     };
   }
 
+  if (useCache && cacheKey) {
+    storeCompiledBinary(cacheKey, {
+      wasmBinary,
+      compilerOut,
+      compilerErr
+    });
+  }
+
   onPhase("running");
   let runResult;
   try {
@@ -177,7 +257,9 @@ export async function compileAndRunWithClang({
       args: ["program.wasm"]
     });
   } finally {
-    wasmBinary = null;
+    if (!useCache) {
+      wasmBinary = null;
+    }
   }
 
   return {
@@ -187,7 +269,8 @@ export async function compileAndRunWithClang({
     stderr: runResult.stderr,
     compilerOut,
     compilerErr,
-    engine: "wasm-clang"
+    engine: "wasm-clang",
+    cachedBinary: false
   };
 }
 

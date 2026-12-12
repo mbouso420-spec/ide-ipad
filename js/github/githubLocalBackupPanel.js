@@ -2,8 +2,8 @@ import {
   fetchGistBackupContent,
   fetchUserGistBackups,
   getGithubToken,
-  parseGistIdInput,
   publishProjectAsNewRepository,
+  resolveGistIdInput,
   saveProjectToGist
 } from "./githubService.js";
 import { formatSafeErrorMessage } from "../security/credentialGuard.js";
@@ -428,7 +428,7 @@ export function initGithubLocalBackupPanel({
     const rawTarget = manualRaw || String(gistSelect?.value || "").trim();
     if (!rawTarget) return;
 
-    const gistId = parseGistIdInput(rawTarget) || (!manualRaw && /^[a-zA-Z0-9_-]{1,64}$/.test(rawTarget) ? rawTarget : "");
+    const gistId = resolveGistIdInput(rawTarget, { allowShortId: !manualRaw });
     if (!gistId) {
       setGithubStatus(
         gistRestoreStatus,

@@ -11,6 +11,7 @@ import {
   tokenize
 } from "./tsTokenizer.js";
 import { isArrowGenericAhead } from "./typeStripper.js";
+import { indexToLineCol } from "../../editor/languageConfig.js";
 
 export const JSX_RUNTIME_HELPER = `const __studioFragment = Symbol.for("studio.jsx.fragment");
 function __studioJsx(type, props) {
@@ -73,19 +74,6 @@ function __studioAppendChildren(parent, list) {
   }
 }
 `;
-
-function indexToLineCol(src, index) {
-  const safeIdx = Math.max(0, Math.min(src.length, Number(index) || 0));
-  let line = 1;
-  let lastNl = -1;
-  for (let i = 0; i < safeIdx; i += 1) {
-    if (src.charCodeAt(i) === 10) {
-      line += 1;
-      lastNl = i;
-    }
-  }
-  return { line, column: safeIdx - lastNl };
-}
 
 function createJsxSyntaxError(src, index, message) {
   const { line, column } = indexToLineCol(src, index);

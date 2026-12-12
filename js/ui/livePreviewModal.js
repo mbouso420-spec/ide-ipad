@@ -6,9 +6,14 @@ import {
   redactSensitiveTokens
 } from "../security/credentialGuard.js";
 import { instrumentLoops } from "../preview/loopGuard.js";
-import { isBlockedPreviewUrlScheme, isIgnoredPreviewPath, buildSafeImageDataUrl } from "../preview/previewUtils.js";
+import {
+  isBlockedPreviewUrlScheme,
+  isIgnoredPreviewPath,
+  buildSafeImageDataUrl,
+  ensureOriginPreconnect
+} from "../preview/previewUtils.js";
 import { PYTHON_FS_SAFE_EXTENSIONS, MAX_PYTHON_FS_FILES } from "../preview/pythonRunner.js";
-import { downloadBlob } from "../utils/dom.js";
+import { downloadBlob, isTouchOrMobileDevice } from "../utils/dom.js";
 
 function defaultGenerateBridgeNonce() {
   try {
@@ -279,13 +284,9 @@ export function initLivePreviewModal({
     if (!hasDynamicScripts) {
       return MAX_PROJECT_IMAGE_PRELOADS_STATIC;
     }
-    const isTouchOrMobile = Boolean(
-      (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) ||
-        (typeof navigator !== "undefined" &&
-          (/iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent || "") ||
-            (Number(navigator.maxTouchPoints) > 1 && /Macintosh/i.test(navigator.userAgent || ""))))
-    );
-    return isTouchOrMobile ? MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_MOBILE : MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP;
+    return isTouchOrMobileDevice()
+      ? MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_MOBILE
+      : MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP;
   }
 
   function isFileContentUnloaded(file) {
@@ -1422,6 +1423,7 @@ export function initLivePreviewModal({
 
     // 4. Pestaña Python: ejecuta Python 3 real en el navegador (Pyodide WebAssembly) con entrada inline sin popups
     if (PYTHON_EXTENSIONS.has(ext)) {
+      ensureOriginPreconnect("https://cdn.jsdelivr.net");
       hideWebNavigationControls();
       const renderNonce = String(generateBridgeNonce() || "");
       const compiledPyHtml = buildStandalonePythonPreview(activeFile, files, folder, {
@@ -1458,6 +1460,7 @@ export function initLivePreviewModal({
 
     // 6. Pestaña SQL (.sql): base de datos SQLite interactiva en WebAssembly
     if (SQL_EXTENSIONS.has(ext)) {
+      ensureOriginPreconnect("https://cdn.jsdelivr.net");
       hideWebNavigationControls();
       const { buildSqlRunnerPreview, loadSqlQueryHistory } = await loadSqlRunner();
       if (isStale()) return;

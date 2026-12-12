@@ -227,6 +227,7 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; connect-src https://cdn.jsdelivr.net blob: data:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; object-src 'none'; form-action 'none';">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <style>
     :root {
       --bg: oklch(15% 0.011 255);
@@ -390,17 +391,25 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       if (!loading) {
         send({ type: "status", text: "loading" });
         loading = (async function () {
-          try {
-            await __loadScript(PYODIDE_URL + "pyodide.js");
-            var py = await loadPyodide({ indexURL: PYODIDE_URL });
-            py.setStdout({ batched: function (line) { send({ type: "out", level: "log", text: line }); } });
-            py.setStderr({ batched: function (line) { send({ type: "out", level: "error", text: line }); } });
-            pyodide = py;
-            return py;
-          } catch (err) {
-            loading = null;
-            throw err;
+          var lastErr = null;
+          for (var attempt = 1; attempt <= 2; attempt += 1) {
+            try {
+              await __loadScript(PYODIDE_URL + "pyodide.js");
+              var py = await loadPyodide({ indexURL: PYODIDE_URL });
+              py.setStdout({ batched: function (line) { send({ type: "out", level: "log", text: line }); } });
+              py.setStderr({ batched: function (line) { send({ type: "out", level: "error", text: line }); } });
+              pyodide = py;
+              return py;
+            } catch (err) {
+              lastErr = err;
+              if (attempt < 2) {
+                send({ type: "status", text: "loading" });
+                await new Promise(function (r) { setTimeout(r, 600); });
+              }
+            }
           }
+          loading = null;
+          throw lastErr;
         })();
       }
       return loading;
@@ -581,7 +590,7 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       var bridgeNonce = ${serializedBridgeNonce};
       var submittedInputs = [];
       var MAX_INPUT_STEPS = 200;
-      var WORKER_IDLE_TTL_MS = 75000;
+      var WORKER_IDLE_TTL_MS = 120000;
       var runner = null;
       var running = false;
       var runStartedAt = 0;

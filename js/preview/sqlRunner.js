@@ -809,6 +809,7 @@ function getSqlPreviewParts() {
       color: var(--ink);
     }
   </style>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <script src="https://cdn.jsdelivr.net/npm/sql.js@1.12.0/dist/sql-wasm.js" crossorigin="anonymous"></script>
 </head>
 <body>
@@ -939,14 +940,15 @@ function getSqlPreviewParts() {
         });
       }
 
-      function initDatabase() {
+      function initDatabase(attempt) {
+        var tryNum = attempt || 1;
         if (!window.initSqlJs) {
           statusEl.textContent = "Error: no se pudo cargar sql.js desde CDN.";
           statusEl.style.color = "var(--err)";
           return;
         }
 
-        statusEl.textContent = "Cargando WebAssembly...";
+        statusEl.textContent = tryNum > 1 ? "Reintentando carga de SQLite WebAssembly..." : "Cargando WebAssembly...";
         window.initSqlJs({
           locateFile: function (file) {
             return "https://cdn.jsdelivr.net/npm/sql.js@1.12.0/dist/" + file;
@@ -961,6 +963,12 @@ function getSqlPreviewParts() {
           runFullScript(initialScript);
         }).catch(function (err) {
           if (isDisposed) return;
+          if (tryNum < 2) {
+            setTimeout(function () {
+              if (!isDisposed) initDatabase(tryNum + 1);
+            }, 600);
+            return;
+          }
           statusEl.textContent = "Error al iniciar SQLite: " + err.message;
           statusEl.style.color = "var(--err)";
           sendLog("error", "Error SQLite: " + err.message);

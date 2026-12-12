@@ -1,4 +1,5 @@
 import { readStoredBool, saveStoredValue } from "../utils/storage.js";
+import { normalizeLanguageId } from "../editor/languageConfig.js";
 
 const SYMBOL_STORAGE_KEY = "ide.symbols.visible";
 
@@ -138,6 +139,8 @@ export const LANGUAGE_SYMBOLS = {
     label: "HTML",
     keys: [
       { label: "Tab", insert: "  ", cursorBack: 0 },
+      { label: "<", insert: "<", cursorBack: 0 },
+      { label: ">", insert: ">", cursorBack: 0 },
       { label: "< >", insert: "<>", cursorBack: 1 },
       { label: "</>", insert: "</>", cursorBack: 1 },
       { label: "/>", insert: " />", cursorBack: 0 },
@@ -157,6 +160,8 @@ export const LANGUAGE_SYMBOLS = {
       { label: ":", insert: ": ", cursorBack: 0 },
       { label: ";", insert: ";", cursorBack: 0 },
       { label: "\\", insert: "\\", cursorBack: 0 },
+      { label: "<", insert: "<", cursorBack: 0 },
+      { label: ">", insert: ">", cursorBack: 0 },
       { label: "var()", insert: "var(--)", cursorBack: 1 },
       { label: "( )", insert: "()", cursorBack: 1 },
       { label: "--", insert: "--", cursorBack: 0 },
@@ -233,12 +238,13 @@ export const LANGUAGE_SYMBOLS = {
       { label: "#", insert: "# ", cursorBack: 0 },
       { label: "##", insert: "## ", cursorBack: 0 },
       { label: "\\", insert: "\\", cursorBack: 0 },
+      { label: "<", insert: "<", cursorBack: 0 },
+      { label: ">", insert: "> ", cursorBack: 0 },
       { label: "** **", insert: "****", cursorBack: 2 },
       { label: "` `", insert: "``", cursorBack: 1 },
       { label: "```", insert: "```\n\n```", cursorBack: 4 },
       { label: "-", insert: "- ", cursorBack: 0 },
       { label: "[ ]()", insert: "[]()", cursorBack: 3 },
-      { label: ">", insert: "> ", cursorBack: 0 },
       { label: "---", insert: "\n---\n", cursorBack: 0 }
     ]
   },
@@ -344,10 +350,8 @@ export function initSymbolBar({ onInsert, onToggle }) {
    * @param {string} langKey
    */
   function setLanguage(langKey) {
-    const normalized =
-      langKey === "c" ? "cpp"
-      : langKey === "tsx" || langKey === "typescript" ? "ts"
-      : langKey;
+    const canon = normalizeLanguageId(langKey);
+    const normalized = canon === "c" ? "cpp" : canon === "tsx" ? "ts" : canon;
     const resolvedKey = Object.prototype.hasOwnProperty.call(LANGUAGE_SYMBOLS, normalized) ? normalized : "js";
     if (resolvedKey === lastLangKey && track && track.children.length > 0) {
       return;

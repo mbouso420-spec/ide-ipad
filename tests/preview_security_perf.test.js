@@ -129,7 +129,7 @@ describe("Preview Security & iPadOS Performance Hardening", () => {
         /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https:\/\/cdn\.jsdelivr\.net blob:;/
       );
       assert.ok(pyHtml.includes('var bridgeNonce = "nonce-py-55"'));
-      assert.ok(pyHtml.includes("WORKER_IDLE_TTL_MS = 75000"));
+      assert.ok(pyHtml.includes("WORKER_IDLE_TTL_MS = 120000"));
       assert.ok(pyHtml.includes('d.action === "dispose"'));
       assert.ok(pyHtml.includes("flushScreenQueue"));
       assert.ok(pyHtml.includes("terminateIdleWorker"));

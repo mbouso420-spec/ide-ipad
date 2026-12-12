@@ -16,9 +16,12 @@ import {
   getParentFolder,
   normalizePath,
   escapeHtml,
-  sanitizeVirtualSourcePath
+  sanitizeVirtualSourcePath,
+  ensureOriginPreconnect
 } from "./previewUtils.js";
 import { CONTROL_CHARS_GLOBAL_RE } from "../security/credentialGuard.js";
+import { createAbortError } from "../net/networkErrors.js";
+import { hashFnv1a } from "../utils/encoding.js";
 import { hydrateIcons } from "../ui/icons.js";
 
 const mountedRunnerInstances = new WeakMap();
@@ -27,12 +30,6 @@ const C_SOURCE_EXTENSIONS = new Set(["c"]);
 const C_HEADER_EXTENSIONS = new Set(["h"]);
 const CPP_SOURCE_EXTENSIONS = new Set(["cpp", "cxx", "cc"]);
 const ALL_HEADER_EXTENSIONS = new Set(["h", "hpp", "hxx", "hh"]);
-
-function createAbortError(message = "Aborted") {
-  const err = new Error(message);
-  err.name = "AbortError";
-  return err;
-}
 
 /**
  * Detecta si un código fuente en C, C++, Rust, Go, Java o C# define la función de punto de entrada main / Main.
@@ -541,7 +538,7 @@ export function buildWandboxPayload({ activeFile, companionFiles = [], stdin = "
     options
   } = resolveCompilationUnit({ activeFile, companionFiles });
 
-  const rawOptions = isCppFamily ? ["-O2", "-Wall", "-fmax-errors=5", "-lm"] : [];
+  const rawOptions = isCppFamily ? ["-O0", "-Wall", "-fmax-errors=5", "-lm"] : [];
   if (extraSourceFiles.length > 0) {
     rawOptions.unshift(...extraSourceFiles);
   }
@@ -594,7 +591,125 @@ export function buildClangWasmPayload({ activeFile, companionFiles = [], stdin =
   };
 }
 
-const WASM_WORKER_IDLE_TTL_MS = 60_000;
+const WASM_WORKER_IDLE_TTL_MS = 120_000;
+const WANDBOX_SLOW_THRESHOLD_MS = 5500;
+const WANDBOX_FAILURE_COOLDOWN_MS = 120_000;
+const MAX_WANDBOX_CACHE_ENTRIES = 8;
+const WANDBOX_CACHE_TTL_MS = 60_000;
+const wandboxResultCache = new Map();
+const wandboxSessionTelemetry = {
+  recentLatenciesMs: [],
+  lastFailureAt: 0
+};
+
+/**
+ * Limpia la caché de ejecuciones recientes de Wandbox (compartida por C, C++, Rust, Go, Java, C# y TS remoto).
+ */
+export function clearWandboxResultCache() {
+  wandboxResultCache.clear();
+}
+
+function hashWandboxPayload(payload) {
+  const raw = JSON.stringify({
+    compiler: payload?.compiler || "",
+    options: payload?.options || "",
+    raw: payload?.["compiler-option-raw"] || "",
+    stdin: payload?.stdin || "",
+    code: payload?.code || "",
+    codes: Array.isArray(payload?.codes) ? payload.codes : []
+  });
+  return `${payload?.compiler || ""}:${raw.length}:${hashFnv1a(raw)}`;
+}
+
+function readWandboxCache(key, now = Date.now()) {
+  if (!key || !wandboxResultCache.has(key)) return null;
+  const entry = wandboxResultCache.get(key);
+  if (!entry || now - entry.savedAt > WANDBOX_CACHE_TTL_MS) {
+    wandboxResultCache.delete(key);
+    return null;
+  }
+  wandboxResultCache.delete(key);
+  wandboxResultCache.set(key, entry);
+  return { ...entry.result, cachedRemote: true };
+}
+
+function storeWandboxCache(key, result, now = Date.now()) {
+  if (!key || !result || !result.success) return;
+  if (wandboxResultCache.has(key)) {
+    wandboxResultCache.delete(key);
+  }
+  wandboxResultCache.set(key, { result: { ...result }, savedAt: now });
+  while (wandboxResultCache.size > MAX_WANDBOX_CACHE_ENTRIES) {
+    const oldestKey = wandboxResultCache.keys().next().value;
+    wandboxResultCache.delete(oldestKey);
+  }
+}
+
+function recordWandboxSuccess(durationMs) {
+  if (Number.isFinite(durationMs) && durationMs >= 0) {
+    wandboxSessionTelemetry.recentLatenciesMs.push(durationMs);
+    if (wandboxSessionTelemetry.recentLatenciesMs.length > 3) {
+      wandboxSessionTelemetry.recentLatenciesMs.shift();
+    }
+  }
+  wandboxSessionTelemetry.lastFailureAt = 0;
+}
+
+function recordWandboxFailure() {
+  wandboxSessionTelemetry.lastFailureAt = Date.now();
+}
+
+function getWandboxAverageLatencyMs() {
+  const arr = wandboxSessionTelemetry.recentLatenciesMs;
+  if (arr.length === 0) return null;
+  return Math.round(arr.reduce((sum, v) => sum + v, 0) / arr.length);
+}
+
+/**
+ * Decide qué motor de compilación conviene priorizar en modo Automático
+ * evaluando conectividad, calidad de red (`navigator.connection`), caché WASM activa
+ * y latencia/estabilidad reciente de Wandbox.
+ * @param {{
+ *   isOnline?: boolean,
+ *   connection?: { effectiveType?: string, rtt?: number, saveData?: boolean } | null,
+ *   wasmWarm?: boolean,
+ *   wandboxAvgMs?: number | null,
+ *   wandboxSlowThresholdMs?: number,
+ *   wandboxRecentFailureAt?: number,
+ *   now?: number
+ * }} [params]
+ * @returns {{ prefer: "wandbox" | "wasm", reason: string }}
+ */
+export function selectAutoCompilerEngine({
+  isOnline = true,
+  connection = null,
+  wasmWarm = false,
+  wandboxAvgMs = null,
+  wandboxSlowThresholdMs = WANDBOX_SLOW_THRESHOLD_MS,
+  wandboxRecentFailureAt = 0,
+  now = Date.now()
+} = {}) {
+  if (!isOnline) {
+    return { prefer: "wasm", reason: "Sin conexión a internet" };
+  }
+  if (connection && typeof connection === "object") {
+    const eff = String(connection.effectiveType || "").toLowerCase();
+    const rtt = Number(connection.rtt || 0);
+    if (eff === "slow-2g" || eff === "2g" || rtt >= 1500 || connection.saveData === true) {
+      return { prefer: "wasm", reason: "Conexión lenta o ahorro de datos" };
+    }
+  }
+  if (wasmWarm) {
+    return { prefer: "wasm", reason: "Clang WASM listo en memoria" };
+  }
+  if (wandboxRecentFailureAt > 0 && now - wandboxRecentFailureAt < WANDBOX_FAILURE_COOLDOWN_MS) {
+    return { prefer: "wasm", reason: "Wandbox inestable recientemente" };
+  }
+  if (typeof wandboxAvgMs === "number" && Number.isFinite(wandboxAvgMs) && wandboxAvgMs >= wandboxSlowThresholdMs) {
+    return { prefer: "wasm", reason: `Wandbox lento (~${(wandboxAvgMs / 1000).toFixed(1)} s)` };
+  }
+  return { prefer: "wandbox", reason: "Conexión rápida" };
+}
 
 function clearWorkerIdleTimer(workerRef) {
   if (workerRef?.idleTimerId) {
@@ -766,6 +881,10 @@ function compileAndRunClangWorker(
 export async function compileAndRunWithFallback({
   mode = COMPILER_MODES.AUTO,
   isOnline = typeof navigator !== "undefined" ? navigator.onLine !== false : true,
+  connection = typeof navigator !== "undefined" ? navigator.connection || null : null,
+  wasmWarm = false,
+  wandboxAvgMs = null,
+  wandboxRecentFailureAt = 0,
   isCppFamily = true,
   wandboxPayload,
   wasmPayload,
@@ -791,16 +910,37 @@ export async function compileAndRunWithFallback({
     return { ...res, engine: "wandbox", usedFallback: false };
   }
 
-  // Modo AUTO para C / C++: usar WASM directamente si no hay red; intentar Wandbox y hacer fallback si falla.
-  if (!isOnline) {
-    onStatus("Sin conexión: compilando offline con Clang WASM...");
-    const wasmRes = await wasmFn(wasmPayload);
-    return {
-      ...wasmRes,
-      engine: "wasm-clang",
-      usedFallback: true,
-      fallbackReason: "Sin conexión a internet"
-    };
+  // Modo AUTO para C / C++: evalúa red, calidad de conexión, caché WASM caliente y latencia reciente.
+  const decision = selectAutoCompilerEngine({
+    isOnline,
+    connection,
+    wasmWarm,
+    wandboxAvgMs,
+    wandboxRecentFailureAt
+  });
+
+  if (decision.prefer === "wasm") {
+    onStatus(`${decision.reason}: usando Clang WASM local...`);
+    try {
+      const wasmRes = await wasmFn(wasmPayload);
+      return {
+        ...wasmRes,
+        engine: "wasm-clang",
+        usedFallback: true,
+        fallbackReason: decision.reason
+      };
+    } catch (wasmErr) {
+      const isCancelled = signal?.aborted || wasmErr?.name === "AbortError";
+      if (isCancelled || !isOnline) throw wasmErr;
+      onStatus("Clang WASM no disponible — cambiando a Wandbox...");
+      const res = await wandboxFn(wandboxPayload);
+      return {
+        ...res,
+        engine: "wandbox",
+        usedFallback: true,
+        fallbackReason: wasmErr?.message || "Fallback desde Clang WASM"
+      };
+    }
   }
 
   try {
@@ -894,9 +1034,17 @@ export async function compileAndRunWandboxWithRetry(
     signal = null,
     maxRetries = 2,
     baseDelayMs = 450,
+    useCache = false,
+    forceFresh = false,
     onRetry = () => {}
   } = {}
 ) {
+  const cacheKey = useCache ? hashWandboxPayload(payload) : "";
+  if (useCache && !forceFresh && cacheKey) {
+    const hit = readWandboxCache(cacheKey);
+    if (hit) return hit;
+  }
+
   const safeRetries = Math.max(0, Math.min(4, Math.trunc(Number(maxRetries) || 0)));
   const maxAttempts = safeRetries + 1;
   let lastError = null;
@@ -925,7 +1073,11 @@ export async function compileAndRunWandboxWithRetry(
     }
 
     try {
-      return await compileAndRunWandbox(attemptPayload, fetchFn, timeoutMs, signal);
+      const result = await compileAndRunWandbox(attemptPayload, fetchFn, timeoutMs, signal);
+      if (useCache && cacheKey && result?.success) {
+        storeWandboxCache(cacheKey, result);
+      }
+      return result;
     } catch (err) {
       lastError = err;
       if (signal?.aborted || err?.name === "AbortError") {
@@ -1518,7 +1670,7 @@ export function mountCRunnerView(containerEl, {
     }
   }
 
-  async function executeStep(userInput = null) {
+  async function executeStep(userInput = null, { forceFresh = false } = {}) {
     if (isDestroyed || isCompiling) return;
 
     let pushedInput = false;
@@ -1598,6 +1750,8 @@ export function mountCRunnerView(containerEl, {
             termStatus.textContent = "Descargando Clang WASM (~23 MB, 1ra vez)...";
           } else if (phase === "compiling") {
             termStatus.textContent = "Compilando offline en Clang WASM...";
+          } else if (phase === "running-cached") {
+            termStatus.textContent = "Ejecutando binario WASM en caché local...";
           } else if (phase === "running") {
             termStatus.textContent = "Ejecutando binario WebAssembly...";
           }
@@ -1605,26 +1759,50 @@ export function mountCRunnerView(containerEl, {
       });
     };
 
+    ensureOriginPreconnect("https://wandbox.org");
+    if (isCppFamily) {
+      ensureOriginPreconnect("https://cdn.jsdelivr.net");
+    }
+    const defaultFetch = typeof window !== "undefined" ? window.fetch : fetch;
+    const allowRemoteCache = !forceFresh && fetchFn === defaultFetch;
     const t0 = performance.now();
     try {
       const res = await compileAndRunWithFallback({
         mode: selectedMode,
         isCppFamily,
+        wasmWarm: Boolean(wasmWorkerRef.current),
+        wandboxAvgMs: getWandboxAverageLatencyMs(),
+        wandboxRecentFailureAt: wandboxSessionTelemetry.lastFailureAt,
         wandboxPayload: payload,
         wasmPayload: null,
-        wandboxFn: (wp) =>
-          compileAndRunWandboxWithRetry(wp, {
-            fetchFn,
-            timeoutMs: 25000,
-            signal: activeRequestController?.signal || null,
-            maxRetries: 2,
-            baseDelayMs: 450,
-            onRetry: ({ attempt, maxAttempts, compiler: nextComp }) => {
-              if (isDestroyed) return;
-              const altTag = nextComp && nextComp !== wp.compiler ? ` (${nextComp})` : "";
-              termStatus.textContent = `Reintentando compilador remoto (${attempt}/${maxAttempts})${altTag}…`;
+        wandboxFn: async (wp) => {
+          const wStart = performance.now();
+          try {
+            const wRes = await compileAndRunWandboxWithRetry(wp, {
+              fetchFn,
+              timeoutMs: 25000,
+              signal: activeRequestController?.signal || null,
+              maxRetries: 2,
+              baseDelayMs: 450,
+              useCache: allowRemoteCache,
+              forceFresh,
+              onRetry: ({ attempt, maxAttempts, compiler: nextComp }) => {
+                if (isDestroyed) return;
+                const altTag = nextComp && nextComp !== wp.compiler ? ` (${nextComp})` : "";
+                termStatus.textContent = `Reintentando compilador remoto (${attempt}/${maxAttempts})${altTag}…`;
+              }
+            });
+            if (!wRes?.cachedRemote) {
+              recordWandboxSuccess(performance.now() - wStart);
             }
-          }),
+            return wRes;
+          } catch (wErr) {
+            if (wErr?.name !== "AbortError") {
+              recordWandboxFailure();
+            }
+            throw wErr;
+          }
+        },
         wasmFn: runWasm,
         signal: activeRequestController?.signal || null,
         onStatus: (msg) => {
@@ -1633,7 +1811,9 @@ export function mountCRunnerView(containerEl, {
       });
       if (isDestroyed) return;
       const ms = Math.round(performance.now() - t0);
-      const engineTag = res.engine === "wasm-clang" ? " • Clang WASM offline" : "";
+      const engineTag = res.engine === "wasm-clang"
+        ? (res.cachedBinary ? " • Clang WASM (caché local)" : " • Clang WASM offline")
+        : (res.cachedRemote ? " • caché reciente" : "");
       const rawStdoutWithMarker = String(res.stdout || "");
       const waitingForInput = rawStdoutWithMarker.includes(WAIT_INPUT_MARKER);
       const cleanResStdout = waitingForInput
@@ -1863,7 +2043,7 @@ export function mountCRunnerView(containerEl, {
       termInput.value = "";
       termBody.innerHTML = '<span class="c-term-hint">Reiniciando consola...</span>';
     }
-    executeStep(null);
+    executeStep(null, { forceFresh: true });
     return true;
   }
 

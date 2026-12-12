@@ -4,15 +4,9 @@
  */
 
 import { BINARY_EXTENSIONS } from "../storage/fileImport.js";
+import { escapeRegExp } from "../utils/encoding.js";
 
-/**
- * Escapa caracteres especiales para usar en una expresión regular.
- * @param {string} str
- * @returns {string}
- */
-export function escapeRegExp(str) {
-  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+export { escapeRegExp };
 
 /**
  * Busca ocurrencias en una colección de archivos del proyecto.

@@ -21,6 +21,22 @@ export function escapeHtml(value) {
 }
 
 /**
+ * Detecta si el entorno actual es un dispositivo táctil o móvil (iPadOS/iOS/Android),
+ * incluyendo iPadOS moderno que reporta User-Agent de Macintosh con pantalla multitáctil.
+ * @returns {boolean}
+ */
+export function isTouchOrMobileDevice() {
+  return Boolean(
+    (typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(pointer: coarse)").matches) ||
+      (typeof navigator !== "undefined" &&
+        (/iPad|iPhone|iPod|Android|Mobile/i.test(navigator.userAgent || "") ||
+          (Number(navigator.maxTouchPoints) > 1 && /Macintosh/i.test(navigator.userAgent || ""))))
+  );
+}
+
+/**
  * Dispara la descarga de un Blob y revoca su ObjectURL de forma diferida
  * para no abortar descargas grandes en navegadores móviles/Safari/Firefox.
  * @param {Blob} blob

@@ -533,8 +533,10 @@ export function createFallbackEditor({
     replaceEntireDocument,
     addErrorMarker(lineNum, errorMessage, meta = null) {
       const { marker } = errorMarkers.addMarker(activeFileId, lineNum, errorMessage, meta);
-      const { offset } = getLineStartOffset(marker.lineNum);
-      textarea.setSelectionRange(offset, offset);
+      if (meta?.jumpToLine !== false) {
+        const { offset } = getLineStartOffset(marker.lineNum);
+        textarea.setSelectionRange(offset, offset);
+      }
       syncFallbackErrorRuler();
       notifyDiagnosticsChange(activeFileId);
     },

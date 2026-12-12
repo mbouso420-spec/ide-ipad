@@ -1,4 +1,4 @@
-import { isAbortError, toFriendlyNetworkError } from "../net/networkErrors.js";
+import { createAbortError, isAbortError, toFriendlyNetworkError } from "../net/networkErrors.js";
 import {
   AuthLockoutError,
   CONTROL_CHARS_RE,
@@ -24,10 +24,6 @@ export { isAbortError };
 
 function aiScope(providerId) {
   return `ai:${providerId || "unknown"}`;
-}
-
-function createAbortError() {
-  return new DOMException("Aborted", "AbortError");
 }
 
 function getTimerApi() {
@@ -598,7 +594,7 @@ const MAX_OPENROUTER_USD = 1_000_000;
 const MAX_OPENROUTER_RESET_LEN = 64;
 const UTC_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function getUtcDayKey(nowMs) {
+export function getUtcDayKey(nowMs) {
   try {
     return new Date(nowMs).toISOString().slice(0, 10);
   } catch {

@@ -9,6 +9,7 @@ import { JSX_RUNTIME_HELPER } from "../preview/ts/jsxExpander.js";
 import {
   getPathExtension,
   HTML_VOID_TAGS,
+  indexToLineCol,
   JS_REGEX_PREFIX_KEYWORDS,
   normalizeSlashPath
 } from "./languageConfig.js";
@@ -310,19 +311,6 @@ export function isLiveLintablePath(filePath) {
  * @param {string} text
  * @param {number} index
  */
-function indexToLineCol(text, index) {
-  const safeIdx = Math.max(0, Math.min(text.length, Number(index) || 0));
-  let line = 1;
-  let lastNl = -1;
-  for (let i = 0; i < safeIdx; i += 1) {
-    if (text.charCodeAt(i) === 10) {
-      line += 1;
-      lastNl = i;
-    }
-  }
-  return { line, column: safeIdx - lastNl };
-}
-
 /**
  * Escáner JSON ligero para obtener línea/columna cuando el motor JS (p. ej. WebKit/V8 moderno)
  * omite el índice exacto en `SyntaxError.message`.

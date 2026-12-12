@@ -196,3 +196,35 @@ export function slugifyName(name, { allowDots = false, collapse = true, fallback
   }
   return slug;
 }
+
+/**
+ * Escapa metacaracteres de expresión regular para construir patrones literales seguros.
+ * @param {string} str
+ * @returns {string}
+ */
+export function escapeRegExp(str) {
+  return String(str ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Calcula un hash FNV-1a de 32 bits en base 36 sobre texto o bytes binarios (`Uint8Array`).
+ * Ideal para claves de caché ligeras y deterministas sin dependencias criptográficas.
+ * @param {string | Uint8Array} input
+ * @returns {string}
+ */
+export function hashFnv1a(input) {
+  let h = 2166136261;
+  if (input instanceof Uint8Array) {
+    for (let i = 0; i < input.byteLength; i += 1) {
+      h ^= input[i];
+      h = Math.imul(h, 16777619);
+    }
+  } else {
+    const str = String(input ?? "");
+    for (let i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+  }
+  return (h >>> 0).toString(36);
+}
