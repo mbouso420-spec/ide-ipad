@@ -96,6 +96,7 @@ export function createChatSettingsPanel({
   let settingsOpen = false;
   let keyVisible = false;
   let deferredKeyValidation = false;
+  let isSavingApiKeyInput = false;
 
   const keyChecks = new Map();
   const keyPresenceCache = new Map();
@@ -540,7 +541,12 @@ export function createChatSettingsPanel({
       return;
     }
     const trimmed = rawVal.trim();
-    saveApiKey(activeProviderId, rawVal);
+    isSavingApiKeyInput = true;
+    try {
+      saveApiKey(activeProviderId, rawVal);
+    } finally {
+      isSavingApiKeyInput = false;
+    }
     const persistedKey = getApiKey(activeProviderId);
     if (persistedKey !== trimmed) {
       clearKeyCheckTimer();
@@ -580,6 +586,20 @@ export function createChatSettingsPanel({
       apiKeyInput.type = keyVisible ? "text" : "password";
     }
     syncKeyVisibilityButton(keyVisible);
+  }, listenOpts);
+
+  toggleKeyVisBtn?.addEventListener("blur", (event) => {
+    if (event?.relatedTarget === apiKeyInput) {
+      return;
+    }
+    keyVisible = false;
+    if (apiKeyInput) {
+      apiKeyInput.type = "password";
+    }
+    syncKeyVisibilityButton(false);
+    if (getApiKey(activeProviderId)) {
+      syncApiKeyMaskPlaceholder(activeProviderId);
+    }
   }, listenOpts);
 
   clearKeyBtn?.addEventListener("click", () => {
@@ -824,6 +844,10 @@ export function createChatSettingsPanel({
     onCredentialsUpdated() {
       keyChecks.clear();
       refreshKeyPresenceCache();
+      if (isSavingApiKeyInput) {
+        updateModelStrip();
+        return;
+      }
       syncSettingsForm();
       if (isPanelVisible()) {
         scheduleKeyValidation(activeProviderId, 0, false);

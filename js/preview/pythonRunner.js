@@ -115,7 +115,7 @@ export function collectPythonProjectFiles(projectFiles = [], entryPath = "", bas
 
 export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseFolder = "", options = {}) {
   const bridgeNonce = typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "";
-  const serializedBridgeNonce = JSON.stringify(bridgeNonce);
+  const serializedBridgeNonce = escapeJsonForInlineScript(bridgeNonce);
   const isLegacyString = typeof pyFile === "string";
   const pyPath = isLegacyString
     ? String(typeof sameFolderFiles === "string" && sameFolderFiles ? sameFolderFiles : "main.py")

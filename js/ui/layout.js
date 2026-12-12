@@ -176,7 +176,15 @@ export function initLayoutController({ onLeftPanelVisibilityChange, onRightPanel
 
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && pendingRestoreWhileHidden) {
+      if (document.hidden) {
+        if (restoreRaf && typeof window.cancelAnimationFrame === "function") {
+          window.cancelAnimationFrame(restoreRaf);
+          restoreRaf = 0;
+          pendingRestoreWhileHidden = true;
+        }
+        return;
+      }
+      if (pendingRestoreWhileHidden) {
         pendingRestoreWhileHidden = false;
         scheduleRestoreWidths();
       }
@@ -586,9 +594,14 @@ function bindVisualViewport(signal) {
   document?.addEventListener?.(
     "visibilitychange",
     () => {
-      if (!document.hidden) {
-        scheduleSyncViewport();
+      if (document.hidden) {
+        if (vpRaf && typeof window.cancelAnimationFrame === "function") {
+          window.cancelAnimationFrame(vpRaf);
+          vpRaf = 0;
+        }
+        return;
       }
+      scheduleSyncViewport();
     },
     signal ? { signal } : undefined
   );

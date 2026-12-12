@@ -17,7 +17,10 @@ import {
   normalizePath,
   escapeHtml,
   sanitizeVirtualSourcePath,
-  ensureOriginPreconnect
+  ensureOriginPreconnect,
+  buildProjectHistoryStorageKey,
+  loadBoundedStorageHistory,
+  saveBoundedStorageHistoryEntry
 } from "./previewUtils.js";
 import { CONTROL_CHARS_GLOBAL_RE } from "../security/credentialGuard.js";
 import { createAbortError } from "../net/networkErrors.js";
@@ -1341,54 +1344,30 @@ export function parseGccErrors(output) {
  * }} options
  * @returns {{ destroy: () => void, run: () => Promise<void> }}
  */
-export const C_STDIN_HISTORY_MAX = 10;
+const C_STDIN_HISTORY_MAX = 10;
 const C_STDIN_HISTORY_MAX_CHARS = 4000;
 
 export function getCStdinHistoryKey(projectId) {
-  const safeId = String(projectId || "default").trim() || "default";
-  return `ide.preview.cStdinHistory.${safeId}`;
+  return buildProjectHistoryStorageKey("ide.preview.cStdinHistory", projectId);
 }
 
 export function loadCStdinHistory(projectId, storage = (typeof localStorage !== "undefined" ? localStorage : null)) {
-  if (!storage || typeof storage.getItem !== "function") return [];
-  try {
-    const raw = storage.getItem(getCStdinHistoryKey(projectId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const out = [];
-    for (const item of parsed) {
-      if (typeof item !== "string") continue;
-      const trimmed = item.trim();
-      if (!trimmed || trimmed.length > C_STDIN_HISTORY_MAX_CHARS) continue;
-      if (out.length === 0 || out[out.length - 1] !== trimmed) {
-        out.push(trimmed);
-      }
-      if (out.length >= C_STDIN_HISTORY_MAX) break;
-    }
-    return out;
-  } catch {
-    return [];
-  }
+  return loadBoundedStorageHistory(
+    getCStdinHistoryKey(projectId),
+    storage,
+    C_STDIN_HISTORY_MAX,
+    C_STDIN_HISTORY_MAX_CHARS
+  );
 }
 
 export function saveCStdinHistoryEntry(projectId, rawEntry, storage = (typeof localStorage !== "undefined" ? localStorage : null)) {
-  const trimmed = typeof rawEntry === "string" ? rawEntry.trim() : "";
-  const existing = loadCStdinHistory(projectId, storage);
-  if (!trimmed || trimmed.length > C_STDIN_HISTORY_MAX_CHARS) {
-    return existing;
-  }
-  const next = existing[0] === trimmed
-    ? existing.slice(0, C_STDIN_HISTORY_MAX)
-    : [trimmed, ...existing].slice(0, C_STDIN_HISTORY_MAX);
-  if (storage && typeof storage.setItem === "function") {
-    try {
-      storage.setItem(getCStdinHistoryKey(projectId), JSON.stringify(next));
-    } catch {
-      /* tolerante a QuotaExceededError / SecurityError */
-    }
-  }
-  return next;
+  return saveBoundedStorageHistoryEntry(
+    getCStdinHistoryKey(projectId),
+    rawEntry,
+    storage,
+    C_STDIN_HISTORY_MAX,
+    C_STDIN_HISTORY_MAX_CHARS
+  );
 }
 
 export function mountCRunnerView(containerEl, {
@@ -1902,6 +1881,7 @@ export function mountCRunnerView(containerEl, {
       // PASO 0: Primer arranque
       if (sessionInputs.length === 0) {
         termBody.innerHTML = "";
+        resetErrLineListeners();
         lastRawStdout = cleanResStdout;
         const cleanStdout = trimInitialMenuOutput(sanitizeLoopOutput(lastRawStdout));
         initialMenuSnapshot = cleanStdout;
@@ -1989,7 +1969,9 @@ export function mountCRunnerView(containerEl, {
       if (res.usedFallback && sessionInputs.length === 0) {
         const fallbackNote = document.createElement("div");
         fallbackNote.className = "c-term-hint";
-        fallbackNote.textContent = `ℹ Compilado localmente con Clang WASM (${res.fallbackReason || "modo offline"}).`;
+        fallbackNote.textContent = res.engine === "wasm-clang"
+          ? `ℹ Compilado localmente con Clang WASM (${res.fallbackReason || "modo offline"}).`
+          : `ℹ Compilado en Wandbox (${res.fallbackReason || "respaldo automático"}).`;
         if (typeof termBody.prepend === "function") {
           termBody.prepend(fallbackNote);
         } else {
@@ -2041,6 +2023,7 @@ export function mountCRunnerView(containerEl, {
     if (resetTerminal) {
       terminalHistory.clear();
       termInput.value = "";
+      resetErrLineListeners();
       termBody.innerHTML = '<span class="c-term-hint">Reiniciando consola...</span>';
     }
     executeStep(null, { forceFresh: true });

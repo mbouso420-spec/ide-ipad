@@ -7,6 +7,7 @@ import {
   openDbTransaction,
   resolveTxError,
   normalizePath,
+  validateUserPath,
   makeFileKey,
   createFolderRecord,
   getRecord,
@@ -68,10 +69,7 @@ export async function upsertEntry(
     silent = false
   } = {}
 ) {
-  const cleanPath = normalizePath(path);
-  if (!cleanPath) {
-    throw new Error("La ruta no puede estar vacía.");
-  }
+  const cleanPath = validateUserPath(path);
 
   const key = makeFileKey(projectId, cleanPath);
   const parts = cleanPath.split("/");
@@ -240,10 +238,7 @@ export async function upsertEntry(
 }
 
 export async function updateFileContent(projectId, path, newContent, options = null) {
-  const cleanPath = normalizePath(path);
-  if (!cleanPath) {
-    throw new Error("La ruta no puede estar vacía.");
-  }
+  const cleanPath = validateUserPath(path);
   const hasExplicitEditedAt =
     options && typeof options.editedAt === "number" && Number.isFinite(options.editedAt) && options.editedAt > 0;
   const writeTs = hasExplicitEditedAt ? options.editedAt : Date.now();
@@ -330,8 +325,11 @@ export async function updateFileContent(projectId, path, newContent, options = n
 
 export async function renameProjectEntry(projectId, oldPath, newPath, isFolder) {
   const fromPath = normalizePath(oldPath);
-  const toPath = normalizePath(newPath);
-  if (!fromPath || !toPath || fromPath === toPath) {
+  if (!fromPath || !String(newPath ?? "").trim()) {
+    return;
+  }
+  const toPath = validateUserPath(newPath);
+  if (fromPath === toPath) {
     return;
   }
 

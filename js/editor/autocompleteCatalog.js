@@ -1,4 +1,4 @@
-import { getPathExtension, normalizeSlashPath } from "./languageConfig.js";
+import { getPathExtension, normalizeLanguageId, normalizeSlashPath } from "./languageConfig.js";
 
 /**
  * Diccionario de vocabulario y funciones estándar por lenguaje para autocompletado instantáneo.
@@ -473,10 +473,9 @@ function scoreCompletionNormalized(q, candidateLabel) {
   }
 
   // 2. Coincidencia sin el "#" inicial o tras "::", ".", " " o "<" (solo si contiene delimitadores)
-  let stripped = c;
   let targetWord = c;
   if (COMPOUND_DELIM_RE.test(c)) {
-    stripped = c.charCodeAt(0) === 35 ? c.slice(1) : c;
+    const stripped = c.charCodeAt(0) === 35 ? c.slice(1) : c;
     if (stripped !== c && stripped.startsWith(q)) {
       return 92 - Math.min(25, stripped.length - q.length);
     }
@@ -938,9 +937,8 @@ export function getLanguageCompletions(lang, query, docTextOrWords = "", limit =
   if (cleanQuery.length < 2) return [];
   const normalizedQuery = cleanQuery.toLowerCase();
 
-  const normalizedLang =
-    lang === "tsx" || lang === "typescript" ? "ts"
-    : lang || "js";
+  const canonicalLang = lang ? normalizeLanguageId(lang) : "js";
+  const normalizedLang = canonicalLang === "tsx" ? "ts" : canonicalLang;
 
   const pool = [];
   if (Object.hasOwn(LANGUAGE_COMPLETIONS, normalizedLang)) {

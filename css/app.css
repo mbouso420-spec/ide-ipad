@@ -813,14 +813,6 @@
   border: var(--rule-hair) solid var(--color-accent);
 }
 
-.models-provider-meter {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  margin-top: 2px;
-}
-
 .models-provider-name {
   font-size: var(--text-sm);
   font-weight: 600;
@@ -1210,9 +1202,17 @@
 
 /* Cascada global táctil iOS/iPadOS (< 16px dispara auto-zoom en WebKit): unifica piso 16px junto a las hojas específicas */
 @media (pointer: coarse) {
+  .ide-topbar .btn,
+  .settings-tab-btn,
+  .search-match-row,
   .models-sim-pill,
   .theme-swatch-card,
   .models-quota-console-link {
+    min-height: 44px;
+  }
+
+  .btn-toggle-search {
+    min-width: 44px;
     min-height: 44px;
   }
 

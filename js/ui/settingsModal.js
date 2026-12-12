@@ -1607,6 +1607,8 @@ export function initSettingsModal({
       resetSessionUiState();
       verifyFeedbackByProvider.clear();
       lastRenderedQuotaStates.clear();
+      lastRenderedUsageRequests.clear();
+      keyboardRouter.popModal("settings-dialog");
       modelsRenderController?.abort();
       controller?.abort();
     }

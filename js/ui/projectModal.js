@@ -86,6 +86,10 @@ export function initProjectModal({ onCreateProject } = {}) {
     if (event.target === dialog) close();
   }, listenOpts);
   dialog?.addEventListener("close", () => {
+    if (focusTimer !== null) {
+      clearTimeout(focusTimer);
+      focusTimer = null;
+    }
     keyboardRouter.popModal("project-template-dialog");
   }, listenOpts);
 

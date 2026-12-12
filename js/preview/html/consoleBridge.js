@@ -3,6 +3,7 @@
  */
 
 import { buildLoopGuardRuntime } from "../loopGuard.js";
+import { escapeJsonForInlineScript } from "../previewUtils.js";
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
   "return", "throw", "case", "in", "of", "typeof", "void", "delete", "await", "yield", "else", "do"
@@ -64,7 +65,7 @@ function canPrecedeRegex(prevChar, prevWord, prevPrevChar) {
   if ((prevChar === "+" && prevPrevChar === "+") || (prevChar === "-" && prevPrevChar === "-")) {
     return false;
   }
-  if ("([\{,;=:?!&|^~+-*%<>".includes(prevChar)) return true;
+  if ("([{,;=:?!&|^~+-*%<>".includes(prevChar)) return true;
   return Boolean(prevWord && REGEX_PRECEDING_KEYWORDS.has(prevWord));
 }
 
@@ -145,7 +146,7 @@ function scanRhsExpressionEnd(src, start) {
       }
     } else if (paren === 0 && bracket === 0 && brace === 0) {
       if (ch === ";" || ch === ",") break;
-      if (ch === "?" && next !== "." && next !== "?") {
+      if (ch === "?" && next !== "." && next !== "?" && prevChar !== "?") {
         ternaryDepth++;
       } else if (ch === ":") {
         if (ternaryDepth === 0) break;
@@ -385,7 +386,7 @@ export function buildConsoleBridgeScript(mirrorOnScreen, options = {}) {
   const rawNonce = typeof options === "string"
     ? options
     : (typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "");
-  const serializedNonce = JSON.stringify(rawNonce);
+  const serializedNonce = escapeJsonForInlineScript(rawNonce);
 
   return `<script>
 ${buildLoopGuardRuntime()}

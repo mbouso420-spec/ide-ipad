@@ -729,3 +729,84 @@ export function buildSafeImageDataUrl(
   }
   return null;
 }
+
+/**
+ * Construye una clave de almacenamiento acotada por proyecto para historiales de vista previa.
+ * @param {string} prefix
+ * @param {string} projectId
+ * @returns {string}
+ */
+export function buildProjectHistoryStorageKey(prefix, projectId) {
+  const safeId = String(projectId || "default").trim() || "default";
+  return `${prefix}.${safeId}`;
+}
+
+/**
+ * Lee una lista de historial deduplicada y acotada desde un objeto Storage.
+ * @param {string} storageKey
+ * @param {Storage | null} [storage]
+ * @param {number} [maxItems]
+ * @param {number} [maxChars]
+ * @returns {string[]}
+ */
+export function loadBoundedStorageHistory(
+  storageKey,
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  maxItems = 10,
+  maxChars = 4000
+) {
+  if (!storage || typeof storage.getItem !== "function") return [];
+  try {
+    const raw = storage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out = [];
+    for (const item of parsed) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim();
+      if (!trimmed || trimmed.length > maxChars) continue;
+      if (out.length === 0 || out[out.length - 1] !== trimmed) {
+        out.push(trimmed);
+      }
+      if (out.length >= maxItems) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Guarda una nueva entrada al inicio de un historial acotado en Storage sin duplicar consecutivos.
+ * @param {string} storageKey
+ * @param {string} rawEntry
+ * @param {Storage | null} [storage]
+ * @param {number} [maxItems]
+ * @param {number} [maxChars]
+ * @returns {string[]}
+ */
+export function saveBoundedStorageHistoryEntry(
+  storageKey,
+  rawEntry,
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  maxItems = 10,
+  maxChars = 4000
+) {
+  const trimmed = typeof rawEntry === "string" ? rawEntry.trim() : "";
+  const existing = loadBoundedStorageHistory(storageKey, storage, maxItems, maxChars);
+  if (!trimmed || trimmed.length > maxChars) {
+    return existing;
+  }
+  const next = existing[0] === trimmed
+    ? existing.slice(0, maxItems)
+    : [trimmed, ...existing].slice(0, maxItems);
+  if (storage && typeof storage.setItem === "function") {
+    try {
+      storage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      /* tolerante a QuotaExceededError / SecurityError */
+    }
+  }
+  return next;
+}

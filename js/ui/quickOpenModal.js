@@ -141,6 +141,14 @@ export function initQuickOpenModal({
     }
   }, listenOpts);
 
+  dialog?.addEventListener("close", () => {
+    if (dialog.open) return;
+    cancelPendingFocus();
+    cancelPendingInputDebounce();
+    clearQuickOpenCache();
+    keyboardRouter.popModal("quick-open-dialog");
+  }, listenOpts);
+
   input?.addEventListener("input", () => {
     activeIndex = 0;
     cancelPendingInputDebounce();
@@ -385,6 +393,7 @@ export function initQuickOpenModal({
       cancelPendingFocus();
       cancelPendingInputDebounce();
       clearQuickOpenCache();
+      keyboardRouter.popModal("quick-open-dialog");
       controller?.abort();
       keyboardRouter.unregisterGlobalShortcut("ctrl+p");
       keyboardRouter.unregisterGlobalShortcut("meta+p");

@@ -313,7 +313,6 @@ describe("v1.5.2: Errores de C, Panel de Diagnósticos, Cuotas Multi-IA, Persist
 
   test("selectAutoCompilerEngine y buildWandboxPayload: usa -O0 y elige motor según red, latencia y caché WASM", async () => {
     const {
-      buildWandboxPayload,
       selectAutoCompilerEngine,
       compileAndRunWithFallback,
       COMPILER_MODES
@@ -355,7 +354,7 @@ describe("v1.5.2: Errores de C, Panel de Diagnósticos, Cuotas Multi-IA, Persist
   });
 
   test("clangWorker cachea binario program.wasm para reutilizarlo entre ejecuciones con distinto stdin", async () => {
-    const { compileAndRunWithClang, clearCompiledBinaryCache } = await import("../js/preview/clangWorker.js");
+    const { clearCompiledBinaryCache } = await import("../js/preview/clangWorker.js");
     clearCompiledBinaryCache();
 
     // Módulo WASM mínimo válido que exporta memory y _start() (no-op)

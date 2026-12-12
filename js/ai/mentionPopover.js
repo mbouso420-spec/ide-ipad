@@ -21,7 +21,7 @@ export function extractMentionQuery(text, caretIndex) {
   const src = String(text ?? "");
   const pos = Math.max(0, Math.min(src.length, Number(caretIndex) || 0));
   const before = src.slice(0, pos);
-  const match = before.match(/(?:^|[\s(\[{,"'`])@([^\s@"'`]*)$/);
+  const match = before.match(/(?:^|[\s([{,"'`])@([^\s@"'`]*)$/);
   if (!match) return null;
   const query = match[1] || "";
   const startIndex = pos - query.length - 1;

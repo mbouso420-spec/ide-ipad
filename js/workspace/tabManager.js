@@ -201,7 +201,7 @@ export function createTabManager({
 
       const selectBtn = document.createElement("button");
       selectBtn.type = "button";
-      selectBtn.role = "tab";
+      selectBtn.setAttribute("role", "tab");
       selectBtn.className = "editor-tab-trigger";
       selectBtn.dataset.tabId = file.id;
       selectBtn.title = file.path;

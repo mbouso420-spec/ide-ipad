@@ -509,7 +509,7 @@ describe("Regresiones de Auditoría Integral", () => {
       const binController = createBinaryPreview({
         binaryPreviewEl: mockContainer,
         onDownloadFile: () => {},
-        onUpdateFileContent: (file, payload) => {
+        onUpdateFileContent: (_file, payload) => {
           updatedPayload = payload;
         }
       });

@@ -804,7 +804,7 @@ export function createProjectAssetHelpers(scopeDir, fileMap, allowParentTraversa
     );
     return withUrls.replace(
       /((?:-webkit-)?image-set\s*\()([\s\S]*?)(\))/gi,
-      (fullSet, openPart, bodyPart, closePart) => {
+      (_fullSet, openPart, bodyPart, closePart) => {
         const rewrittenBody = bodyPart.replace(
           /(url\s*\([\s\S]*?\))|(?:"([^"]+)"|'([^']+)')/gi,
           (m, urlCall, dqUrl, sqUrl) => {
@@ -1048,7 +1048,7 @@ export function buildRuntimeAssetsBridgeScript(
 
   if (!hasEntries && !(rawBridgeNonce && hasUnresolvedMedia)) return "";
 
-  const serializedBridgeNonce = JSON.stringify(rawBridgeNonce);
+  const serializedBridgeNonce = escapeJsonForInlineScript(rawBridgeNonce);
   const payloadJson = escapeJsonForInlineScript({
     baseDir: scopeDir,
     allowParent: Boolean(allowParentTraversal),

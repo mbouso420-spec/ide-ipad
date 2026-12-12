@@ -4,7 +4,13 @@
  * Permite ejecutar DDL/DML, tablas formateadas para SELECT, consultas interactivas y exportación a CSV/JSON.
  */
 
-import { escapeHtml, escapeJsonForInlineScript } from "./previewUtils.js";
+import {
+  escapeHtml,
+  escapeJsonForInlineScript,
+  buildProjectHistoryStorageKey,
+  loadBoundedStorageHistory,
+  saveBoundedStorageHistoryEntry
+} from "./previewUtils.js";
 
 /**
  * Convierte un conjunto de resultados de sql.js a formato CSV estándar.
@@ -460,54 +466,30 @@ export function buildCountQuery(query) {
   return `SELECT COUNT(*) AS total_rows FROM (${cleaned});`;
 }
 
-export const SQL_HISTORY_MAX = 10;
+const SQL_HISTORY_MAX = 10;
 const SQL_HISTORY_MAX_CHARS = 4000;
 
 export function getSqlHistoryKey(projectId) {
-  const safeId = String(projectId || "default").trim() || "default";
-  return `ide.preview.sqlHistory.${safeId}`;
+  return buildProjectHistoryStorageKey("ide.preview.sqlHistory", projectId);
 }
 
 export function loadSqlQueryHistory(projectId, storage = (typeof localStorage !== "undefined" ? localStorage : null)) {
-  if (!storage || typeof storage.getItem !== "function") return [];
-  try {
-    const raw = storage.getItem(getSqlHistoryKey(projectId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const out = [];
-    for (const item of parsed) {
-      if (typeof item !== "string") continue;
-      const trimmed = item.trim();
-      if (!trimmed || trimmed.length > SQL_HISTORY_MAX_CHARS) continue;
-      if (out.length === 0 || out[out.length - 1] !== trimmed) {
-        out.push(trimmed);
-      }
-      if (out.length >= SQL_HISTORY_MAX) break;
-    }
-    return out;
-  } catch {
-    return [];
-  }
+  return loadBoundedStorageHistory(
+    getSqlHistoryKey(projectId),
+    storage,
+    SQL_HISTORY_MAX,
+    SQL_HISTORY_MAX_CHARS
+  );
 }
 
 export function saveSqlQueryHistoryEntry(projectId, rawQuery, storage = (typeof localStorage !== "undefined" ? localStorage : null)) {
-  const trimmed = typeof rawQuery === "string" ? rawQuery.trim() : "";
-  const existing = loadSqlQueryHistory(projectId, storage);
-  if (!trimmed || trimmed.length > SQL_HISTORY_MAX_CHARS) {
-    return existing;
-  }
-  const next = existing[0] === trimmed
-    ? existing.slice(0, SQL_HISTORY_MAX)
-    : [trimmed, ...existing].slice(0, SQL_HISTORY_MAX);
-  if (storage && typeof storage.setItem === "function") {
-    try {
-      storage.setItem(getSqlHistoryKey(projectId), JSON.stringify(next));
-    } catch {
-      /* tolerante a QuotaExceededError / SecurityError */
-    }
-  }
-  return next;
+  return saveBoundedStorageHistoryEntry(
+    getSqlHistoryKey(projectId),
+    rawQuery,
+    storage,
+    SQL_HISTORY_MAX,
+    SQL_HISTORY_MAX_CHARS
+  );
 }
 
 let cachedSqlPreviewParts = null;

@@ -132,7 +132,11 @@ export function findStatementEndOffset(tokens, startIdx, sourceLen) {
     prevSig = i;
   }
 
-  return { endOffset: sourceLen, nextTokenIdx: tokens.length, endsWithSemi: false };
+  return {
+    endOffset: prevSig >= 0 ? tokens[prevSig].end : sourceLen,
+    nextTokenIdx: tokens.length,
+    endsWithSemi: false
+  };
 }
 
 export function parseNamedSpecifiers(tokens, openBraceIdx, closeBraceIdx) {
@@ -435,7 +439,8 @@ export function inspectModuleUsage(jsCode) {
         paren < top.paren ||
         bracket < top.bracket ||
         (sameDepth && t.type === "punct" && (t.value === "," || t.value === ";")) ||
-        (sameDepth && t.type === "ident" && STMT_POP_KEYWORDS.has(t.value))
+        (sameDepth && t.type === "ident" && STMT_POP_KEYWORDS.has(t.value)) ||
+        (sameDepth && prevSig >= 0 && isAsiBoundary(tokens, prevSig, i))
       ) {
         conciseArrowStack.pop();
       } else {

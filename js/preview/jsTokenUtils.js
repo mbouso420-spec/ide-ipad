@@ -109,3 +109,36 @@ export function buildBracketPairMap(tokens) {
   }
   return pairs;
 }
+
+/**
+ * Operadores/signos de puntuación tras los cuales `{` inicia un objeto literal en lugar de un bloque.
+ */
+export const OBJECT_LITERAL_BEFORE_PUNCT = new Set([
+  "=",
+  "(",
+  "[",
+  ",",
+  ":",
+  ";",
+  "?",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "<",
+  ">",
+  "!",
+  "&&",
+  "||",
+  "??",
+  "...",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&&=",
+  "||=",
+  "??="
+]);

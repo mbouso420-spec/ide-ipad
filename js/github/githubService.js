@@ -1,4 +1,4 @@
-import { getKeyStorageMode, notifyCredentialsUpdated } from "../ai/providers.js";
+import { AI_PROVIDERS, getApiKey, getKeyStorageMode, notifyCredentialsUpdated } from "../ai/providers.js";
 import { isValidBase64String, sanitizeRemoteRepoPath } from "../storage/db/dbCore.js";
 import { createAbortError, toFriendlyNetworkError } from "../net/networkErrors.js";
 import {
@@ -29,9 +29,166 @@ const MAX_TEXT_FILE_BYTES = 350000;
 const GITHUB_REQUEST_TIMEOUT_MS = 25000;
 const GIST_PRETTY_JSON_THRESHOLD_CHARS = 512 * 1024;
 const MAX_GIST_PAYLOAD_BYTES = 9 * 1024 * 1024;
+const MAX_GIST_RAW_BYTES = 10 * 1024 * 1024;
+const MAX_GIST_RESTORE_TOTAL_BYTES = 20 * 1024 * 1024;
 const MAX_GIST_RESTORE_ENTRIES = 2000;
 const VALID_REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 const RESERVED_GIST_FILENAMES = new Set(["__proto__", "constructor", "prototype", "studio_project.json"]);
+
+const SECRET_SCAN_RULES = [
+  {
+    kind: "Token de GitHub",
+    re: /(?:^|[^A-Za-z0-9_])(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})(?![A-Za-z0-9_])/g,
+    stripPrefixRe: /^(?:github_pat_|gh[pousr]_)/i
+  },
+  {
+    kind: "API Key de Google/Gemini",
+    re: /(?:^|[^A-Za-z0-9_])(AIza[0-9A-Za-z_-]{30,})(?![A-Za-z0-9_-])/g,
+    stripPrefixRe: /^AIza/
+  },
+  {
+    kind: "API Key de Groq",
+    re: /(?:^|[^A-Za-z0-9_])(gsk_[A-Za-z0-9]{20,})(?![A-Za-z0-9_])/g,
+    stripPrefixRe: /^gsk_/
+  },
+  {
+    kind: "API Key de OpenRouter",
+    re: /(?:^|[^A-Za-z0-9_])(sk-or-v1-[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])/g,
+    stripPrefixRe: /^sk-or-v1-/
+  },
+  {
+    kind: "API Key de IA (OpenAI/Anthropic)",
+    re: /(?:^|[^A-Za-z0-9_])(sk-proj-[A-Za-z0-9_-]{20,}|sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g,
+    stripPrefixRe: /^(?:sk-proj-|sk-ant-api[0-9]{2}-)/
+  },
+  {
+    kind: "Clave de acceso AWS",
+    re: /(?:^|[^A-Za-z0-9_])((?:AKIA|ASIA)[0-9A-Z]{16})(?![A-Za-z0-9])/g,
+    stripPrefixRe: /^(?:AKIA|ASIA)/
+  },
+  {
+    kind: "Clave privada de Stripe",
+    re: /(?:^|[^A-Za-z0-9_])((?:sk_live_|rk_live_)[A-Za-z0-9]{16,})(?![A-Za-z0-9_])/g,
+    stripPrefixRe: /^(?:sk_live_|rk_live_)/
+  },
+  {
+    kind: "Token de Slack",
+    re: /(?:^|[^A-Za-z0-9_])(xox[baprs]-[0-9A-Za-z-]{16,})(?![A-Za-z0-9_-])/g,
+    stripPrefixRe: /^xox[baprs]-/
+  },
+  {
+    kind: "Clave privada PEM",
+    re: /(-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----)/g,
+    skipEntropy: true
+  }
+];
+
+/**
+ * Error lanzado por la guarda pre-push cuando se detectan posibles API keys, tokens o claves privadas
+ * en los archivos que están por subirse a GitHub o Gists.
+ */
+export class SecretLeakError extends Error {
+  /**
+   * @param {Array<{ path: string, kind: string, line: number }>} findings
+   */
+  constructor(findings) {
+    const preview = findings
+      .slice(0, 3)
+      .map((f) => `${f.path}:${f.line} (${f.kind})`)
+      .join(", ");
+    const extra = findings.length > 3 ? ` y ${findings.length - 3} hallazgo(s) más` : "";
+    super(
+      `Subida bloqueada por seguridad: se detectaron posibles credenciales en ${preview}${extra}. Eliminá las claves o movelas a variables de entorno antes de subir.`
+    );
+    this.name = "SecretLeakError";
+    this.code = "ERR_SECRET_DETECTED";
+    this.findings = findings;
+  }
+}
+
+function collectKnownSessionSecrets(extraSecrets = []) {
+  const secrets = new Set();
+  for (const s of extraSecrets) {
+    const clean = typeof s === "string" ? s.trim() : "";
+    if (clean.length >= 12) secrets.add(clean);
+  }
+  try {
+    for (const providerId of Object.keys(AI_PROVIDERS || {})) {
+      const key = String(getApiKey(providerId) || "").trim();
+      if (key.length >= 12) secrets.add(key);
+    }
+  } catch {
+    // Entorno sin almacenamiento de claves IA
+  }
+  return Array.from(secrets);
+}
+
+/**
+ * Escanea archivos de texto salientes buscando API keys, tokens de GitHub, claves privadas PEM
+ * o credenciales activas de la sesión para prevenir fugas accidentales al hacer push o respaldar.
+ * Nunca incluye el valor del secreto en los hallazgos devueltos.
+ *
+ * @param {Array<{ path?: string, content?: string, status?: string, deleted?: boolean, isBinary?: boolean, isFolder?: boolean }>} entries
+ * @param {{ knownSecrets?: Array<string> }} [options]
+ * @returns {Array<{ path: string, kind: string, line: number }>}
+ */
+export function scanEntriesForSecrets(entries = [], { knownSecrets = [] } = {}) {
+  const findings = [];
+  const activeSecrets = collectKnownSessionSecrets(knownSecrets);
+  const MAX_FINDINGS = 20;
+
+  for (const entry of entries || []) {
+    if (findings.length >= MAX_FINDINGS) break;
+    if (!entry || entry.isFolder || entry.isBinary || entry.deleted || entry.status === "deleted") {
+      continue;
+    }
+    const text = typeof entry.content === "string" ? entry.content : "";
+    if (!text) continue;
+    const filePath = String(entry.path || "(archivo)");
+    const lines = text.split(/\r?\n/);
+
+    for (let i = 0; i < lines.length && findings.length < MAX_FINDINGS; i += 1) {
+      const lineText = lines[i];
+      if (!lineText) continue;
+
+      let matchedActive = false;
+      for (const secret of activeSecrets) {
+        if (lineText.includes(secret)) {
+          findings.push({ path: filePath, kind: "Credencial activa de la sesión", line: i + 1 });
+          matchedActive = true;
+          break;
+        }
+      }
+      if (matchedActive) continue;
+
+      for (const rule of SECRET_SCAN_RULES) {
+        rule.re.lastIndex = 0;
+        let match;
+        while ((match = rule.re.exec(lineText)) !== null) {
+          const matchedToken = match[1] || "";
+          if (!rule.skipEntropy) {
+            const payload = rule.stripPrefixRe ? matchedToken.replace(rule.stripPrefixRe, "") : matchedToken;
+            if (new Set(payload).size < 6) {
+              continue;
+            }
+          }
+          findings.push({ path: filePath, kind: rule.kind, line: i + 1 });
+          break;
+        }
+        if (findings.length >= MAX_FINDINGS) break;
+      }
+    }
+  }
+
+  return findings;
+}
+
+function assertNoSecretLeaks(entries, knownSecrets = []) {
+  const findings = scanEntriesForSecrets(entries, { knownSecrets });
+  if (findings.length > 0) {
+    throw new SecretLeakError(findings);
+  }
+}
 const GIST_PERMISSION_DENIED_DETAIL =
   "Resource not accessible by personal access token: Tu token de GitHub no tiene permiso para Gists. Activá 'Account permissions -> Gists (Read and write)' en GitHub o usá un Token Classic con la casilla 'gist'.";
 
@@ -616,14 +773,20 @@ export async function createRepoBranch({ token, owner, repo, branchName, fromSha
   if (!cleanBranch) {
     throw new Error("El nombre de la rama no puede estar vacío.");
   }
-  if (/[\x00-\x1f\x7f\s~^:?*[\]\\]/.test(cleanBranch) || cleanBranch.includes("..")) {
+  if (
+    !isValidGithubRefParam(cleanBranch) ||
+    cleanBranch.startsWith("-") ||
+    cleanBranch.endsWith(".") ||
+    cleanBranch.endsWith(".lock") ||
+    cleanBranch.includes("@{")
+  ) {
     throw new Error("El nombre de la rama contiene caracteres inválidos.");
   }
-  if (!owner || !repo) {
-    throw new Error("Falta especificar el propietario o repositorio de GitHub.");
+  if (!isValidGithubRepoSegment(owner) || !isValidGithubRepoSegment(repo)) {
+    throw new Error("Falta especificar un propietario o repositorio de GitHub válido.");
   }
-  if (!fromSha) {
-    throw new Error("El repositorio remoto aún no tiene un commit base para crear una rama.");
+  if (!isValidGithubRefParam(fromSha) || String(fromSha).includes("/")) {
+    throw new Error("El repositorio remoto aún no tiene un commit base válido para crear una rama.");
   }
   const client = await createGithubClient(token);
   const res = await client.request("POST /repos/{owner}/{repo}/git/refs", {
@@ -948,6 +1111,7 @@ export async function downloadRepoFiles({ token, owner, repo, branch, onProgress
     onProgress?.(0, 0);
     return {
       commitSha: index.commitSha,
+      branch: index.branch || branch,
       isTruncated: Boolean(index.isTruncated),
       files: []
     };
@@ -965,6 +1129,7 @@ export async function downloadRepoFiles({ token, owner, repo, branch, onProgress
 
   return {
     commitSha: index.commitSha,
+    branch: index.branch || branch,
     isTruncated: Boolean(index.isTruncated),
     files
   };
@@ -1004,11 +1169,24 @@ export async function fetchBranchHeadSha({ token = "", owner, repo, branch }) {
  * @returns {Promise<Array<{ path: string, status: string, blobSha: string | null }>>}
  */
 export async function compareRemoteCommits({ token, owner, repo, base, head }) {
+  if (!isValidGithubRepoSegment(owner) || !isValidGithubRepoSegment(repo)) {
+    throw new Error("Identificador de propietario o repositorio de GitHub inválido.");
+  }
+  const cleanBase = typeof base === "string" ? base.trim() : "";
+  const cleanHead = typeof head === "string" ? head.trim() : "";
+  if (
+    !isValidGithubRefParam(cleanBase) ||
+    !isValidGithubRefParam(cleanHead) ||
+    cleanBase.includes("/") ||
+    cleanHead.includes("/")
+  ) {
+    throw new Error("Referencias base o head de comparación de GitHub inválidas.");
+  }
   const client = await createGithubClient(token);
   const data = await client.request("GET /repos/{owner}/{repo}/compare/{basehead}", {
     owner,
     repo,
-    basehead: `${base}...${head}`
+    basehead: `${cleanBase}...${cleanHead}`
   });
   const files = Array.isArray(data?.files) ? data.files : [];
   const result = files
@@ -1051,10 +1229,14 @@ export async function pushAtomicCommit({
   message,
   changes,
   expectedBaseSha = null,
-  force = false
+  force = false,
+  allowSecrets = false
 }) {
   if (!changes.length) {
     throw new Error("No hay archivos modificados para enviar en el commit.");
+  }
+  if (!allowSecrets) {
+    assertNoSecretLeaks(changes, [token]);
   }
 
   const client = await createGithubClient(token);
@@ -1325,8 +1507,15 @@ function parseGithubBlobPayload(blob, { path = "", isBinary = false } = {}) {
  * @param {string} token
  * @param {{ projectName: string, entries: Array<any>, existingGistId?: string|null }} options
  */
-export async function saveProjectToGist(token, { projectName, entries, existingGistId = null }) {
+export async function saveProjectToGist(
+  token,
+  { projectName, entries, existingGistId = null, allowSecrets = false }
+) {
   if (!token) throw new Error("Conectá tu token de GitHub para respaldar en Gists.");
+  const activeEntries = (entries || []).filter((e) => !e.isFolder && !e.deleted);
+  if (!allowSecrets) {
+    assertNoSecretLeaks(activeEntries, [token]);
+  }
   const client = await createGithubClient(token);
   const cleanName = String(projectName || "proyecto").trim();
 
@@ -1334,8 +1523,7 @@ export async function saveProjectToGist(token, { projectName, entries, existingG
     schema: "studio_ide_gist_backup_v1",
     projectName: cleanName,
     backedUpAt: Date.now(),
-    entries: (entries || [])
-      .filter((e) => !e.isFolder && !e.deleted)
+    entries: activeEntries
       .map((e) => ({
         path: e.path,
         content: typeof e.content === "string" ? e.content : "",
@@ -1520,6 +1708,42 @@ export async function fetchUserGistBackups(token, { signal = null, includeAll = 
 
 const TRUSTED_GIST_RAW_URL_RE = /^https:\/\/(gist\.githubusercontent\.com|api\.github\.com)\//i;
 
+async function readResponseTextWithByteLimit(rawRes, maxBytes, limitErrorMsg) {
+  if (rawRes.body && typeof rawRes.body.getReader === "function") {
+    const reader = rawRes.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let totalBytes = 0;
+    const parts = [];
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            throw new Error(limitErrorMsg);
+          }
+          parts.push(decoder.decode(value, { stream: true }));
+        }
+      }
+      parts.push(decoder.decode());
+      return parts.join("");
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignorar si ya fue liberado
+      }
+    }
+  }
+  const text = await rawRes.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    throw new Error(limitErrorMsg);
+  }
+  return text;
+}
+
 async function fetchTrustedGistRawText(rawUrl, errorLabel = "el contenido del Gist") {
   const safeUrl = String(rawUrl || "");
   if (!TRUSTED_GIST_RAW_URL_RE.test(safeUrl)) {
@@ -1534,15 +1758,12 @@ async function fetchTrustedGistRawText(rawUrl, errorLabel = "el contenido del Gi
     if (rawRes.url && !TRUSTED_GIST_RAW_URL_RE.test(String(rawRes.url))) {
       throw new Error(`Redirección inesperada al descargar ${errorLabel}.`);
     }
+    const limitMsg = "El archivo del Gist supera el límite máximo permitido (10 MB).";
     const rawLen = Number(rawRes.headers?.get?.("content-length") || 0);
-    if (rawLen > 10 * 1024 * 1024) {
-      throw new Error(`El archivo del Gist supera el límite máximo permitido (10 MB).`);
+    if (rawLen > MAX_GIST_RAW_BYTES) {
+      throw new Error(limitMsg);
     }
-    const text = await rawRes.text();
-    if (text.length > 10 * 1024 * 1024) {
-      throw new Error(`El archivo del Gist supera el límite máximo permitido (10 MB).`);
-    }
-    return text;
+    return await readResponseTextWithByteLimit(rawRes, MAX_GIST_RAW_BYTES, limitMsg);
   } finally {
     timeout.dispose();
   }
@@ -1569,15 +1790,47 @@ export async function fetchGistBackupContent(token, gistIdOrUrl) {
     const timeout = createRequestTimeoutSignal();
     try {
       const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
-        headers: { Accept: "application/vnd.github+json" },
+        headers: {
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28"
+        },
         signal: timeout.signal,
         credentials: "omit"
       });
       if (!res.ok) {
-        if (res.status === 404 || res.status === 401 || res.status === 403) {
-          throw new Error("No se encontró ese Gist público. Si es un Gist privado, conectá tu token de GitHub arriba.");
+        const retryAfterSeconds =
+          res.status === 403 || res.status === 429 ? parseGithubRetryAfterSeconds(res.headers) : 0;
+        let detail = "";
+        if (typeof res.json === "function") {
+          try {
+            const errJson = await res.json();
+            if (errJson?.message) detail = String(errJson.message);
+          } catch {
+            // Ignorar cuerpo no JSON
+          }
         }
-        throw new Error(`No se pudo descargar el Gist desde GitHub (HTTP ${res.status}).`);
+        const isRateLimit =
+          res.status === 429 ||
+          (res.status === 403 && (retryAfterSeconds > 0 || isGithubRateLimitMessage(detail.toLowerCase())));
+        if (isRateLimit) {
+          const suffix = retryAfterSeconds > 0 ? ` Reintentá en ~${retryAfterSeconds}s` : "";
+          const rlErr = new Error(
+            `GitHub alcanzó el límite de consultas sin token.${suffix} o conectá tu token arriba.`
+          );
+          rlErr.status = res.status;
+          if (retryAfterSeconds > 0) rlErr.retryAfterSeconds = retryAfterSeconds;
+          throw rlErr;
+        }
+        if (res.status === 404 || res.status === 401 || res.status === 403) {
+          const notFoundErr = new Error(
+            "No se encontró ese Gist público. Si es un Gist privado, conectá tu token de GitHub arriba."
+          );
+          notFoundErr.status = res.status;
+          throw notFoundErr;
+        }
+        const httpErr = new Error(`No se pudo descargar el Gist desde GitHub (HTTP ${res.status}).`);
+        httpErr.status = res.status;
+        throw httpErr;
       }
       gist = await res.json();
     } finally {
@@ -1661,13 +1914,19 @@ export async function fetchGistBackupContent(token, gistIdOrUrl) {
   }
 
   const entries = [];
+  const encoder = new TextEncoder();
+  let totalRestoredBytes = 0;
   for (const [filename, fileObj] of gistFilePairs) {
     if (filename === "studio_project.json") continue;
     const safePath = sanitizeRemoteRepoPath(decodeFallbackGistFilename(filename));
     if (!safePath) continue;
     let fileContent = typeof fileObj?.content === "string" ? fileObj.content : "";
-    if (fileObj?.truncated && fileObj?.raw_url) {
-      fileContent = await fetchTrustedGistRawText(fileObj.raw_url, safePath);
+    if (fileObj?.truncated) {
+      fileContent = await fetchTrustedGistRawText(fileObj?.raw_url, safePath);
+    }
+    totalRestoredBytes += encoder.encode(fileContent).byteLength;
+    if (totalRestoredBytes > MAX_GIST_RESTORE_TOTAL_BYTES) {
+      throw new Error("El contenido total del Gist supera el límite máximo permitido (20 MB).");
     }
     entries.push({
       path: safePath,
@@ -1692,8 +1951,15 @@ export async function fetchGistBackupContent(token, gistIdOrUrl) {
  * @param {string} token
  * @param {{ repoName: string, isPrivate?: boolean, entries?: Array<any> }} options
  */
-export async function publishProjectAsNewRepository(token, { repoName, isPrivate = true, entries = [] }) {
+export async function publishProjectAsNewRepository(
+  token,
+  { repoName, isPrivate = true, entries = [], allowSecrets = false }
+) {
   if (!token) throw new Error("Conectá tu token de GitHub.");
+  const fileEntries = entries.filter((e) => !e.isFolder && !e.deleted && e.path);
+  if (!allowSecrets && fileEntries.length > 0) {
+    assertNoSecretLeaks(fileEntries, [token]);
+  }
   const client = await createGithubClient(token);
   const cleanName = slugifyName(repoName, { allowDots: true, collapse: false, fallback: "" });
   if (!cleanName || !isValidGithubRepoSegment(cleanName)) throw new Error("Nombre de repositorio inválido.");
@@ -1710,7 +1976,6 @@ export async function publishProjectAsNewRepository(token, { repoName, isPrivate
   const branch = createdRepo.default_branch || "main";
 
   let commitSha = null;
-  const fileEntries = entries.filter((e) => !e.isFolder && !e.deleted && e.path);
   if (fileEntries.length > 0) {
     try {
       const pushRes = await pushAtomicCommit({
@@ -1719,6 +1984,7 @@ export async function publishProjectAsNewRepository(token, { repoName, isPrivate
         repo,
         branch,
         message: "Initial commit from Studio IDE",
+        allowSecrets,
         changes: fileEntries.map((f) => ({
           path: f.path,
           content: typeof f.content === "string" ? f.content : "",
@@ -1785,7 +2051,18 @@ function clampCommitsPerPage(perPage) {
 export function toSafeGithubHtmlUrl(rawUrl) {
   if (typeof rawUrl !== "string") return "";
   const trimmed = rawUrl.trim();
-  return trimmed.startsWith("https://github.com/") ? trimmed : "";
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed) || !trimmed.startsWith("https://github.com/")) {
+    return "";
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.hostname !== "github.com" || parsed.username || parsed.password) {
+      return "";
+    }
+    return trimmed;
+  } catch {
+    return "";
+  }
 }
 
 function toNonNegativeInt(value, fallback = 0) {

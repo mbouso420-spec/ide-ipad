@@ -123,6 +123,7 @@ export function buildLoopGuardRuntime(limitMs = LOOP_GUARD_LIMIT_MS) {
   var _Error = Error;
   var _setInterval = typeof setInterval === "function" ? setInterval : null;
   var _clearInterval = typeof clearInterval === "function" ? clearInterval : null;
+  var _setTimeout = typeof setTimeout === "function" ? setTimeout : null;
   var _clearTimeout = typeof clearTimeout === "function" ? clearTimeout : null;
   var _console = typeof console !== "undefined" ? console : null;
   var _now = function () { return _DateNow ? _DateNow.call(_Date) : +new _Date(); };
@@ -131,8 +132,16 @@ export function buildLoopGuardRuntime(limitMs = LOOP_GUARD_LIMIT_MS) {
   var tripped = false;
   var ticks = 0;
   var guardTimerId = null;
+  var hiddenResetTimerId = null;
   var hiddenGraceUsed = false;
+  var clearHiddenResetTimer = function () {
+    if (hiddenResetTimerId !== null && _clearTimeout) {
+      try { _clearTimeout(hiddenResetTimerId); } catch (_) {}
+      hiddenResetTimerId = null;
+    }
+  };
   var startGuardTimer = function () {
+    clearHiddenResetTimer();
     if (!_setInterval || guardTimerId !== null) return;
     hiddenGraceUsed = false;
     lastFree = _now();
@@ -145,6 +154,7 @@ export function buildLoopGuardRuntime(limitMs = LOOP_GUARD_LIMIT_MS) {
     }, 100);
   };
   var stopGuardTimer = function () {
+    clearHiddenResetTimer();
     if (guardTimerId !== null && _clearInterval) {
       try { _clearInterval(guardTimerId); } catch (_) {}
       guardTimerId = null;
@@ -173,10 +183,13 @@ export function buildLoopGuardRuntime(limitMs = LOOP_GUARD_LIMIT_MS) {
     });
     window.addEventListener("pagehide", stopGuardTimer);
   }
+  var matchesTimerId = function (id, target) {
+    if (target === null || target === undefined) return false;
+    if (id === target) return true;
+    return (typeof id === "number" || typeof id === "string") && id !== "" && Number(id) === Number(target);
+  };
   var isGuardTimerId = function (id) {
-    if (guardTimerId === null || guardTimerId === undefined) return false;
-    if (id === guardTimerId) return true;
-    return (typeof id === "number" || typeof id === "string") && id !== "" && Number(id) === Number(guardTimerId);
+    return matchesTimerId(id, guardTimerId) || matchesTimerId(id, hiddenResetTimerId);
   };
   if (_clearInterval) {
     var safeClearInterval = function (id) {
@@ -210,9 +223,17 @@ export function buildLoopGuardRuntime(limitMs = LOOP_GUARD_LIMIT_MS) {
     if (!tripped && (ticks++ & 31) !== 0) return;
     if (tripped || _now() - lastFree > limit) {
       if (!tripped && guardTimerId === null && _setInterval && !hiddenGraceUsed) {
-        // Heartbeat detenido (pestaña oculta): lastFree está obsoleto; se concede una única renovación.
+        // Heartbeat detenido (pestaña oculta): lastFree está obsoleto; se concede una renovación por turno de eventos.
         hiddenGraceUsed = true;
         lastFree = _now();
+        if (_setTimeout && hiddenResetTimerId === null) {
+          hiddenResetTimerId = _setTimeout(function () {
+            hiddenResetTimerId = null;
+            hiddenGraceUsed = false;
+            lastFree = _now();
+            ticks = 0;
+          }, 0);
+        }
         return;
       }
       var msg = "Bucle detenido en la línea " + line + ": la página quedó bloqueada más de ${formattedSeconds} s (posible bucle infinito). Se cortó para que el iPad no se congele.";

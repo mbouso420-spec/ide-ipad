@@ -12,7 +12,7 @@ import {
   getEditorCompletions,
   createAutocompleteBarController
 } from "./autocompleteCatalog.js";
-import { getIndentSize } from "./languageConfig.js";
+import { getIndentSize, getPathExtension } from "./languageConfig.js";
 import { createErrorMarkersController } from "./errorMarkersController.js";
 import { createFallbackEditor } from "./fallbackEditor.js";
 import {
@@ -47,6 +47,16 @@ const CM_LANG_IMPORTERS = {
 const loadedLangFactories = new Map();
 const pendingLangFactories = new Map();
 
+function resolveEditorLang(fileId, explicitLang = "") {
+  const baseLang = explicitLang || inferFileMeta(fileId).lang || "js";
+  if (baseLang === "js" && fileId) {
+    const ext = getPathExtension(fileId);
+    if (ext === "tsx") return "tsx";
+    if (ext === "jsx") return "jsx";
+  }
+  return baseLang;
+}
+
 function resolveLangKeyForFile(lang) {
   switch (lang) {
     case "python":
@@ -72,6 +82,7 @@ function resolveLangKeyForFile(lang) {
       return "sql";
     case "ts":
     case "tsx":
+    case "jsx":
     case "js":
     default:
       return "javascript";
@@ -83,9 +94,13 @@ function buildLoadedLangExtension(lang) {
   if (!key) return [];
   const factory = loadedLangFactories.get(key);
   if (typeof factory === "function") {
-    return lang === "ts" || lang === "tsx"
-      ? factory({ typescript: true, jsx: true })
-      : factory();
+    if (lang === "ts" || lang === "tsx") {
+      return factory({ typescript: true, jsx: true });
+    }
+    if (lang === "jsx") {
+      return factory({ jsx: true });
+    }
+    return factory();
   }
   if (key === "json") {
     const jsFactory = loadedLangFactories.get("javascript");
@@ -728,7 +743,11 @@ export async function createEditorManager({
     }
     if (addErrorEffect) {
       for (const marker of markers) {
-        effects.push(addErrorEffect.of({ lineNum: marker.lineNum, errorMessage: marker.errorMessage }));
+        effects.push(addErrorEffect.of({
+          lineNum: marker.lineNum,
+          errorMessage: marker.errorMessage,
+          severity: marker.severity
+        }));
       }
     }
     if (view && effects.length > 0) {
@@ -985,9 +1004,10 @@ export async function createEditorManager({
   }
 
   function buildEditorState(file) {
-    const spaces = getIndentSize(file.lang);
+    const resolvedLang = resolveEditorLang(file.id, file.lang);
+    const spaces = getIndentSize(resolvedLang);
     const indentStr = " ".repeat(spaces);
-    const langExt = buildLoadedLangExtension(file.lang);
+    const langExt = buildLoadedLangExtension(resolvedLang);
 
     return EditorState.create({
       doc: file.content,
@@ -1005,7 +1025,7 @@ export async function createEditorManager({
               autocompletion({
                 activateOnTyping: true,
                 icons: false,
-                override: [createCmCompletionSource(file.lang)]
+                override: [createCmCompletionSource(resolvedLang)]
               })
             ]
           : []),
@@ -1130,12 +1150,25 @@ export async function createEditorManager({
     }
 
     activeFileId = file.id;
-    activeLang = file.lang || inferFileMeta(file.id).lang || "js";
+    activeLang = resolveEditorLang(file.id, file.lang);
     autocompleteBar.hide();
     let nextState = getCachedState(file.id);
 
     if (!nextState) {
       nextState = buildEditorState(file);
+      if (addErrorEffect) {
+        const existingMarkers = errorMarkers.getMarkers(file.id);
+        if (existingMarkers.length > 0) {
+          const markerEffects = existingMarkers.map((m) =>
+            addErrorEffect.of({
+              lineNum: m.lineNum,
+              errorMessage: m.errorMessage,
+              severity: m.severity
+            })
+          );
+          nextState = nextState.update({ effects: markerEffects }).state;
+        }
+      }
       setCachedState(file.id, nextState);
     } else {
       // Sincronizar Word Wrap, teclado físico y modo claro/oscuro solo si cambiaron desde el último uso
@@ -1219,10 +1252,10 @@ export async function createEditorManager({
       // Reemplaza el documento por un estado neutro de 0 bytes para liberar AST de Lezer y buffers en RAM
       const emptyState = EditorState.create({ doc: "", extensions: [] });
       view.setState(emptyState);
-    } catch (_) {
+    } catch {
       try {
         view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "" } });
-      } catch (_) {
+      } catch {
         /* fallback al destruir */
       }
     }
@@ -1297,8 +1330,8 @@ export async function createEditorManager({
 
     for (const [fromKey, toKey, stateVal, prevPrefs] of updates) {
       statesByFile.delete(fromKey);
-      const oldLang = inferFileMeta(fromKey).lang;
-      const newLang = inferFileMeta(toKey).lang;
+      const oldLang = resolveEditorLang(fromKey);
+      const newLang = resolveEditorLang(toKey);
       if (oldLang === newLang) {
         setCachedState(toKey, stateVal, prevPrefs);
         continue;
@@ -1318,11 +1351,11 @@ export async function createEditorManager({
     let activeRenamed = false;
     if (activeFileId === oldPath) {
       activeFileId = newPath;
-      activeLang = inferFileMeta(newPath).lang;
+      activeLang = resolveEditorLang(newPath);
       activeRenamed = true;
     } else if (isFolder && activeFileId && activeFileId.startsWith(`${oldPath}/`)) {
       activeFileId = `${newPath}${activeFileId.slice(oldPath.length)}`;
-      activeLang = inferFileMeta(activeFileId).lang;
+      activeLang = resolveEditorLang(activeFileId);
       activeRenamed = true;
     }
 
@@ -1452,12 +1485,12 @@ export async function createEditorManager({
   }
 
   function addErrorMarker(lineNum, errorMessage, { jumpToLine = true, severity = undefined, column = undefined } = {}) {
-    const { marker, isFirstForFile } = errorMarkers.addMarker(activeFileId, lineNum, errorMessage, {
+    const { marker, isFirstForFile, isDuplicate } = errorMarkers.addMarker(activeFileId, lineNum, errorMessage, {
       severity,
       column
     });
 
-    if (view && addErrorEffect) {
+    if (view && addErrorEffect && !isDuplicate) {
       view.dispatch({
         effects: addErrorEffect.of({
           lineNum: marker.lineNum,
@@ -1593,6 +1626,8 @@ export async function createEditorManager({
         }
         if (isLiveLintablePath(fileId)) {
           scheduleLiveLint(fileId);
+        } else if (errorMarkers.getMarkers(fileId).length > 0) {
+          clearErrorMarkers();
         }
       }
     } else {

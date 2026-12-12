@@ -574,6 +574,18 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     if (e.target === dialog) close();
   }, listenOpts);
 
+  dialog?.addEventListener("close", () => {
+    if (dialog.open) return;
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+    if (focusRaf && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(focusRaf);
+      focusRaf = 0;
+    }
+    clearSearchCache();
+    keyboardRouter.popModal("global-search-dialog");
+  }, listenOpts);
+
   resultsEl?.addEventListener("click", (e) => {
     const row = e.target?.closest?.(".search-match-row");
     if (!row) return;
@@ -592,6 +604,8 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
   const scheduleSearch = () => {
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      if (dialog?.open === false) return;
       performSearch();
     }, 150);
   };
@@ -661,6 +675,7 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
         focusRaf = 0;
       }
       clearSearchCache();
+      keyboardRouter.popModal("global-search-dialog");
       controller?.abort();
       for (const node of mountedNodes) {
         node?.remove?.();

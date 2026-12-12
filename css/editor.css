@@ -1019,7 +1019,8 @@
 }
 
 @media (pointer: coarse) {
-  .diagnostics-item {
+  .diagnostics-item,
+  .editor-autocomplete-pill {
     min-height: 44px;
     padding-block: var(--space-xs);
   }

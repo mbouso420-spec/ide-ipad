@@ -3,7 +3,7 @@
  * Permite buscar cadenas de texto, palabras completas o expresiones regulares en todo el workspace.
  */
 
-import { BINARY_EXTENSIONS } from "../storage/fileImport.js";
+import { isBinaryFile } from "../storage/fileImport.js";
 import { escapeRegExp } from "../utils/encoding.js";
 
 export { escapeRegExp };
@@ -1065,6 +1065,27 @@ function compileSearchMatcher(query, { caseSensitive = false, matchWholeWord = f
   return { rawQuery, cleanQuery, empty: false, useLiteralFastPath, regex, error: null };
 }
 
+function hasAnchorOutsideClass(pat) {
+  let inClass = false;
+  for (let k = 0; k < pat.length; k += 1) {
+    const ch = pat[k];
+    if (ch === "\\") {
+      k += 1;
+      continue;
+    }
+    if (ch === "[" && !inClass) {
+      inClass = true;
+      continue;
+    }
+    if (ch === "]" && inClass) {
+      inClass = false;
+      continue;
+    }
+    if (!inClass && (ch === "^" || ch === "$")) return true;
+  }
+  return false;
+}
+
 export function searchInFiles(files, query, options = {}) {
   const {
     caseSensitive = false,
@@ -1096,26 +1117,6 @@ export function searchInFiles(files, query, options = {}) {
   const includeFilter = resolveCompiledFilter(includePattern);
   const excludeFilter = resolveCompiledFilter(excludePattern);
 
-  const hasAnchorOutsideClass = (pat) => {
-    let inClass = false;
-    for (let k = 0; k < pat.length; k += 1) {
-      const ch = pat[k];
-      if (ch === "\\") {
-        k += 1;
-        continue;
-      }
-      if (ch === "[" && !inClass) {
-        inClass = true;
-        continue;
-      }
-      if (ch === "]" && inClass) {
-        inClass = false;
-        continue;
-      }
-      if (!inClass && (ch === "^" || ch === "$")) return true;
-    }
-    return false;
-  };
   const canPretestWholeFile = !isRegex || !hasAnchorOutsideClass(cleanQuery);
 
   const buildMatchEntry = (lineIdx, lineText, matchStart, matchText) => {
@@ -1161,13 +1162,11 @@ export function searchInFiles(files, query, options = {}) {
       truncated = true;
       break;
     }
-    if (!file || file.isFolder || file.isBinary) continue;
+    if (!file || file.isFolder || isBinaryFile(file)) continue;
     if (typeof file.path !== "string") continue;
     if (!matchesPathFilters(file.path, includeFilter, excludeFilter)) continue;
 
     const baseName = file.path.split(/[/\\]/).pop() || file.path;
-    const ext = baseName.includes(".") ? baseName.split(".").pop().toLowerCase() : "";
-    if (BINARY_EXTENSIONS.has(ext)) continue;
 
     if (file.contentLoaded === false) {
       unloadedFiles += 1;
@@ -1449,18 +1448,15 @@ export function replaceInProjectFiles(files, query, replacement = "", options = 
   const includeFilter = resolveCompiledFilter(includePattern);
   const excludeFilter = resolveCompiledFilter(excludePattern);
 
+  const isAnchoredRegex = Boolean(isRegex && hasAnchorOutsideClass(compiled.rawQuery));
   const changes = [];
   let totalReplacements = 0;
   let unloadedFiles = 0;
 
   for (const file of files || []) {
-    if (!file || file.isFolder || file.isBinary) continue;
+    if (!file || file.isFolder || isBinaryFile(file)) continue;
     if (typeof file.path !== "string") continue;
     if (!matchesPathFilters(file.path, includeFilter, excludeFilter)) continue;
-
-    const baseName = file.path.split(/[/\\]/).pop() || file.path;
-    const ext = baseName.includes(".") ? baseName.split(".").pop().toLowerCase() : "";
-    if (BINARY_EXTENSIONS.has(ext)) continue;
 
     if (file.contentLoaded === false) {
       unloadedFiles += 1;
@@ -1487,6 +1483,49 @@ export function replaceInProjectFiles(files, query, replacement = "", options = 
         return replacementStr;
       });
       fileReplacements = count;
+    } else if (isAnchoredRegex) {
+      const outParts = [];
+      let count = 0;
+      let lineStart = 0;
+      const contentLen = oldContent.length;
+      const countRe = new RegExp(compiled.regex.source, compiled.regex.flags);
+      const replaceRe = new RegExp(compiled.regex.source, compiled.regex.flags);
+      while (lineStart <= contentLen) {
+        const nlIdx = oldContent.indexOf("\n", lineStart);
+        const hasNl = nlIdx !== -1;
+        const rawEnd = hasNl ? nlIdx : contentLen;
+        const hasCr = rawEnd > lineStart && oldContent.charCodeAt(rawEnd - 1) === 13;
+        const lineEnd = hasCr ? rawEnd - 1 : rawEnd;
+        const lineText = oldContent.slice(lineStart, lineEnd);
+        let lineCount = 0;
+        if (lineEnd > lineStart) {
+          countRe.lastIndex = 0;
+          let m;
+          while ((m = countRe.exec(lineText)) !== null) {
+            if (m[0].length === 0) {
+              const cp = lineText.codePointAt(countRe.lastIndex);
+              countRe.lastIndex += cp !== undefined && cp > 0xffff ? 2 : 1;
+              continue;
+            }
+            lineCount += 1;
+          }
+        }
+        if (lineCount > 0) {
+          count += lineCount;
+          replaceRe.lastIndex = 0;
+          outParts.push(lineText.replace(replaceRe, replacementStr));
+        } else {
+          outParts.push(lineText);
+        }
+        if (hasCr) outParts.push("\r");
+        if (hasNl) outParts.push("\n");
+        if (!hasNl) break;
+        lineStart = nlIdx + 1;
+      }
+      fileReplacements = count;
+      if (count > 0) {
+        newContent = outParts.join("");
+      }
     } else {
       const re = new RegExp(compiled.regex.source, compiled.regex.flags);
       let count = 0;

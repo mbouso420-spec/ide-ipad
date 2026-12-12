@@ -162,7 +162,7 @@ export function initLivePreviewModal({
   const replForm = document.getElementById("preview-repl-form");
   const replInput = document.getElementById("preview-repl-input");
   const iframeWrapper = document.getElementById("preview-iframe-wrapper");
-  const iframe = document.getElementById("preview-iframe");
+  let iframe = document.getElementById("preview-iframe");
   const cRunnerContainer = document.getElementById("preview-c-runner");
   const pageSelect = document.getElementById("preview-page-select");
   const backBtn = document.getElementById("btn-preview-back");
@@ -708,23 +708,33 @@ export function initLivePreviewModal({
     clearConsoleOutput();
   }, listenOpts);
 
-  iframe?.addEventListener("load", () => {
-    if (expectingControlledLoad) {
-      expectingControlledLoad = false;
-      expectingBlankUnload = false;
-      return;
-    }
-    if (expectingBlankUnload) {
-      expectingBlankUnload = false;
+  let iframeLoadController = null;
+
+  function bindIframeLoad(targetIframe) {
+    iframeLoadController?.abort();
+    iframeLoadController = typeof AbortController === "function" ? new AbortController() : null;
+    const loadOpts = iframeLoadController ? { signal: iframeLoadController.signal } : listenOpts;
+    targetIframe?.addEventListener?.("load", () => {
+      if (targetIframe !== iframe) return;
+      if (expectingControlledLoad) {
+        expectingControlledLoad = false;
+        expectingBlankUnload = false;
+        return;
+      }
+      if (expectingBlankUnload) {
+        expectingBlankUnload = false;
+        hasControlledSrcdoc = false;
+        currentBridgeNonce = "";
+        return;
+      }
+      // Navegación inesperada dentro del sandbox: invalidar confianza en el documento activo
       hasControlledSrcdoc = false;
       currentBridgeNonce = "";
-      return;
-    }
-    // Navegación inesperada dentro del sandbox: invalidar confianza en el documento activo
-    hasControlledSrcdoc = false;
-    currentBridgeNonce = "";
-    currentSandboxMode = "";
-  }, listenOpts);
+      currentSandboxMode = "";
+    }, loadOpts);
+  }
+
+  bindIframeLoad(iframe);
 
   const ALLOWED_PREVIEW_DOWNLOAD_MIMES = new Set([
     "text/csv;charset=utf-8",
@@ -1016,6 +1026,54 @@ export function initLivePreviewModal({
     scheduleConsoleScrollBottom();
   }
 
+  function resolvePreviewHeaderTitle(activeFile) {
+    if (!activeFile || !activeFile.path) return "Vista previa";
+    const ext = getFileExtension(activeFile.path);
+    if (HTML_EXTENSIONS.has(ext)) return "Vista previa de HTML";
+    if (JS_EXTENSIONS.has(ext)) return "Vista previa de JS";
+    if (CSS_EXTENSIONS.has(ext)) return "Vista previa de CSS";
+    if (PYTHON_EXTENSIONS.has(ext)) return "Vista previa de Python";
+    if (MARKDOWN_EXTENSIONS.has(ext)) return "Vista previa de Markdown";
+    if (SQL_EXTENSIONS.has(ext)) return "Vista previa de SQL (SQLite)";
+    if (TS_EXTENSIONS.has(ext)) {
+      if (tsRunOverride === "compiler") return "Compilador TypeScript";
+      return ext === "tsx" ? "Vista previa de TSX (Offline)" : "Vista previa de TypeScript (Offline)";
+    }
+    if (ext === "rs") return "Compilador Rust (rustc)";
+    if (ext === "go") return "Compilador Go (golang)";
+    if (JAVA_EXTENSIONS.has(ext)) return "Compilador Java (OpenJDK)";
+    if (CSHARP_EXTENSIONS.has(ext)) return "Compilador C# (.NET)";
+    if (ext === "h" || ext === "hpp") return ext === "h" ? "Cabecera C (.h)" : "Cabecera C++ (.hpp)";
+    if (C_EXTENSIONS.has(ext)) return "Compilador C (GCC)";
+    if (CPP_EXTENSIONS.has(ext)) return "Compilador C++ (G++)";
+    if (IMAGE_EXTENSIONS.has(ext)) return "Vista previa de Imagen";
+    return "Vista previa";
+  }
+
+  function primePreviewHeaderForOpen() {
+    const snap = typeof getWorkspaceSnapshot === "function" ? getWorkspaceSnapshot() : null;
+    const files = Array.isArray(snap?.files) ? snap.files : [];
+    const activeId = snap?.activeFileId || null;
+    const activeFile = activeId
+      ? files.find((f) => f && f.path && normalizePath(f.path) === normalizePath(activeId)) || null
+      : null;
+
+    if (titleEl) {
+      titleEl.textContent = resolvePreviewHeaderTitle(activeFile);
+    }
+    if (fileBadgeEl) {
+      const badge = activeFile?.path || "";
+      fileBadgeEl.textContent = badge;
+      fileBadgeEl.hidden = !badge;
+    }
+    if (unavailableBox) unavailableBox.hidden = true;
+    if (cRunnerContainer) cRunnerContainer.hidden = true;
+    if (consolePanel) consolePanel.hidden = true;
+    if (replForm) replForm.hidden = true;
+    if (jsModeBtn) jsModeBtn.hidden = true;
+    hideWebNavigationControls();
+  }
+
   async function openPreview() {
     if (!dialog || destroyed) return;
     const openSeq = ++renderSeq;
@@ -1035,6 +1093,7 @@ export function initLivePreviewModal({
     }
     await acornPromise;
     if (destroyed || openSeq !== renderSeq) return;
+    primePreviewHeaderForOpen();
     if (!dialog.open) {
       dialog.showModal();
     }
@@ -1082,6 +1141,7 @@ export function initLivePreviewModal({
     stopIframe({ resetSrcdoc: false });
     clearConsoleOutput();
     if (cRunnerContainer) cRunnerContainer.hidden = true;
+    const wasWrapperHidden = Boolean(iframeWrapper?.hidden);
     if (iframeWrapper) iframeWrapper.hidden = false;
     if (deviceSwitcher) deviceSwitcher.hidden = false;
 
@@ -1102,11 +1162,41 @@ export function initLivePreviewModal({
       const sandboxValue = Object.prototype.hasOwnProperty.call(PREVIEW_SANDBOX_BY_MODE, sandboxMode)
         ? PREVIEW_SANDBOX_BY_MODE[sandboxMode]
         : PREVIEW_SANDBOX_BY_MODE.web;
-      if (typeof iframe.setAttribute === "function") {
-        iframe.setAttribute("sandbox", sandboxValue);
+      const prevSandbox = typeof iframe.getAttribute === "function" ? iframe.getAttribute("sandbox") : null;
+      const wasIframeHidden = Boolean(iframe.hidden);
+      const sandboxChanged = prevSandbox !== sandboxValue;
+
+      if (
+        (wasWrapperHidden || wasIframeHidden || sandboxChanged) &&
+        typeof HTMLIFrameElement === "function" &&
+        iframe instanceof HTMLIFrameElement &&
+        iframe.parentNode &&
+        typeof document.createElement === "function"
+      ) {
+        const freshIframe = document.createElement("iframe");
+        freshIframe.id = iframe.id || "preview-iframe";
+        freshIframe.className = iframe.className || "preview-iframe device-desktop";
+        freshIframe.setAttribute("sandbox", sandboxValue);
+        freshIframe.setAttribute("referrerpolicy", iframe.getAttribute("referrerpolicy") || "no-referrer");
+        const allowAttr = iframe.getAttribute("allow");
+        if (allowAttr) freshIframe.setAttribute("allow", allowAttr);
+        freshIframe.title = iframe.title || "Vista previa web en vivo";
+        freshIframe.hidden = false;
+        iframeLoadController?.abort();
+        iframe.parentNode.replaceChild(freshIframe, iframe);
+        iframe = freshIframe;
+        bindIframeLoad(iframe);
+      } else {
+        if (typeof iframe.setAttribute === "function") {
+          iframe.setAttribute("sandbox", sandboxValue);
+        }
+        iframe.hidden = false;
+      }
+
+      if (typeof iframe.getBoundingClientRect === "function") {
+        iframe.getBoundingClientRect();
       }
       previewRunSeq += 1;
-      iframe.hidden = false;
       expectingControlledLoad = true;
       hasControlledSrcdoc = true;
       currentBridgeNonce = typeof bridgeNonce === "string" ? bridgeNonce : "";
@@ -1462,6 +1552,11 @@ export function initLivePreviewModal({
     if (SQL_EXTENSIONS.has(ext)) {
       ensureOriginPreconnect("https://cdn.jsdelivr.net");
       hideWebNavigationControls();
+      if (titleEl) titleEl.textContent = "Vista previa de SQL (SQLite)";
+      if (fileBadgeEl) {
+        fileBadgeEl.textContent = activeFile.path;
+        fileBadgeEl.hidden = false;
+      }
       const { buildSqlRunnerPreview, loadSqlQueryHistory } = await loadSqlRunner();
       if (isStale()) return;
       const renderNonce = String(generateBridgeNonce() || "");
@@ -1633,6 +1728,8 @@ export function initLivePreviewModal({
         clearConsoleOutput();
         cachedKnownSecrets = null;
       }
+      iframeLoadController?.abort();
+      iframeLoadController = null;
       controller?.abort();
     }
   };

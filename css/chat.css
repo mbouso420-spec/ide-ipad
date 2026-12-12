@@ -942,14 +942,14 @@ button.chat-tools-toggle-btn:focus-visible {
     font-size: var(--text-touch-input);
   }
 
-  .chat-mention-item {
-    min-height: 40px;
-  }
-
+  .chat-mention-item,
   .chat-thread-select,
   .chat-thread-rename-input,
-  .chat-thread-btn {
-    min-height: 38px;
+  .chat-thread-btn,
+  button.chat-action-chip,
+  button.chat-thinking-btn,
+  .storage-mode-btn {
+    min-height: 44px;
   }
 
   .chat-thread-rename-input {

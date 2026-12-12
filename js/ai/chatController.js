@@ -633,7 +633,7 @@ export function initChatController({
 
     const userText = conversation[lastUserIdx].content;
     conversation.splice(lastUserIdx);
-    await sendPrompt(userText, apiKey);
+    await sendPrompt(userText, apiKey, { forceFullRender: true });
   }, listenOpts);
 
   promptInput?.addEventListener("keydown", (event) => {
@@ -672,7 +672,7 @@ export function initChatController({
     await sendPrompt(userText, apiKey);
   }, listenOpts);
 
-  async function sendPrompt(userText, apiKey) {
+  async function sendPrompt(userText, apiKey, { forceFullRender = false } = {}) {
     if (destroyed) return;
     const key = conversationKey;
     const threadId = activeThreadId;
@@ -703,7 +703,7 @@ export function initChatController({
       !destroyed && conversationKey === key && activeThreadId === threadId && conversation === convo;
 
     messageView.setAutoScrollPinned(true);
-    if (!messageView.appendConversationTurnToDom(userText, convo.length - 1)) {
+    if (forceFullRender || !messageView.appendConversationTurnToDom(userText, convo.length - 1)) {
       messageView.renderConversation(convo, true);
     }
     messageView.scrollToBottom(true);

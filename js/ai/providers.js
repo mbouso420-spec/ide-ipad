@@ -354,7 +354,7 @@ export function saveApiKey(providerId, apiKey) {
   }
   const trimmed = raw.trim();
   liveSyncedByProvider.delete(providerId);
-  clearProviderQuotaStatus(providerId);
+  writeRawQuotaRecord(providerId, null);
   writeRawLocalUsageRecord(providerId, null);
   if (providerId !== "openrouter") {
     liveModelsByProvider.delete(providerId);
@@ -364,12 +364,11 @@ export function saveApiKey(providerId, apiKey) {
     const session = getStorageArea("sessionStorage");
     local?.removeItem(k);
     session?.removeItem(k);
-    if (!trimmed) {
-      notifyCredentialsUpdated();
-      return;
+    if (trimmed) {
+      const target = getKeyStorageMode() === "session" ? session : local;
+      target?.setItem(k, trimmed);
     }
-    const target = getKeyStorageMode() === "session" ? session : local;
-    target?.setItem(k, trimmed);
+    notifyQuotaUpdated(providerId);
     notifyCredentialsUpdated();
   } catch {
     // Entorno restringido
@@ -817,12 +816,6 @@ function writeRawQuotaRecord(providerId, record) {
   writeProviderScopedRecord(RATE_LIMIT_PREFIX, providerId, record);
 }
 
-function clearProviderQuotaStatus(providerId) {
-  if (!Object.hasOwn(AI_PROVIDERS, providerId)) return;
-  writeRawQuotaRecord(providerId, null);
-  notifyQuotaUpdated(providerId);
-}
-
 function extractRetryDelayMsFromError(extraOptions, nowMs) {
   if (!extraOptions || typeof extraOptions !== "object") return 0;
   const body = extraOptions.errorBody;
@@ -919,8 +912,11 @@ export function recordProviderRateLimitFromResponse(
 
   const resetTokMs = parseRateLimitResetDurationMs(
     readHeaderSafe(headers, "x-ratelimit-reset-tokens") ??
-      readHeaderSafe(headers, "x-ratelimit-reset-tokens-minute") ??
-      readHeaderSafe(headers, "x-ratelimit-reset-tokens-month"),
+      (usedMonthlyTok
+        ? readHeaderSafe(headers, "x-ratelimit-reset-tokens-month") ??
+          readHeaderSafe(headers, "x-ratelimit-reset-tokens-minute")
+        : readHeaderSafe(headers, "x-ratelimit-reset-tokens-minute") ??
+          readHeaderSafe(headers, "x-ratelimit-reset-tokens-month")),
     safeNow
   );
 
@@ -1751,6 +1747,11 @@ async function fetchModelsJson(url, fetchInit, signal, onNotOk) {
       throw new Error(`HTTP ${res.status}`);
     }
     return await res.json();
+  } catch (err) {
+    if (!signal?.aborted && connect.signal.reason?.name === "TimeoutError") {
+      throw connect.signal.reason;
+    }
+    throw err;
   } finally {
     connect.cleanup();
   }
@@ -2401,6 +2402,11 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
         body: JSON.stringify(bodyPayload),
         signal: connect.signal
       });
+    } catch (fetchErr) {
+      if (!signal?.aborted && connect.signal.reason?.name === "TimeoutError") {
+        throw connect.signal.reason;
+      }
+      throw fetchErr;
     } finally {
       connect.clearTimer();
     }
@@ -2518,6 +2524,11 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
         }),
         signal: connect.signal
       });
+    } catch (fetchErr) {
+      if (!signal?.aborted && connect.signal.reason?.name === "TimeoutError") {
+        throw connect.signal.reason;
+      }
+      throw fetchErr;
     } finally {
       connect.clearTimer();
     }

@@ -1835,6 +1835,12 @@
 }
 
 @media (pointer: coarse) {
+  .tree-node-btn,
+  .tree-context-item,
+  .quick-open-item {
+    min-height: 44px;
+  }
+
   .tree-node-actions {
     gap: var(--space-2xs);
   }

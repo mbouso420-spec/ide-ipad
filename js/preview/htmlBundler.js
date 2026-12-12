@@ -624,11 +624,13 @@ export function bundleHtmlWithFolderAssets(
 
   const scopeDir = getParentFolder(entryPath);
   let assetBaseDir = scopeDir;
-  const baseTagMatch = maskedHtml.match(/<base\b([^>]*)>/i);
-  if (baseTagMatch) {
-    const rawBaseHref = readHtmlAttr(baseTagMatch[1], "href");
+  const baseOpenIdx = maskedHtml.search(/<base(?=[\s/>])/i);
+  if (baseOpenIdx !== -1) {
+    const baseTagEnd = scanScriptOpenTagEnd(maskedHtml, baseOpenIdx + 5);
+    const rawBaseTag = baseTagEnd !== -1 ? maskedHtml.slice(baseOpenIdx, baseTagEnd + 1) : "";
+    const rawBaseHref = rawBaseTag ? readOpenTagAttr(rawBaseTag, "href") : null;
     if (rawBaseHref != null) {
-      const trimmedBase = rawBaseHref.trim();
+      const trimmedBase = decodeHtmlEntities(rawBaseHref).trim();
       if (trimmedBase && !/^(?:https?:)?\/\//i.test(trimmedBase)) {
         const cleanBase = trimmedBase.split("?")[0].split("#")[0];
         const candDir = cleanBase === "/"

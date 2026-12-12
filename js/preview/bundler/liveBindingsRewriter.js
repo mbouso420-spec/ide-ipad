@@ -6,7 +6,8 @@ import { tokenizeJsWithOffsets } from "../tsTranspiler.js";
 import {
   skipTrivia,
   prevSigIndex as prevNonTriviaIndex,
-  findMatchingDelimiter as findMatchingBrace
+  findMatchingDelimiter as findMatchingBrace,
+  OBJECT_LITERAL_BEFORE_PUNCT as LIVE_OBJ_BEFORE_PUNCT
 } from "../jsTokenUtils.js";
 import {
   STMT_POP_KEYWORDS,
@@ -46,36 +47,6 @@ const LIVE_NON_DECL_PREV = new Set([
   "void",
   "delete",
   "new"
-]);
-
-const LIVE_OBJ_BEFORE_PUNCT = new Set([
-  "=",
-  "(",
-  "[",
-  ",",
-  ":",
-  ";",
-  "?",
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-  "<",
-  ">",
-  "!",
-  "&&",
-  "||",
-  "??",
-  "...",
-  "+=",
-  "-=",
-  "*=",
-  "/=",
-  "%=",
-  "&&=",
-  "||=",
-  "??="
 ]);
 
 const LIVE_OBJ_BEFORE_KEYWORD = new Set([
@@ -128,7 +99,6 @@ function collectParamNamesAndNonRefs(tokens, openParenIdx, closeParenIdx, nonRef
 
 function collectVarDeclaratorsInfo(tokens, startIdx, namesOut, nonRefOut) {
   let cur = startIdx;
-  let prevSig = startIdx > 0 ? prevNonTriviaIndex(tokens, startIdx) : -1;
   while (cur < tokens.length) {
     cur = skipTrivia(tokens, cur);
     if (cur >= tokens.length) break;
@@ -141,7 +111,7 @@ function collectVarDeclaratorsInfo(tokens, startIdx, namesOut, nonRefOut) {
       let b = 0;
       let p = 0;
       let br = 0;
-      prevSig = cur - 1;
+      let prevSig = cur - 1;
       while (cur < tokens.length) {
         const it = tokens[cur];
         if (it.type === "ws" || it.type === "comment") {
@@ -1013,7 +983,8 @@ export function rewriteEsModuleToRegistry(jsCode, resolveDep, options = {}) {
         paren < top.paren ||
         bracket < top.bracket ||
         (sameDepth && t.type === "punct" && (t.value === "," || t.value === ";")) ||
-        (sameDepth && t.type === "ident" && STMT_POP_KEYWORDS.has(t.value))
+        (sameDepth && t.type === "ident" && STMT_POP_KEYWORDS.has(t.value)) ||
+        (sameDepth && prevSig >= 0 && isAsiBoundary(tokens, prevSig, i))
       ) {
         conciseArrowStack.pop();
       } else {

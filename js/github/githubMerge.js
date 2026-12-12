@@ -212,6 +212,36 @@ export function classifyRemotePullChanges({
     }
   }
 
+  // También adjuntar rutas colisionantes en conflictos ya existentes (p. ej. archivo borrado localmente y reemplazado por carpeta)
+  // para que elegir "take-remote" elimine primero las rutas incompatibles antes de escribir.
+  for (const conflictObj of conflictsByPath.values()) {
+    if (conflictObj.remoteStatus === "removed" || conflictObj.collidingPaths) continue;
+    const cPath = conflictObj.path;
+    const cPrefix = `${cPath}/`;
+    const collidingChildren = [];
+    for (const localPath of activeLocalPaths) {
+      if (localPath.startsWith(cPrefix)) {
+        collidingChildren.push(localPath);
+      }
+    }
+    if (collidingChildren.length > 0) {
+      conflictObj.collidingPaths = collidingChildren.sort();
+      continue;
+    }
+    const parts = cPath.split("/");
+    let ancestor = "";
+    const collidingAncestors = [];
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      ancestor = ancestor ? `${ancestor}/${parts[i]}` : parts[i];
+      if (activeLocalPaths.has(ancestor)) {
+        collidingAncestors.push(ancestor);
+      }
+    }
+    if (collidingAncestors.length > 0) {
+      conflictObj.collidingPaths = collidingAncestors;
+    }
+  }
+
   const safeUpdates = Array.from(safeUpdatesMap.values());
   const safeDeletions = Array.from(safeDeletionsMap.values());
   const conflicts = Array.from(conflictsByPath.values());
@@ -400,4 +430,39 @@ export async function buildRemotePullPlan({
     deletions: Array.from(new Set(deletions)),
     keepLocalRebases
   };
+}
+
+/**
+ * Detecta bloques completos de marcadores de conflicto Git (`<<<<<<<` / `=======` / `>>>>>>>`)
+ * en archivos de texto salientes para evitar subir resoluciones de merge incompletas por accidente.
+ * Requiere los tres marcadores en orden para evitar falsos positivos con encabezados Setext (`=======`) en Markdown.
+ *
+ * @param {Array<{ path?: string, content?: string, status?: string, deleted?: boolean, isBinary?: boolean, isFolder?: boolean }>} entries
+ * @returns {Array<{ path: string, line: number }>}
+ */
+export function scanEntriesForConflictMarkers(entries = []) {
+  const findings = [];
+  for (const entry of entries || []) {
+    if (!entry || entry.isFolder || entry.isBinary || entry.deleted || entry.status === "deleted") {
+      continue;
+    }
+    const text = typeof entry.content === "string" ? entry.content : "";
+    if (!text || !text.includes("<<<<<<<")) continue;
+    const lines = text.split(/\r?\n/);
+    let startLine = 0;
+    let sawSeparator = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (/^<{7}(?:\s|$)/.test(line)) {
+        startLine = i + 1;
+        sawSeparator = false;
+      } else if (startLine > 0 && /^={7}\s*$/.test(line)) {
+        sawSeparator = true;
+      } else if (startLine > 0 && sawSeparator && /^>{7}(?:\s|$)/.test(line)) {
+        findings.push({ path: String(entry.path || "(archivo)"), line: startLine });
+        break;
+      }
+    }
+  }
+  return findings;
 }

@@ -10,7 +10,8 @@ import {
   getParentFolder,
   isIgnoredPreviewPath,
   resolveRelativePath,
-  escapeRegExp
+  escapeRegExp,
+  normalizeNfc
 } from "../previewUtils.js";
 
 export function getSavedPreviewHtml(projectId) {
@@ -106,8 +107,8 @@ export function findTargetHtmlFile(allFiles, currentPreviewPath, requestedHref) 
     const normTarget = normalizePath(targetPath);
     const exact = htmlFiles.find((f) => normalizePath(f.path) === normTarget);
     if (exact) return exact;
-    const lowerTarget = normTarget.toLowerCase();
-    return htmlFiles.find((f) => normalizePath(f.path).toLowerCase() === lowerTarget) || null;
+    const lowerTarget = normalizeNfc(normTarget).toLowerCase();
+    return htmlFiles.find((f) => normalizeNfc(normalizePath(f.path)).toLowerCase() === lowerTarget) || null;
   };
 
   const currentFolder = currentPreviewPath ? getParentFolder(currentPreviewPath) : "";
@@ -146,14 +147,15 @@ export function findTargetHtmlFile(allFiles, currentPreviewPath, requestedHref) 
   }
 
   const targetBase = rootClean.split("/").pop();
+  const targetBaseLower = normalizeNfc(targetBase || "").toLowerCase();
   const match5 = htmlFiles.find(
-    (f) => (f.shortName || f.path.split("/").pop()).toLowerCase() === targetBase.toLowerCase()
+    (f) => normalizeNfc(f.shortName || f.path.split("/").pop()).toLowerCase() === targetBaseLower
   );
   if (match5) return match5;
 
   if (targetBase && !targetBase.includes(".")) {
     const match6 = htmlFiles.find(
-      (f) => (f.shortName || f.path.split("/").pop()).toLowerCase() === `${targetBase.toLowerCase()}.html`
+      (f) => normalizeNfc(f.shortName || f.path.split("/").pop()).toLowerCase() === `${targetBaseLower}.html`
     );
     if (match6) return match6;
   }

@@ -526,7 +526,7 @@ describe("Studio IDE v1.3.0 — Suite Integral de Features, Refactorización y S
         }
         if (tpl.id === "c") {
           const cEntry = entries.find((e) => e.path === "main.c");
-          assert.ok(cEntry.content.includes('\\\"dev\\\"'), "C string literal debe escapar comillas");
+          assert.ok(cEntry.content.includes('\\"dev\\"'), "C string literal debe escapar comillas");
         }
       }
     });

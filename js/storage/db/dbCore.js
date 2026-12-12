@@ -171,7 +171,9 @@ export function validateUserPath(rawPath) {
  */
 export function sanitizeRemoteRepoPath(rawPath) {
   if (typeof rawPath !== "string") return "";
-  const raw = rawPath.replace(/\\/g, "/").trim().replace(/^\/+/, "");
+  const trimmed = rawPath.trim();
+  if (!trimmed || /[/\\]{2,}/.test(trimmed)) return "";
+  const raw = trimmed.replace(/\\/g, "/").replace(/^\//, "");
   if (
     !raw ||
     raw.includes("::") ||
@@ -219,7 +221,13 @@ function openDb() {
       dbPromise = null;
       return reject(new Error("IndexedDB no está disponible en este entorno."));
     }
-    const req = idb.open(DB_NAME, DB_VERSION);
+    let req;
+    try {
+      req = idb.open(DB_NAME, DB_VERSION);
+    } catch (err) {
+      dbPromise = null;
+      return reject(err);
+    }
 
     req.onupgradeneeded = () => {
       const db = req.result;

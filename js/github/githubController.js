@@ -37,7 +37,11 @@ import {
   normalizePath,
   upsertEntry
 } from "../storage/workspaceDb.js";
-import { classifyRemotePullChanges, buildRemotePullPlan } from "./githubMerge.js";
+import {
+  classifyRemotePullChanges,
+  buildRemotePullPlan,
+  scanEntriesForConflictMarkers
+} from "./githubMerge.js";
 import { initGithubHistoryPanel } from "./githubHistoryPanel.js";
 import { initGithubLocalBackupPanel, setGithubStatus as setStatus } from "./githubLocalBackupPanel.js";
 import { syncCredentialsBackup } from "../ai/providers.js";
@@ -418,8 +422,19 @@ export function initGithubController({
 
   async function syncRemoteBranchSnapshot({ token, owner, repo, branch, offlineCached }) {
     if (offlineCached) {
-      const { commitSha, files, isTruncated } = await downloadRepoFiles({ token, owner, repo, branch });
-      const updated = await hydrateGithubProject({ owner, repo, branch, commitSha, files });
+      const { commitSha, branch: resolvedBranch, files, isTruncated } = await downloadRepoFiles({
+        token,
+        owner,
+        repo,
+        branch
+      });
+      const updated = await hydrateGithubProject({
+        owner,
+        repo,
+        branch: resolvedBranch || branch,
+        commitSha,
+        files
+      });
       return { updated, wasTruncated: Boolean(isTruncated) };
     }
     const index = await fetchRepoTreeIndex({ token, owner, repo, branch });
@@ -736,7 +751,7 @@ export function initGithubController({
   cloneBtn?.addEventListener("click", () => {
     void handleOpenOrClone("clone", cloneBtn, "No se pudo descargar el repositorio.", async ({ token, owner, repo, branch }) => {
       setStatus(cloneStatusEl, `Conectando con ${owner}/${repo} (${branch})…`, "neutral");
-      const { commitSha, files, isTruncated } = await downloadRepoFiles({
+      const { commitSha, branch: resolvedBranch, files, isTruncated } = await downloadRepoFiles({
         token,
         owner,
         repo,
@@ -749,7 +764,7 @@ export function initGithubController({
       const project = await hydrateGithubProject({
         owner,
         repo,
-        branch,
+        branch: resolvedBranch || branch,
         commitSha,
         files
       });
@@ -866,6 +881,32 @@ export function initGithubController({
       if (changes.length === 0) {
         setStatus(pushStatusEl, "Seleccioná al menos un archivo para incluir en el commit.", "error");
         return;
+      }
+
+      const conflictFindings = scanEntriesForConflictMarkers(changes);
+      if (conflictFindings.length > 0) {
+        const preview = conflictFindings
+          .slice(0, 3)
+          .map((f) => `${f.path}:${f.line}`)
+          .join(", ");
+        const extra = conflictFindings.length > 3 ? ` y ${conflictFindings.length - 3} más` : "";
+        const proceed =
+          typeof onRequestConfirm === "function"
+            ? await onRequestConfirm({
+                title: "Marcadores de conflicto detectados",
+                message: `Se detectaron marcadores de conflicto Git sin resolver (<<<<<<< / ======= / >>>>>>>) en ${preview}${extra}. ¿Querés subir estos archivos de todas formas?`,
+                confirmText: "Subir igual",
+                danger: true
+              })
+            : false;
+        if (!proceed) {
+          setStatus(
+            pushStatusEl,
+            `Push detenido: resolvé los marcadores de conflicto en ${preview}${extra} antes de subir.`,
+            "error"
+          );
+          return;
+        }
       }
 
       setStatus(pushStatusEl, `Enviando commit con ${changes.length} archivo(s) a ${project.github.branch}…`, "neutral");
@@ -1066,7 +1107,9 @@ export function initGithubController({
     const token = getGithubToken();
     try {
       const allEntries = await getProjectEntries(projectId);
-      const localFile = allEntries.find((f) => f.path === file.path);
+      if (destroyed || activeConflict !== conflictSnapshot) return;
+      const targetNorm = normalizePath(file.path);
+      const localFile = allEntries.find((f) => !f.isFolder && normalizePath(f.path) === targetNorm);
       let remoteContent = "";
       if (file.blobSha) {
         try {
@@ -1082,6 +1125,7 @@ export function initGithubController({
           remoteContent = "(No se pudo descargar el archivo remoto)";
         }
       }
+      if (destroyed || activeConflict !== conflictSnapshot) return;
       let localContent = "(Archivo no existe localmente)";
       if (localFile) {
         if (localFile.isBinary) {
@@ -1103,6 +1147,7 @@ export function initGithubController({
           }
         }
       }
+      if (destroyed || activeConflict !== conflictSnapshot) return;
       onOpenDiff?.({
         title: `Remoto (${file.path}) vs Local`,
         oldCode: remoteContent,
@@ -1149,16 +1194,18 @@ export function initGithubController({
       setStatus(pushStatusEl, "Conectá tu Personal Access Token arriba para comparar cambios.", "error");
       return;
     }
+    const conflictSnapshot = activeConflict;
     if (conflictApplyBtn) conflictApplyBtn.hidden = true;
     conflictViewBtn.disabled = true;
     try {
       const diffFiles = await compareRemoteCommits({
         token,
-        owner: activeConflict.project.github.owner,
-        repo: activeConflict.project.github.repo,
-        base: activeConflict.expectedSha,
-        head: activeConflict.remoteSha
+        owner: conflictSnapshot.project.github.owner,
+        repo: conflictSnapshot.project.github.repo,
+        base: conflictSnapshot.expectedSha,
+        head: conflictSnapshot.remoteSha
       });
+      if (destroyed || activeConflict !== conflictSnapshot) return;
       conflictList.innerHTML = "";
       conflictList.hidden = false;
       if (diffFiles.length === 0) {
@@ -1274,21 +1321,24 @@ export function initGithubController({
       setStatus(pushStatusEl, "Conectá tu Personal Access Token arriba para analizar la integración.", "error");
       return;
     }
+    const conflictSnapshot = activeConflict;
     conflictMergeBtn.disabled = true;
     setStatus(pushStatusEl, "Analizando diferencias remotas frente a tus cambios locales…", "neutral");
     try {
       await onFlushPendingSaves?.();
+      if (destroyed || activeConflict !== conflictSnapshot) return;
       const [diffFiles, localEntries, localPendingChanges] = await Promise.all([
         compareRemoteCommits({
           token,
-          owner: activeConflict.project.github.owner,
-          repo: activeConflict.project.github.repo,
-          base: activeConflict.expectedSha,
-          head: activeConflict.remoteSha
+          owner: conflictSnapshot.project.github.owner,
+          repo: conflictSnapshot.project.github.repo,
+          base: conflictSnapshot.expectedSha,
+          head: conflictSnapshot.remoteSha
         }),
-        getProjectEntries(activeConflict.project.id),
-        getPendingGithubChanges(activeConflict.project.id)
+        getProjectEntries(conflictSnapshot.project.id),
+        getPendingGithubChanges(conflictSnapshot.project.id)
       ]);
+      if (destroyed || activeConflict !== conflictSnapshot) return;
       if (diffFiles?.compareMeta?.truncated || diffFiles?.compareMeta?.status === "diverged") {
         setStatus(
           pushStatusEl,
@@ -1565,7 +1615,7 @@ export function initGithubController({
 
       const { owner, repo } = project.github;
       setStatus(pushStatusEl, `Cambiando y sincronizando rama "${chosen}" desde GitHub…`, "neutral");
-      const { updated } = await syncRemoteBranchSnapshot({
+      const { updated, wasTruncated } = await syncRemoteBranchSnapshot({
         token,
         owner,
         repo,
@@ -1577,7 +1627,15 @@ export function initGithubController({
       isSwitchingBranch = false;
       await onProjectClonedOrSynced?.(updated.id);
       await refreshSyncPanel();
-      setStatus(pushStatusEl, `Rama activa cambiada a "${chosen}".`, "ok");
+      if (wasTruncated) {
+        setStatus(
+          pushStatusEl,
+          `Rama "${chosen}" cargada, pero el árbol remoto fue truncado por GitHub (>100.000 entradas).`,
+          "error"
+        );
+      } else {
+        setStatus(pushStatusEl, `Rama activa cambiada a "${chosen}".`, "ok");
+      }
     } catch (error) {
       syncBranchSelect.value = prevBranch;
       setStatus(pushStatusEl, formatSafeErrorMessage(error, [token], "No se pudo cambiar de rama."), "error");
@@ -1768,13 +1826,19 @@ export function initGithubController({
     const openChangesDiff = (initialIndex = 0) => {
       const diffItems = changes.map((item) => {
         const meta = statusMap[item.status] || statusMap.modified;
+        const binSizeHint =
+          item.isBinary && typeof item.base64 === "string"
+            ? ` (${item.base64.length} caracteres Base64)`
+            : "";
         return {
           path: item.path,
           badge: meta.label,
-          oldCode: item.isBinary ? `[Archivo binario]` : (item.baseContent || ""),
+          oldCode: item.isBinary
+            ? (item.status === "added" ? "" : "[Archivo binario anterior]")
+            : (item.baseContent || ""),
           newCode: item.status === "deleted"
             ? ""
-            : (item.isBinary ? `[Archivo binario]` : (item.content || ""))
+            : (item.isBinary ? `[Archivo binario actual${binSizeHint}]` : (item.content || ""))
         };
       });
       if (typeof onOpenMultiDiff === "function" && diffItems.length > 0) {

@@ -239,7 +239,7 @@ function upsertMissingCachedGithubEntry(projectId, cleanPath, contentOrBlob, blo
 }
 
 export async function cacheSingleGithubFileContent(projectId, path, contentOrBlob, blobSha = null) {
-  const cleanPath = normalizePath(path);
+  const cleanPath = sanitizeRemoteRepoPath(path);
   if (!cleanPath) return null;
   const key = makeFileKey(projectId, cleanPath);
 
@@ -312,7 +312,7 @@ export async function cacheBatchGithubFileContents(projectId, items) {
         projReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error verificando proyecto en batch de caché."));
 
         items.forEach((item, idx) => {
-          const cleanPath = normalizePath(item?.path);
+          const cleanPath = sanitizeRemoteRepoPath(item?.path);
           if (!cleanPath) return;
           const key = makeFileKey(projectId, cleanPath);
           const contentOrBlob = item?.payload;
@@ -687,7 +687,9 @@ export async function applyRemotePullPlan(
   { newCommitSha, updates = [], deletions = [], keepLocalRebases = [] }
 ) {
   let updatedProject = null;
+  let updatesCount = 0;
   let deletionsCount = 0;
+  let keptLocalCount = 0;
   let txErr = null;
 
   await openDbTransaction(
@@ -711,7 +713,7 @@ export async function applyRemotePullPlan(
           filesReq.onsuccess = () => {
             const allRaw = Array.isArray(filesReq.result) ? filesReq.result : [];
             const rawByPath = new Map(allRaw.map((entry) => [entry.path, entry]));
-            const deletedSet = new Set(deletions.map((p) => normalizePath(p)).filter(Boolean));
+            const deletedSet = new Set(deletions.map((p) => sanitizeRemoteRepoPath(p)).filter(Boolean));
             const now = Date.now();
             const recordsToPut = new Map();
             const keysToDelete = new Set();
@@ -748,8 +750,9 @@ export async function applyRemotePullPlan(
             }
 
             for (const upd of updates) {
-              const cleanPath = normalizePath(upd?.path);
+              const cleanPath = sanitizeRemoteRepoPath(upd?.path);
               if (!cleanPath) continue;
+              updatesCount += 1;
               deletedSet.delete(cleanPath);
               keysToDelete.delete(makeFileKey(projectId, cleanPath));
               if (!ensureFolderParents(cleanPath)) return;
@@ -812,8 +815,9 @@ export async function applyRemotePullPlan(
             }
 
             for (const rebase of keepLocalRebases) {
-              const cleanPath = normalizePath(rebase?.path);
+              const cleanPath = sanitizeRemoteRepoPath(rebase?.path);
               if (!cleanPath) continue;
+              keptLocalCount += 1;
               const existing = rawByPath.get(cleanPath);
               if (!existing || existing.isFolder) continue;
 
@@ -897,9 +901,9 @@ export async function applyRemotePullPlan(
 
   return {
     project: updatedProject,
-    updatesCount: updates.length,
+    updatesCount,
     deletionsCount,
-    keptLocalCount: keepLocalRebases.length
+    keptLocalCount
   };
 }
 

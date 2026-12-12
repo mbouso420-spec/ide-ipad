@@ -394,7 +394,7 @@ function formatBraceCode(code, lang, indentSize) {
           continue;
         }
       }
-      if (isCSharp && ch === '"' && next === '"' && rawLine[i + 2] === '"') {
+      if ((isCSharp || lang === "java") && ch === '"' && next === '"' && rawLine[i + 2] === '"') {
         let k = i;
         while (rawLine[k] === '"') k += 1;
         cSharpRawDelim = '"'.repeat(k - i);
@@ -402,8 +402,9 @@ function formatBraceCode(code, lang, indentSize) {
         prevWord = "";
         continue;
       }
-      if (isCSharp && ch === "@" && next === '"') {
-        let j = i + 2;
+      if (isCSharp && ch === "@" && (next === '"' || (next === "$" && rawLine[i + 2] === '"'))) {
+        const quoteStart = next === "$" ? i + 2 : i + 1;
+        let j = quoteStart + 1;
         let closedVerbatim = false;
         while (j < rawLine.length) {
           if (rawLine[j] === '"') {
@@ -423,7 +424,7 @@ function formatBraceCode(code, lang, indentSize) {
           continue;
         }
         inCSharpVerbatim = true;
-        i += 1;
+        i = quoteStart;
         prevWord = "";
         continue;
       }

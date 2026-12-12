@@ -125,7 +125,8 @@ export function createErrorMarkersController({
 
     return {
       marker,
-      isFirstForFile: existing.length === 1 && !isDuplicate
+      isFirstForFile: existing.length === 1 && !isDuplicate,
+      isDuplicate
     };
   }
 

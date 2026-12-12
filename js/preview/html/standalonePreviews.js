@@ -21,7 +21,7 @@ import {
   formatVirtualModuleExecution
 } from "../moduleBundler.js";
 import { buildWorkspaceAssetMap, createProjectAssetHelpers } from "./assetResolver.js";
-import { buildConsoleBridgeScript } from "./consoleBridge.js";
+import { buildConsoleBridgeScript, rewriteProgrammaticNavigation } from "./consoleBridge.js";
 
 export function buildStandaloneTsPreview(tsFile, transformJs = (code) => code, options = {}) {
   const exactMap = options?.prebuiltExactMap || buildExactModuleMap(options?.assetMap || options?.companionFiles || null);
@@ -48,7 +48,8 @@ export function buildStandaloneTsPreview(tsFile, transformJs = (code) => code, o
 }
 
 export function buildStandaloneJsPreview(jsFile, transformJs = (code) => code, options = {}) {
-  const safeTransformJs = typeof transformJs === "function" ? transformJs : (code) => code;
+  const baseTransformJs = typeof transformJs === "function" ? transformJs : (code) => code;
+  const safeTransformJs = (code, isModule) => baseTransformJs(rewriteProgrammaticNavigation(code), isModule);
   const bridge = buildConsoleBridgeScript(true, { bridgeNonce: options?.bridgeNonce || "" });
   const exactMap = options?.prebuiltExactMap || buildExactModuleMap(options?.assetMap || options?.companionFiles || null);
   const allowParentTraversal = options?.allowParentTraversal !== false;

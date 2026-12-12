@@ -2,7 +2,11 @@
  * Eliminación de anotaciones de tipos TypeScript, genéricos, interfaces, declaraciones y compilación de enums.
  */
 
-import { nextSigIndex, prevSigIndex } from "../jsTokenUtils.js";
+import {
+  nextSigIndex,
+  prevSigIndex,
+  OBJECT_LITERAL_BEFORE_PUNCT as OBJ_BEFORE_PUNCT
+} from "../jsTokenUtils.js";
 import {
   EXPR_BEFORE_REGEX_KEYWORDS,
   EXPR_START_KEYWORDS,
@@ -544,35 +548,6 @@ function looksLikeCallGeneric(tokens, ltIdx) {
   );
 }
 
-const OBJ_BEFORE_PUNCT = new Set([
-  "=",
-  "(",
-  "[",
-  ",",
-  ":",
-  ";",
-  "?",
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-  "<",
-  ">",
-  "!",
-  "&&",
-  "||",
-  "??",
-  "...",
-  "+=",
-  "-=",
-  "*=",
-  "/=",
-  "%=",
-  "&&=",
-  "||=",
-  "??="
-]);
 const TOP_TYPE_STOP = new Set(["=", ";", ",", "in", "of", ")", "}"]);
 const PARAM_TYPE_STOP = new Set([",", ")", "="]);
 const RET_TYPE_STOP = new Set(["{", "=>", ";", ",", ")"]);

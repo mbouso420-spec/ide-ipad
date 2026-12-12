@@ -25,6 +25,7 @@ const LIVE_LINT_EXTENSIONS = new Set([
   "js",
   "mjs",
   "cjs",
+  "jsx",
   "ts",
   "tsx",
   "json",
@@ -1119,15 +1120,15 @@ export function lintCss(code, { filePath = "", projectPaths = null } = {}) {
 export async function lintTypeScript(code, ext = "ts", { parseFn = null } = {}) {
   const src = String(code ?? "");
   if (!src.trim()) return [];
-  const isTsx = ext === "tsx";
-  const tag = isTsx ? "[TSX]" : "[TS]";
+  const isJsx = ext === "tsx" || ext === "jsx";
+  const tag = ext === "jsx" ? "[JSX]" : ext === "tsx" ? "[TSX]" : "[TS]";
   const maxLines = src.split("\n").length;
 
   let transpiledCode;
   try {
     const res = transpileTypeScriptAndJsx(src, {
-      jsx: isTsx,
-      fileName: isTsx ? "document.tsx" : "document.ts"
+      jsx: isJsx,
+      fileName: `document.${ext || "ts"}`
     });
     transpiledCode = res.code;
     if (res.usedJsx && transpiledCode.startsWith(JSX_RUNTIME_HELPER)) {
@@ -1176,7 +1177,7 @@ export async function lintDocument(filePath, content, { parseJsFn = null, projec
   if (ext === "css") {
     return lintCss(content, { filePath, projectPaths });
   }
-  if (ext === "ts" || ext === "tsx") {
+  if (ext === "ts" || ext === "tsx" || ext === "jsx") {
     return lintTypeScript(content, ext, { parseFn: parseJsFn });
   }
   return lintJavaScript(content, ext, { parseFn: parseJsFn });
