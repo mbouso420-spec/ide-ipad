@@ -4,7 +4,61 @@ export { THEME_STORAGE_KEY };
 
 const SW_UPDATE_THROTTLE_MS = 60_000;
 let activeShowUpdateBanner = null;
+let activeApplyUpdate = null;
 let activeSwRegistration = null;
+let activeWaitingWorkerRef = null;
+const updateAvailableListeners = new Set();
+
+function notifyUpdateAvailableListeners() {
+  for (const listener of Array.from(updateAvailableListeners)) {
+    try {
+      listener();
+    } catch {
+      // No interrumpir otros suscriptores si uno falla
+    }
+  }
+}
+
+/**
+ * Suscribe un callback a la disponibilidad de una nueva versión PWA en espera.
+ * @param {() => void} listener
+ * @returns {() => void} Función para cancelar la suscripción.
+ */
+export function onPwaUpdateAvailable(listener) {
+  if (typeof listener !== "function") return () => {};
+  updateAvailableListeners.add(listener);
+  return () => {
+    updateAvailableListeners.delete(listener);
+  };
+}
+
+/**
+ * Indica si existe un Service Worker en espera listo para activarse.
+ * @returns {boolean}
+ */
+export function hasPendingPwaUpdate() {
+  return Boolean(activeSwRegistration?.waiting || activeWaitingWorkerRef);
+}
+
+/**
+ * Solicita al Service Worker en espera que tome el control (SKIP_WAITING) para recargar la app.
+ * @returns {boolean}
+ */
+export function applyPendingPwaUpdate() {
+  if (typeof activeApplyUpdate === "function") {
+    return activeApplyUpdate();
+  }
+  const waiting = activeSwRegistration?.waiting || activeWaitingWorkerRef;
+  if (!waiting || typeof waiting.postMessage !== "function") {
+    return false;
+  }
+  try {
+    waiting.postMessage({ type: "SKIP_WAITING" });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Emite el evento de guardado previo y recarga la aplicación (útil en modo PWA de pantalla de inicio en iPad).
@@ -42,15 +96,23 @@ export async function checkForPwaUpdate() {
       return { status: "unsupported", message: "No hay Service Worker activo en esta sesión." };
     }
     if (reg.waiting) {
+      activeWaitingWorkerRef = reg.waiting;
       activeShowUpdateBanner?.(reg.waiting);
-      return { status: "update-available", message: "Nueva versión lista: tocá Actualizar en el aviso inferior." };
+      return {
+        status: "update-available",
+        message: "Nueva versión lista: tocá «Aplicar actualización ahora» o «Actualizar» en el aviso inferior."
+      };
     }
     if (typeof reg.update === "function") {
       await reg.update();
     }
     if (reg.waiting) {
+      activeWaitingWorkerRef = reg.waiting;
       activeShowUpdateBanner?.(reg.waiting);
-      return { status: "update-available", message: "Nueva versión lista: tocá Actualizar en el aviso inferior." };
+      return {
+        status: "update-available",
+        message: "Nueva versión lista: tocá «Aplicar actualización ahora» o «Actualizar» en el aviso inferior."
+      };
     }
     if (reg.installing) {
       return { status: "downloading", message: "Descargando nueva versión… aparecerá el aviso en unos segundos." };
@@ -169,6 +231,9 @@ export function registerPwaServiceWorker() {
 
   if (window.location?.protocol === "https:" || (isLocalDev && allowLocalSw)) {
     const startRegistration = () => {
+      activeSwRegistration = null;
+      activeWaitingWorkerRef = null;
+      activeApplyUpdate = null;
       const swContainer = navigator.serviceWorker;
       if (!swContainer || typeof swContainer.register !== "function") return;
 
@@ -176,10 +241,30 @@ export function registerPwaServiceWorker() {
       let swReloading = false;
       let updateRequested = false;
       let activeWaitingWorker = null;
+      let activeUpdateBtn = null;
+
+      const triggerWaitingActivation = () => {
+        const target = activeWaitingWorker || activeSwRegistration?.waiting || activeWaitingWorkerRef;
+        if (!target || updateRequested) return false;
+        updateRequested = true;
+        if (activeUpdateBtn) {
+          activeUpdateBtn.disabled = true;
+        }
+        try {
+          target.postMessage?.({ type: "SKIP_WAITING" });
+          return true;
+        } catch {
+          // Ignorar si el worker ya no está disponible
+          return false;
+        }
+      };
+      activeApplyUpdate = triggerWaitingActivation;
 
       const showUpdateBanner = (waitingWorker) => {
         if (!waitingWorker) return null;
         activeWaitingWorker = waitingWorker;
+        activeWaitingWorkerRef = waitingWorker;
+        notifyUpdateAvailableListeners();
 
         if (
           typeof document === "undefined" ||
@@ -214,16 +299,11 @@ export function registerPwaServiceWorker() {
         updateBtn.className = "pwa-update-banner-btn";
         updateBtn.setAttribute?.("data-action", "update");
         updateBtn.textContent = "Actualizar";
+        updateBtn.disabled = updateRequested;
         updateBtn.addEventListener?.("click", () => {
-          if (updateRequested) return;
-          updateRequested = true;
-          updateBtn.disabled = true;
-          try {
-            activeWaitingWorker?.postMessage?.({ type: "SKIP_WAITING" });
-          } catch {
-            // Ignorar si el worker ya no está disponible
-          }
+          triggerWaitingActivation();
         });
+        activeUpdateBtn = updateBtn;
 
         const dismissBtn = document.createElement("button");
         dismissBtn.type = "button";

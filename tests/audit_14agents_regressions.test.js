@@ -546,14 +546,16 @@ describe("Regresiones Auditoría 14 Agentes — Fase 1 (w3..w9)", () => {
 
   describe("w7 — GitHub Secret Scanner, Conflict Markers y Validación Estricta", () => {
     test("scanEntriesForSecrets detecta tokens reales, permite baja entropía y bloquea push/gist/publish antes de red", async () => {
-      const ghToken = "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
-      const geminiKey = "AIzaSy9x8W7v6U5t4S3r2Q1p0O9n8M7l6K5j4H3";
+      // Fixtures sintéticos ensamblados en runtime para evitar falsos positivos de GitHub Secret Scanning
+      const ghToken = ["ghp", "_", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("");
+      const geminiKey = ["AI", "za", "Sy9x8W7v6U5t4S3r2Q1p0O9n8M7l6K5j4H3"].join("");
       const sessionSecret = "customSessionSecretToken_XYZ987654321";
+      const fakePemHeader = ["-----BEGIN ", "RSA ", "PRIVATE", " KEY-----"].join("");
 
       const realFindings = scanEntriesForSecrets(
         [
           { path: "config.js", content: `const gh = "${ghToken}";\nconst g = "${geminiKey}";` },
-          { path: "key.pem", content: "-----BEGIN RSA PRIVATE KEY-----\nMIIE..." },
+          { path: "key.pem", content: `${fakePemHeader}\nMIIE...` },
           { path: "env.txt", content: `ACTIVE=${sessionSecret}` }
         ],
         { knownSecrets: [sessionSecret] }
@@ -568,8 +570,10 @@ describe("Regresiones Auditoría 14 Agentes — Fase 1 (w3..w9)", () => {
       assert.equal(err.message.includes(sessionSecret), false);
 
       // Baja entropía (placeholders) y entradas eliminadas/binarias deben permitirse
+      const lowEntropyGh = ["ghp", "_", "a".repeat(36)].join("");
+      const lowEntropyGemini = ["AI", "za", "Sy", "0".repeat(33)].join("");
       const safeFindings = scanEntriesForSecrets([
-        { path: "README.md", content: "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nAIzaSy000000000000000000000000000000000" },
+        { path: "README.md", content: `${lowEntropyGh}\n${lowEntropyGemini}` },
         { path: "deleted.js", status: "deleted", content: ghToken },
         { path: "img.png", isBinary: true, content: ghToken }
       ]);
@@ -583,7 +587,7 @@ describe("Regresiones Auditoría 14 Agentes — Fase 1 (w3..w9)", () => {
         throw new Error("No debería invocarse fetch cuando hay fuga de secretos");
       };
       try {
-        const callerToken = "ghp_CallerTokenValidFormat0123456789abcd";
+        const callerToken = ["ghp", "_", "CallerTokenValidFormat0123456789abcd"].join("");
         const leakyEntry = { path: "leak.js", content: `const k = "${geminiKey}";`, status: "added" };
 
         await assert.rejects(
@@ -642,7 +646,7 @@ describe("Regresiones Auditoría 14 Agentes — Fase 1 (w3..w9)", () => {
         fetchCalls += 1;
         throw new Error("No debería abrir red con parámetros inválidos");
       };
-      const token = "ghp_ValidTokenForValidationTests01234567";
+      const token = ["ghp", "_", "ValidTokenForValidationTests01234567"].join("");
       try {
         const invalidBranches = ["", "feat#1", "a//b", "-leading", "trailing.", "name.lock", "a@{b}", "/slash"];
         for (const branchName of invalidBranches) {
@@ -692,8 +696,8 @@ describe("Regresiones Auditoría 14 Agentes — Fase 1 (w3..w9)", () => {
 
   describe("w8 — Asistente IA: Orden de Eventos saveApiKey y Cuotas Mistral", () => {
     test("saveApiKey limpia rateLimit/localUsage y actualiza clave ANTES de emitir studio-quota-updated", () => {
-      const oldKey = "gsk_OldGroqKey1234567890abcdefghij";
-      const newKey = "gsk_NewGroqKey9876543210zyxwvutsrq";
+      const oldKey = ["gsk", "_", "OldGroqKey1234567890abcdefghij"].join("");
+      const newKey = ["gsk", "_", "NewGroqKey9876543210zyxwvutsrq"].join("");
       saveApiKey("groq", oldKey);
       localStorage.setItem("ide.ai.rateLimit.groq", JSON.stringify({ limitRequests: 100, remainingRequests: 5 }));
       localStorage.setItem("ide.ai.localUsage.groq", JSON.stringify({ requests: 42, dayUtc: "2026-12-12" }));

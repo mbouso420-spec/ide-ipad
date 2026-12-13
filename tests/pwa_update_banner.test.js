@@ -5,7 +5,12 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
-import { registerPwaServiceWorker } from "../js/workspace/pwaBootstrap.js";
+import {
+  applyPendingPwaUpdate,
+  hasPendingPwaUpdate,
+  onPwaUpdateAvailable,
+  registerPwaServiceWorker
+} from "../js/workspace/pwaBootstrap.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -350,7 +355,7 @@ describe("PWA One-Tap Update Banner & SW SKIP_WAITING", () => {
 
   test("sw.js maneja el mensaje SKIP_WAITING llamando a self.skipWaiting() e ignora otros mensajes", () => {
     const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-    assert.ok(swCode.includes('SHELL_CACHE = "studio-ide-shell-v51"'));
+    assert.ok(swCode.includes('SHELL_CACHE = "studio-ide-shell-v52"'));
 
     const listeners = new Map();
     let skipWaitingCalls = 0;
@@ -400,5 +405,35 @@ describe("PWA One-Tap Update Banner & SW SKIP_WAITING", () => {
 
     messageHandler({ data: { type: "SKIP_WAITING" } });
     assert.equal(skipWaitingCalls, 1, "Debe llamar self.skipWaiting() al recibir SKIP_WAITING");
+  });
+
+  test("applyPendingPwaUpdate(), hasPendingPwaUpdate() y onPwaUpdateAvailable() permiten aplicar la actualización desde Configuración", async () => {
+    const waitingWorker = createMockWorker("installed");
+    const reg = createMockRegistration({ waiting: waitingWorker });
+    const env = installBrowserMock({ controller: { state: "activated" }, registration: reg });
+
+    let notifiedCount = 0;
+    const unsubscribe = onPwaUpdateAvailable(() => {
+      notifiedCount += 1;
+    });
+
+    try {
+      registerPwaServiceWorker();
+      await flushMicrotasks();
+
+      assert.equal(hasPendingPwaUpdate(), true);
+      assert.equal(notifiedCount, 1);
+
+      const applied = applyPendingPwaUpdate();
+      assert.equal(applied, true);
+      assert.equal(applyPendingPwaUpdate(), false, "No debe reenviar SKIP_WAITING en clics repetidos");
+      assert.deepEqual(waitingWorker.messages, [{ type: "SKIP_WAITING" }]);
+
+      env.triggerControllerChange();
+      assert.equal(env.getReloadCalls(), 1);
+      assert.deepEqual(env.eventsLog, ["event:studio-pwa-before-reload", "reload"]);
+    } finally {
+      unsubscribe();
+    }
   });
 });

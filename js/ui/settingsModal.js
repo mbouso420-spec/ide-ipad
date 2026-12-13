@@ -5,7 +5,13 @@ import { escapeHtml, downloadBlob } from "../utils/dom.js";
 import { readStoredValue, saveStoredValue, removeStoredValue } from "../utils/storage.js";
 import { estimateTokens } from "../ai/markdownRenderer.js";
 import { THEME_STORAGE_KEY, THEME_CATALOG, applyTheme, normalizeThemeId } from "./themeManager.js";
-import { checkForPwaUpdate, reloadPwaApp } from "../workspace/pwaBootstrap.js";
+import {
+  applyPendingPwaUpdate,
+  checkForPwaUpdate,
+  hasPendingPwaUpdate,
+  onPwaUpdateAvailable,
+  reloadPwaApp
+} from "../workspace/pwaBootstrap.js";
 import { AUTOSAVE_STORAGE_KEY } from "../workspace/autosaveManager.js";
 import {
   LEGACY_MIN_PASSPHRASE_LENGTH,
@@ -44,7 +50,7 @@ import {
   fetchLiveFreeModels
 } from "../ai/providers.js";
 
-export const APP_VERSION = "1.5.2";
+export const APP_VERSION = "1.5.3";
 const SW_SHELL_CACHE_PREFIX = "studio-ide-shell-";
 const MAX_VAULT_FILE_BYTES = 1024 * 1024;
 const QUOTA_TICK_INTERVAL_MS = 1000;
@@ -336,6 +342,7 @@ export function initSettingsModal({
   const simToggleBtn = document.getElementById("btn-models-sim-toggle");
   const simBarEl = document.getElementById("models-sim-bar");
   const quotaTextEl = document.getElementById("setting-quota-text");
+  const btnPwaApplyUpdate = document.getElementById("btn-pwa-apply-update");
   const btnPwaCheckUpdate = document.getElementById("btn-pwa-check-update");
   const btnPwaReloadApp = document.getElementById("btn-pwa-reload-app");
   const pwaUpdateStatusEl = document.getElementById("pwa-update-status");
@@ -647,6 +654,7 @@ export function initSettingsModal({
     syncControlsWithState();
     refreshStorageInfo();
     refreshAppVersionInfo();
+    syncPwaUpdateControls();
     if (shortcutsFilter) shortcutsFilter.value = "";
     renderShortcutsList("");
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
@@ -1411,6 +1419,39 @@ export function initSettingsModal({
     saveStoredValue(AUTOSAVE_STORAGE_KEY, val);
   }, listenOpts);
 
+  function syncPwaUpdateControls({ forceMessage = false } = {}) {
+    const pending = hasPendingPwaUpdate();
+    if (btnPwaApplyUpdate) {
+      btnPwaApplyUpdate.hidden = !pending;
+      if (!pending) {
+        btnPwaApplyUpdate.disabled = false;
+      }
+    }
+    if (pending && pwaUpdateStatusEl && (forceMessage || pwaUpdateStatusEl.hidden)) {
+      pwaUpdateStatusEl.hidden = false;
+      pwaUpdateStatusEl.className = "gh-status-msg is-ok";
+      pwaUpdateStatusEl.textContent = "Nueva versión lista: tocá «Aplicar actualización ahora» para actualizar sin perder cambios.";
+    }
+  }
+
+  const unsubscribePwaUpdate = onPwaUpdateAvailable(() => {
+    syncPwaUpdateControls({ forceMessage: true });
+    refreshAppVersionInfo();
+  });
+
+  btnPwaApplyUpdate?.addEventListener("click", () => {
+    btnPwaApplyUpdate.disabled = true;
+    if (pwaUpdateStatusEl) {
+      pwaUpdateStatusEl.hidden = false;
+      pwaUpdateStatusEl.className = "gh-status-msg is-ok";
+      pwaUpdateStatusEl.textContent = "Aplicando nueva versión y recargando…";
+    }
+    const applied = applyPendingPwaUpdate();
+    if (!applied) {
+      reloadPwaApp();
+    }
+  }, listenOpts);
+
   btnPwaCheckUpdate?.addEventListener("click", async () => {
     btnPwaCheckUpdate.disabled = true;
     if (pwaUpdateStatusEl) {
@@ -1428,6 +1469,7 @@ export function initSettingsModal({
             ? "gh-status-msg is-ok"
             : "gh-status-msg";
       }
+      syncPwaUpdateControls();
       refreshAppVersionInfo();
     } finally {
       btnPwaCheckUpdate.disabled = false;
@@ -1604,6 +1646,7 @@ export function initSettingsModal({
     syncControls: syncControlsWithState,
     refreshAppVersionInfo,
     destroy() {
+      unsubscribePwaUpdate();
       resetSessionUiState();
       verifyFeedbackByProvider.clear();
       lastRenderedQuotaStates.clear();
