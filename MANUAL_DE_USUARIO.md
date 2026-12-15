@@ -52,7 +52,7 @@ La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
 * **Derecha (`Asistente`):** chat contextual con IA, menciones `@archivo`, contador de tokens en vivo y configuración de proveedores gratuitos.
 
 ### Linting en vivo, Temas Visuales (10 presets WCAG) y Panel táctil de Diagnósticos
-Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX (`.ts`/`.tsx` 100% offline)**, **JSON (`.json`)**, **HTML (`.html`)** o **CSS (`.css`)**, Studio IDE analiza la sintaxis automáticamente (con debounce de 500 ms para cuidar batería y fluidez en el iPad):
+Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX / JSX (`.ts`/`.tsx`/`.jsx` 100% offline)**, **JSON (`.json`)**, **HTML (`.html`)** o **CSS (`.css`)**, Studio IDE analiza la sintaxis automáticamente (con debounce de 500 ms para cuidar batería y fluidez en el iPad):
 - **Indicador en la barra de estado:** cuando hay errores o advertencias aparece el botón de diagnósticos (`✖ E  ⚠ W`) junto al lenguaje del archivo activo. En archivos HTML y CSS, el analizador también advierte 100% offline sobre **rutas de imágenes locales inexistentes, escapes `../` o diferencias de mayúsculas/minúsculas**.
 - **Panel táctil de diagnósticos:** tocá el contador en la barra de estado, cualquier marcador en el gutter del editor o una píldora de la regla lateral para desplegar el **Panel de Diagnósticos** encima de la barra de estado.
 - **Salto directo al problema y «Corregir con IA» en 1 toque:** tocá cualquier diagnóstico de la lista para ir directo a la línea y columna exactas (con objetivos táctiles cómodos de `44px` en iPadOS), o tocá el botón **IA** a la derecha de cada error para enviarlo al Asistente IA con el fragmento relevante ya redactado. Presioná `Escape` o tocá el botón de cierre para ocultarlo.
@@ -167,6 +167,11 @@ Al presionar el botón **Vista previa** en la barra superior:
 - **Soporte transparente para repositorios remotos de GitHub:** si estás trabajando en un repositorio grande con carga bajo demanda (*lazy*), el IDE descarga automáticamente el código de la página que elijas y todas sus hojas de estilo CSS (incluyendo reglas modulares `@import`) y scripts JS vinculados antes de mostrarla, garantizando que el diseño y la interactividad se vean de inmediato sin pantallas en blanco.
 
 ### Live Preview Dock (Vista Previa Acoplada con Auto-Recarga) y Consola Accionable
+
+<p align="center">
+  <img src="./docs/screenshots/11-live-preview-dock-and-ai-fix.png" alt="Live Preview Dock acoplado al editor con Auto-Recarga, salto a línea desde consola y botón Corregir con IA" width="100%">
+</p>
+
 - **Acoplar junto al editor (`Acoplar` / `Desacoplar`):** en PC o iPad en horizontal (`>= 900px`) podés tocar **Acoplar** en la barra superior de la vista previa para fijarla como panel lateral redimensionable junto al editor (tu preferencia y ancho se guardan automáticamente; si achicás la ventana por debajo de `900px`, vuelve sola a modo modal).
 - **Auto-recarga inteligente (`Auto`):** estando acoplada, activá **Auto** para que archivos web (HTML/CSS/JS/TS) y Markdown se recarguen automáticamente tras `650 ms` de pausa al editar (se desactiva automáticamente en Python, SQL, C/C++ y cuando la pestaña pasa a segundo plano).
 - **Salto directo a línea y «Corregir con IA» desde consola multi-lenguaje:** cuando aparece un error en la consola de JS/TS/JSX/HTML, Python/Pyodide, SQL o compiladores C/C++/Rust/Go/Java/C#, cada entrada incluye botones táctiles **Ir a archivo:L#** (abre el archivo y salta directo a la línea exacta) y **Corregir con IA** (abre el Asistente IA con el error y `±25` líneas de contexto sin exponer claves ni tokens).
@@ -224,7 +229,7 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
 
 ### Protección contra bucles infinitos (Loop Guard)
 - **JavaScript / HTML / Mini-REPL:** si un script o expresión del REPL contiene un `while(true)` o bucle bloqueante, el sistema de protección analiza el código vía AST y corta la ejecución a los 2,5 segundos avisando en la consola el número exacto de línea donde se originó el bucle, evitando que Safari se cuelgue.
-- **Python 3 multi-archivo (Pyodide WebAssembly):** la ejecución de Python corre en un **Web Worker aislado en segundo plano** (liberando memoria automáticamente tras 75 segundos de inactividad o al minimizar la pestaña) y monta automáticamente en el sistema de archivos virtual de Pyodide los archivos `.py`, `.txt`, `.csv` y `.json` del proyecto (excluyendo rutas sensibles) para usar `import` y `open(...)` sin configuración. Si un script entra en un bucle prolongado, a los 5 segundos aparece un aviso preventivo y contás con un botón **Detener** que cancela el hilo al instante.
+- **Python 3 multi-archivo (Pyodide WebAssembly):** la ejecución de Python corre en un **Web Worker aislado en segundo plano** (liberando memoria automáticamente tras 120 segundos de inactividad o al minimizar la pestaña) y monta automáticamente en el sistema de archivos virtual de Pyodide los archivos `.py`, `.txt`, `.csv` y `.json` del proyecto (excluyendo rutas sensibles) para usar `import` y `open(...)` sin configuración. Si un script entra en un bucle prolongado, a los 5 segundos aparece un aviso preventivo y contás con un botón **Detener** que cancela el hilo al instante.
 - La consola de Python admite entrada interactiva sin bloqueos mediante la función `input()`.
 
 ---
@@ -330,8 +335,9 @@ Studio IDE se comunica directamente con la API REST v3 de GitHub usando `fetch` 
 4. **Inspección y descarte individual:**
    - Tocá **Diff** al lado de cualquier archivo para revisar línea por línea las modificaciones en verde y rojo.
    - Tocá **Descartar** junto a un archivo si querés revertirlo limpiamente a su estado remoto (con confirmación previa para evitar pérdidas accidentales).
-5. **Resolución de conflictos (Merge 3-way):** si la rama remota avanzó desde tu último pull, el IDE te avisa antes de sobrescribir nada y ofrece **Traer e integrar** para combinar cambios sin conflictos, elegir por archivo entre versión local o remota y detectar colisiones archivo-vs-carpeta de forma segura.
-6. Escribí un mensaje descriptivo y presioná **Commit y Push a GitHub** (`Ctrl/Cmd + Enter`) para generar un commit atómico preservando permisos de ejecución de scripts.
+5. **Resolución de conflictos (Merge 3-way) y alerta anti-marcadores:** si la rama remota avanzó desde tu último pull, el IDE te avisa antes de sobrescribir nada y ofrece **Traer e integrar** para combinar cambios sin conflictos, elegir por archivo entre versión local o remota y detectar colisiones archivo-vs-carpeta de forma segura. Antes de hacer push, también te advierte si quedaron bloques `<<<<<<<` / `=======` / `>>>>>>>` sin resolver.
+6. **Secret Scanner pre-push automático:** antes de enviar archivos a GitHub (en Commit + Push, respaldo en Gist o Publicar Repositorio), Studio IDE escanea el contenido saliente y bloquea la subida si detecta API keys, tokens de GitHub, claves privadas PEM o credenciales activas de tu sesión, protegiéndote contra filtraciones accidentales.
+7. Escribí un mensaje descriptivo y presioná **Commit y Push a GitHub** (`Ctrl/Cmd + Enter`) para generar un commit atómico preservando permisos de ejecución de scripts.
 
 ### Respaldo en la Nube para Proyectos Locales (Gists Privados y Publicación)
 Si estás trabajando en un proyecto local (guardado en el almacenamiento del iPad) y no querés correr ningún riesgo de perderlo ante limpiezas de caché de Safari:
