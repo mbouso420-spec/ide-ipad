@@ -67,7 +67,14 @@ import {
   findTargetHtmlFile,
   findSiblingHtmlInSameFolder
 } from "./html/entrypointResolver.js";
-import { buildConsoleBridgeScript, rewriteProgrammaticNavigation } from "./html/consoleBridge.js";
+import {
+  buildConsoleBridgeScript,
+  rewriteProgrammaticNavigation,
+  countLineNumberAtOffset,
+  countCodeLines,
+  extractVirtualModuleLineEntries,
+  injectSrcdocLineMap
+} from "./html/consoleBridge.js";
 import {
   buildStandaloneTsPreview,
   buildStandaloneJsPreview,
@@ -386,7 +393,8 @@ function maskHtmlScripts(src) {
       entries.push({
         fullTag: src.slice(ltIdx, closeRes.tagEnd),
         attrs,
-        inlineCode: src.slice(bodyStart, closeRes.bodyEnd)
+        inlineCode: src.slice(bodyStart, closeRes.bodyEnd),
+        bodyStartLine: countLineNumberAtOffset(src, bodyStart)
       });
       chunks.push(src.slice(cursor, ltIdx), `${prefix}${idx}__`);
       cursor = closeRes.tagEnd;
@@ -891,7 +899,37 @@ export function bundleHtmlWithFolderAssets(
     return formatVirtualModuleExecution(bundle);
   }
 
-  function processScannedScript({ fullTag, attrs, inlineCode }) {
+  function makeScriptDesc(
+    openTag,
+    codeBody,
+    closeTag,
+    { filePath = "", origStartLine = 1, bundledCode = null, prependNewline = false } = {}
+  ) {
+    const htmlText = prependNewline
+      ? `${openTag}\n${codeBody}\n${closeTag}`
+      : `${openTag}${codeBody}${closeTag}`;
+    return {
+      htmlText,
+      filePath,
+      origStartLine,
+      codeOffsetInTag: openTag.length + (prependNewline ? 1 : 0),
+      lineCount: countCodeLines(codeBody),
+      bundledCode
+    };
+  }
+
+  function makeRawScriptDesc(htmlText) {
+    return {
+      htmlText,
+      filePath: "",
+      origStartLine: 1,
+      codeOffsetInTag: 0,
+      lineCount: 0,
+      bundledCode: null
+    };
+  }
+
+  function processScannedScript({ fullTag, attrs, inlineCode, bodyStartLine }) {
     const rawSrcAttr = readHtmlAttr(attrs, "src");
     const srcHref = rawSrcAttr ? rawSrcAttr.trim() : "";
     if (!srcHref) {
@@ -907,7 +945,7 @@ export function bundleHtmlWithFolderAssets(
         type === "text/tsx" ||
         type === "text/jsx" ||
         type === "text/babel";
-      if (!isJsOrTs || !inlineCode.trim()) return fullTag;
+      if (!isJsOrTs || !inlineCode.trim()) return makeRawScriptDesc(fullTag);
       const isMod = type === "module";
       const virtualExt =
         type === "text/tsx"
@@ -928,21 +966,30 @@ export function bundleHtmlWithFolderAssets(
       const bundledExec = tryBundleLocalModules(inlineCode, virtualPath, precompiled);
       if (bundledExec) {
         const modAttr = bundledExec.isModuleTag ? ' type="module"' : "";
-        const scriptTag = `<script${modAttr}>\n${bundledExec.scriptCode}\n</script>`;
+        const scriptDesc = makeScriptDesc(`<script${modAttr}>`, bundledExec.scriptCode, "</script>", {
+          filePath: entryPath,
+          origStartLine: bodyStartLine || 1,
+          bundledCode: bundledExec.scriptCode,
+          prependNewline: true
+        });
         if (isMod) {
-          deferredScripts.push(scriptTag);
-          return "";
+          deferredScripts.push(scriptDesc);
+          return makeRawScriptDesc("");
         }
-        return scriptTag;
+        return scriptDesc;
       }
       const safeInline = compileScriptContent(inlineCode, virtualPath, type, isMod, precompiled);
       const outAttrs = type && type !== "module" ? attrs.replace(/(?:^|\s)type\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/i, "").trim() : attrs.trim();
-      return `<script${outAttrs ? " " + outAttrs : ""}>${safeInline}</script>`;
+      return makeScriptDesc(`<script${outAttrs ? " " + outAttrs : ""}>`, safeInline, "</script>", {
+        filePath: entryPath,
+        origStartLine: bodyStartLine || 1,
+        prependNewline: false
+      });
     }
     const asset = resolveAsset(srcHref);
-    if (!asset) return fullTag;
+    if (!asset) return makeRawScriptDesc(fullTag);
     if (asset.content.length > MAX_PREVIEW_ASSET_BYTES) {
-      return fullTag;
+      return makeRawScriptDesc(fullTag);
     }
 
     if (ensureJsFile && normalizePath(asset.path) === normalizePath(ensureJsFile.path)) {
@@ -963,27 +1010,53 @@ export function bundleHtmlWithFolderAssets(
     const bundledExec = tryBundleLocalModules(asset.content, asset.path, precompiled);
     if (bundledExec) {
       const modAttr = bundledExec.isModuleTag ? ' type="module"' : "";
-      const scriptTag = `<script${modAttr} data-source="${escapeAttr(asset.path)}">\n${bundledExec.scriptCode}\n</script>`;
+      const scriptDesc = makeScriptDesc(
+        `<script${modAttr} data-source="${escapeAttr(asset.path)}">`,
+        bundledExec.scriptCode,
+        "</script>",
+        {
+          filePath: asset.path,
+          origStartLine: 1,
+          bundledCode: bundledExec.scriptCode,
+          prependNewline: true
+        }
+      );
       if (isModule || hasDefer) {
-        deferredScripts.push(scriptTag);
-        return "";
+        deferredScripts.push(scriptDesc);
+        return makeRawScriptDesc("");
       }
-      return scriptTag;
+      return scriptDesc;
     }
 
     const safeJs = compileScriptContent(asset.content, asset.path, "", isModule, precompiled);
 
     if (!isModule && hasDefer) {
-      deferredScripts.push(`<script data-source="${escapeAttr(asset.path)}">\n${safeJs}\n</script>`);
-      return "";
+      deferredScripts.push(
+        makeScriptDesc(`<script data-source="${escapeAttr(asset.path)}">`, safeJs, "</script>", {
+          filePath: asset.path,
+          origStartLine: 1,
+          prependNewline: true
+        })
+      );
+      return makeRawScriptDesc("");
     }
 
-    return `<script${isModule ? ' type="module"' : ""} data-source="${escapeAttr(asset.path)}">\n${safeJs}\n</script>`;
+    return makeScriptDesc(
+      `<script${isModule ? ' type="module"' : ""} data-source="${escapeAttr(asset.path)}">`,
+      safeJs,
+      "</script>",
+      {
+        filePath: asset.path,
+        origStartLine: 1,
+        prependNewline: true
+      }
+    );
   }
 
-  const processedScripts = scriptEntries.length > 0
+  const processedScriptDescs = scriptEntries.length > 0
     ? scriptEntries.map((entry) => processScannedScript(entry))
     : [];
+  const processedScripts = processedScriptDescs.map((desc) => desc.htmlText);
 
   if (ensureJsFile && !inlinedActiveJs) {
     const extraPath = ensureJsFile.path || "main.js";
@@ -999,19 +1072,36 @@ export function bundleHtmlWithFolderAssets(
     if (bundledExtra) {
       const modAttr = bundledExtra.isModuleTag ? ' type="module"' : "";
       deferredScripts.push(
-        `<script${modAttr} data-source="${escapeAttr(extraPath)}">\n${bundledExtra.scriptCode}\n</script>`
+        makeScriptDesc(
+          `<script${modAttr} data-source="${escapeAttr(extraPath)}">`,
+          bundledExtra.scriptCode,
+          "</script>",
+          {
+            filePath: extraPath,
+            origStartLine: 1,
+            bundledCode: bundledExtra.scriptCode,
+            prependNewline: true
+          }
+        )
       );
     } else {
       const usageExtra = inspectModuleUsage(precompiledExtra);
       const isExtraModule = Boolean(usageExtra.hasModuleSyntax || usageExtra.hasTopLevelAwait);
       const safeExtraJs = compileScriptContent(ensureJsFile.content, extraPath, "", isExtraModule, precompiledExtra);
       const modAttr = isExtraModule ? ' type="module"' : "";
-      deferredScripts.push(`<script${modAttr} data-source="${escapeAttr(extraPath)}">\n${safeExtraJs}\n</script>`);
+      deferredScripts.push(
+        makeScriptDesc(`<script${modAttr} data-source="${escapeAttr(extraPath)}">`, safeExtraJs, "</script>", {
+          filePath: extraPath,
+          origStartLine: 1,
+          prependNewline: true
+        })
+      );
     }
   }
 
+  const deferredMaskPrefix = `${scriptMaskPrefix}DEF_`;
   if (deferredScripts.length > 0) {
-    const deferredBlock = deferredScripts.join("\n");
+    const deferredBlock = deferredScripts.map((_, idx) => `${deferredMaskPrefix}${idx}__`).join("\n");
     if (/<\/body>/i.test(html)) {
       html = html.replace(/<\/body>/i, () => `${deferredBlock}\n</body>`);
     } else {
@@ -1040,12 +1130,19 @@ export function bundleHtmlWithFolderAssets(
   const bridgeNonce = typeof options?.bridgeNonce === "string" ? options.bridgeNonce : "";
   const bridge = buildConsoleBridgeScript(false, { bridgeNonce });
   let runtimePriorityPaths = null;
-  if (processedScripts.length > 0 || ensureJsFile || hasInlineHandlers) {
+  if (processedScripts.length > 0 || deferredScripts.length > 0 || ensureJsFile || hasInlineHandlers) {
     const allFileValues = fileMap instanceof Map ? Array.from(fileMap.values()) : [];
     runtimePriorityPaths = new Set();
     for (const s of processedScripts) {
       if (s && s.includes(".")) {
         for (const p of extractTextAssetPaths(entryPath, s, allFileValues, { htmlBaseDir: dir })) {
+          runtimePriorityPaths.add(p);
+        }
+      }
+    }
+    for (const d of deferredScripts) {
+      if (d?.htmlText && d.htmlText.includes(".")) {
+        for (const p of extractTextAssetPaths(entryPath, d.htmlText, allFileValues, { htmlBaseDir: dir })) {
           runtimePriorityPaths.add(p);
         }
       }
@@ -1113,10 +1210,56 @@ export function bundleHtmlWithFolderAssets(
     html = html.replace(cmtRe, (_, idxStr) => htmlComments[Number(idxStr)] ?? "");
   }
 
-  if (processedScripts.length > 0) {
-    const maskRe = new RegExp(`${scriptMaskPrefix}(\\d+)__`, "g");
-    html = html.replace(maskRe, (_, idxStr) => processedScripts[Number(idxStr)] ?? "");
+  const lineMapEntries = [];
+  if (processedScriptDescs.length > 0 || deferredScripts.length > 0) {
+    const combinedMaskRe = new RegExp(`(?:${deferredMaskPrefix}|${scriptMaskPrefix})(\\d+)__`, "g");
+    const outChunks = [];
+    let lastIdx = 0;
+    let currentLine = 1;
+    const countNewlines = (str) => {
+      let n = 0;
+      for (let i = 0; i < str.length; i += 1) {
+        if (str.charCodeAt(i) === 10) n += 1;
+      }
+      return n;
+    };
+    let maskMatch;
+    while ((maskMatch = combinedMaskRe.exec(html)) !== null) {
+      const before = html.slice(lastIdx, maskMatch.index);
+      outChunks.push(before);
+      currentLine += countNewlines(before);
+      const isDeferred = maskMatch[0].startsWith(deferredMaskPrefix);
+      const desc = isDeferred ? deferredScripts[Number(maskMatch[1])] : processedScriptDescs[Number(maskMatch[1])];
+      if (desc && desc.htmlText) {
+        const codeStartLine = currentLine + countNewlines(desc.htmlText.slice(0, desc.codeOffsetInTag));
+        if (desc.bundledCode) {
+          const modEntries = extractVirtualModuleLineEntries(desc.bundledCode, codeStartLine);
+          if (modEntries.length > 0) {
+            lineMapEntries.push(...modEntries);
+          } else if (desc.filePath && desc.lineCount > 0) {
+            lineMapEntries.push({
+              s: codeStartLine,
+              e: codeStartLine + desc.lineCount - 1,
+              o: desc.origStartLine || 1,
+              f: desc.filePath
+            });
+          }
+        } else if (desc.filePath && desc.lineCount > 0) {
+          lineMapEntries.push({
+            s: codeStartLine,
+            e: codeStartLine + desc.lineCount - 1,
+            o: desc.origStartLine || 1,
+            f: desc.filePath
+          });
+        }
+        outChunks.push(desc.htmlText);
+        currentLine += countNewlines(desc.htmlText);
+      }
+      lastIdx = maskMatch.index + maskMatch[0].length;
+    }
+    outChunks.push(html.slice(lastIdx));
+    html = outChunks.join("");
   }
 
-  return html;
+  return injectSrcdocLineMap(html, lineMapEntries);
 }

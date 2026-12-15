@@ -183,6 +183,184 @@ function hasMultipleSqlStatements(sql) {
 }
 
 /**
+ * Divide un script SQL en sentencias ejecutables conservando la línea 1-based de inicio
+ * real de cada sentencia (ignorando espacios y comentarios previos) y respetando cadenas,
+ * identificadores entrecomillados y bloques BEGIN ... END en CREATE TRIGGER.
+ * @param {string} sql
+ * @returns {Array<{ sql: string, startLine: number }>}
+ */
+export function splitSqlStatementsWithLines(sql) {
+  const src = String(sql || "");
+  const backtick = String.fromCharCode(96);
+  const statements = [];
+  let i = 0;
+  let line = 1;
+  let stmtStartIdx = -1;
+  let stmtStartLine = 0;
+  let firstWords = [];
+  let isCreateTrigger = false;
+  let triggerBeginDepth = 0;
+  let caseDepth = 0;
+
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1] || "";
+
+    if (ch === "\n") {
+      line += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\f") {
+      i += 1;
+      continue;
+    }
+
+    // Comentario de línea --
+    if (ch === "-" && next === "-") {
+      i += 2;
+      while (i < src.length && src[i] !== "\n") {
+        i += 1;
+      }
+      continue;
+    }
+
+    // Comentario de bloque /* ... */
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < src.length) {
+        if (src[i] === "\n") {
+          line += 1;
+          i += 1;
+          continue;
+        }
+        if (src[i] === "*" && src[i + 1] === "/") {
+          i += 2;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    // Cadenas / identificadores entrecomillados
+    if (ch === "'" || ch === '"' || ch === backtick) {
+      if (stmtStartIdx === -1) {
+        stmtStartIdx = i;
+        stmtStartLine = line;
+      }
+      const q = ch;
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === "\n") {
+          line += 1;
+        }
+        if (src[i] === q) {
+          if (src[i + 1] === q) {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    // Identificador entre corchetes [...]
+    if (ch === "[") {
+      if (stmtStartIdx === -1) {
+        stmtStartIdx = i;
+        stmtStartLine = line;
+      }
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === "\n") {
+          line += 1;
+        }
+        if (src[i] === "]") {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    // Separador de sentencia
+    if (ch === ";") {
+      if (triggerBeginDepth === 0) {
+        if (stmtStartIdx !== -1) {
+          const piece = src.slice(stmtStartIdx, i + 1).trim();
+          if (piece) {
+            statements.push({ sql: piece, startLine: stmtStartLine });
+          }
+        }
+        stmtStartIdx = -1;
+        stmtStartLine = 0;
+        firstWords = [];
+        isCreateTrigger = false;
+        triggerBeginDepth = 0;
+        caseDepth = 0;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (stmtStartIdx === -1) {
+      stmtStartIdx = i;
+      stmtStartLine = line;
+    }
+
+    if (/[A-Za-z_]/.test(ch)) {
+      let end = i + 1;
+      while (end < src.length && /[A-Za-z0-9_$]/.test(src[end])) {
+        end += 1;
+      }
+      const upper = src.slice(i, end).toUpperCase();
+      if (firstWords.length < 3) {
+        firstWords.push(upper);
+        if (
+          (firstWords[0] === "CREATE" && firstWords[1] === "TRIGGER") ||
+          (firstWords[0] === "CREATE" &&
+            (firstWords[1] === "TEMP" || firstWords[1] === "TEMPORARY") &&
+            firstWords[2] === "TRIGGER")
+        ) {
+          isCreateTrigger = true;
+        }
+      }
+      if (isCreateTrigger) {
+        if (upper === "BEGIN") {
+          triggerBeginDepth += 1;
+        } else if (triggerBeginDepth > 0 && upper === "CASE") {
+          caseDepth += 1;
+        } else if (upper === "END") {
+          if (caseDepth > 0) {
+            caseDepth -= 1;
+          } else if (triggerBeginDepth > 0) {
+            triggerBeginDepth -= 1;
+          }
+        }
+      }
+      i = end;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  if (stmtStartIdx !== -1) {
+    const tail = src.slice(stmtStartIdx).trim();
+    if (tail) {
+      statements.push({ sql: tail, startLine: stmtStartLine });
+    }
+  }
+
+  return statements;
+}
+
+/**
  * Convierte los resultados de sql.js a una estructura JSON limpia con nombres de columna como claves.
  * @param {Array<{ columns: string[], values: any[][] }>} results
  * @param {number} [maxRows] Límite de filas a serializar.
@@ -1161,11 +1339,31 @@ function getSqlPreviewParts() {
         });
       }
 
+      function formatSqlErrorWithLine(err, startLine) {
+        var rawMsg = err && err.message ? String(err.message) : String(err);
+        var lineNum = Number(startLine);
+        if (lineNum > 0 && !/\\(l[ií]nea\\s+\\d+\\)/i.test(rawMsg)) {
+          return rawMsg + " (línea " + Math.floor(lineNum) + ")";
+        }
+        return rawMsg;
+      }
+
       function runFullScript(code) {
         if (!db) return;
         resultsArea.innerHTML = "";
+        var stmts = splitSqlStatementsWithLinesClient(code);
+        var currentStartLine = stmts.length > 0 ? stmts[0].startLine : 1;
         try {
-          var res = db.exec(code);
+          var res = [];
+          for (var sIdx = 0; sIdx < stmts.length; sIdx++) {
+            currentStartLine = stmts[sIdx].startLine || 1;
+            var stmtRes = db.exec(stmts[sIdx].sql);
+            if (Array.isArray(stmtRes) && stmtRes.length > 0) {
+              for (var rIdx = 0; rIdx < stmtRes.length; rIdx++) {
+                res.push(stmtRes[rIdx]);
+              }
+            }
+          }
           lastResults = res;
           lastFullQuery = code;
           isPaginatedQuery = false;
@@ -1177,7 +1375,7 @@ function getSqlPreviewParts() {
           isPaginatedQuery = false;
           var errDiv = document.createElement("div");
           errDiv.className = "status-banner status-err";
-          var initErrMsg = e && e.message ? e.message : String(e);
+          var initErrMsg = formatSqlErrorWithLine(e, currentStartLine);
           errDiv.textContent = "Error de SQLite: " + initErrMsg;
           resultsArea.appendChild(errDiv);
           sendLog("error", "Error SQLite: " + initErrMsg);
@@ -1189,11 +1387,14 @@ function getSqlPreviewParts() {
       var hasMultipleStatementsClient = ${hasMultipleSqlStatements.toString()};
       var hasLimitClauseClient = ${hasLimitClause.toString()};
       var isWithSelectStatementClient = ${isWithSelectStatement.toString()};
+      var splitSqlStatementsWithLinesClient = ${splitSqlStatementsWithLines.toString()};
 
       function runCustomQuery() {
-        var query = (queryInput.value || "").trim();
+        var rawQueryInput = String(queryInput.value || "");
+        var query = rawQueryInput.trim();
         if (!query || !db) return;
 
+        var customStmts = splitSqlStatementsWithLinesClient(rawQueryInput);
         var clean = stripSqlCommentsSafe(query).trim().replace(/;+\\s*$/, "");
         var isSingle = !hasMultipleStatementsClient(query);
         var isSelect = isSingle && (/^SELECT\\b/i.test(clean) || (/^WITH\\b/i.test(clean) && isWithSelectStatementClient(clean)));
@@ -1205,6 +1406,7 @@ function getSqlPreviewParts() {
           // Paginación real de memoria en SQLite con LIMIT y OFFSET
           var PAGE_SIZE = 50;
           var totalRows = null;
+          var paginatedStartLine = customStmts.length > 0 ? customStmts[0].startLine : 1;
           try {
             var countSql = "SELECT COUNT(*) AS total_rows FROM (" + clean + ");";
             var countRes = db.exec(countSql);
@@ -1237,7 +1439,7 @@ function getSqlPreviewParts() {
             } catch (e) {
               lastResults = [];
               var errDiv = document.createElement("div");
-              var pageErrMsg = e && e.message ? e.message : String(e);
+              var pageErrMsg = formatSqlErrorWithLine(e, paginatedStartLine);
               errDiv.className = "status-banner status-err";
               errDiv.textContent = "Error en consulta paginada: " + pageErrMsg;
               resultsArea.appendChild(errDiv);
@@ -1254,8 +1456,19 @@ function getSqlPreviewParts() {
         }
 
         resultsArea.innerHTML = "";
+        var customErrLine = customStmts.length > 0 ? customStmts[0].startLine : 1;
         try {
-          var res = db.exec(query);
+          var res = [];
+          var execList = customStmts.length > 0 ? customStmts : [{ sql: query, startLine: 1 }];
+          for (var cIdx = 0; cIdx < execList.length; cIdx++) {
+            customErrLine = execList[cIdx].startLine || 1;
+            var cRes = db.exec(execList[cIdx].sql);
+            if (Array.isArray(cRes) && cRes.length > 0) {
+              for (var crIdx = 0; crIdx < cRes.length; crIdx++) {
+                res.push(cRes[crIdx]);
+              }
+            }
+          }
           lastResults = res || [];
           lastFullQuery = query;
           isPaginatedQuery = false;
@@ -1267,7 +1480,7 @@ function getSqlPreviewParts() {
           lastResults = [];
           isPaginatedQuery = false;
           var errDiv = document.createElement("div");
-          var queryErrMsg = e && e.message ? e.message : String(e);
+          var queryErrMsg = formatSqlErrorWithLine(e, customErrLine);
           errDiv.className = "status-banner status-err";
           errDiv.textContent = "Error en consulta: " + queryErrMsg;
           resultsArea.appendChild(errDiv);

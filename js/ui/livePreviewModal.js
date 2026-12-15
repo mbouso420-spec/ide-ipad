@@ -13,7 +13,17 @@ import {
   ensureOriginPreconnect
 } from "../preview/previewUtils.js";
 import { PYTHON_FS_SAFE_EXTENSIONS, MAX_PYTHON_FS_FILES } from "../preview/pythonRunner.js";
+import { parseConsoleErrorLocation, resolveErrorTargetFile } from "../preview/consoleErrorParser.js";
 import { downloadBlob, isTouchOrMobileDevice } from "../utils/dom.js";
+import { readStoredValue, saveStoredValue } from "../utils/storage.js";
+
+const PREVIEW_DOCK_MODE_KEY = "ide.preview.dockMode";
+const PREVIEW_AUTORELOAD_KEY = "ide.preview.autoReload";
+const PREVIEW_DOCK_WIDTH_KEY = "ide.preview.dockWidth";
+const DOCK_MIN_VIEWPORT_WIDTH = 900;
+const DOCK_MIN_WIDTH = 300;
+const DOCK_DEFAULT_WIDTH = 440;
+const AUTO_RELOAD_DEBOUNCE_MS = 650;
 
 function defaultGenerateBridgeNonce() {
   try {
@@ -139,6 +149,8 @@ export function initLivePreviewModal({
   onErrorMarker,
   onClearErrorMarkers,
   onGoToLine,
+  onOpenFileAtLine = null,
+  onAskAiFix = null,
   ensureFileLoaded,
   ensureFilesLoaded,
   bindOpenButton = true,
@@ -146,6 +158,11 @@ export function initLivePreviewModal({
 }) {
   const openBtn = document.getElementById("btn-live-preview");
   const dialog = document.getElementById("preview-dialog");
+  const dockPanel = document.getElementById("preview-dock-panel");
+  const dockResizer = document.getElementById("resizer-preview-dock");
+  const dockBtn = document.getElementById("btn-preview-dock");
+  const autoReloadBtn = document.getElementById("btn-preview-autoreload");
+  const previewShell = dialog?.querySelector?.(".preview-dialog-shell") || null;
   const titleEl = document.getElementById("preview-dialog-title");
   const fileBadgeEl = document.getElementById("preview-file-badge");
   const jsModeBtn = document.getElementById("btn-preview-js-mode");
@@ -172,11 +189,13 @@ export function initLivePreviewModal({
 
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = controller ? { signal: controller.signal } : undefined;
+  const passiveListenOpts = controller ? { passive: true, signal: controller.signal } : { passive: true };
 
   let consoleVisible = true;
   let hasControlledSrcdoc = false;
   let expectingControlledLoad = false;
   let expectingBlankUnload = false;
+  let iframeNeedsReplacement = false;
   let previewRunSeq = 0;
   let renderSeq = 0;
   let destroyed = false;
@@ -185,6 +204,13 @@ export function initLivePreviewModal({
   let currentSandboxMode = "";
   let currentPreviewPath = null;
   let activePreviewExt = "";
+  let preferredDockMode = readStoredValue(PREVIEW_DOCK_MODE_KEY, "modal") === "dock" ? "dock" : "modal";
+  let autoReloadEnabled = readStoredValue(PREVIEW_AUTORELOAD_KEY, "1") !== "0";
+  let isDockedActive = false;
+  let suppressDialogCloseCleanup = false;
+  let autoReloadTimer = null;
+  let dockDragRaf = 0;
+  const consoleActionMeta = new WeakMap();
   /** @type {"auto" | "standalone" | "folder"} */
   let jsRunOverride = "auto";
   /** @type {"auto" | "browser" | "compiler"} */
@@ -602,9 +628,198 @@ export function initLivePreviewModal({
     }, listenOpts);
   }
 
+  function canDockInCurrentViewport() {
+    if (!dockPanel || !previewShell) return false;
+    if (typeof window === "undefined") return true;
+    const vw = window.innerWidth;
+    if (typeof vw !== "number" || !Number.isFinite(vw) || vw <= 0) return true;
+    return vw >= DOCK_MIN_VIEWPORT_WIDTH;
+  }
+
+  function getMaxDockWidth() {
+    const vw =
+      typeof window !== "undefined" && typeof window.innerWidth === "number" && Number.isFinite(window.innerWidth) && window.innerWidth > 0
+        ? window.innerWidth
+        : 1280;
+    return Math.max(DOCK_MIN_WIDTH, Math.min(760, Math.floor(vw * 0.56)));
+  }
+
+  function readSavedDockWidth() {
+    const raw = Number(readStoredValue(PREVIEW_DOCK_WIDTH_KEY, ""));
+    return Number.isFinite(raw) && raw > 0 ? raw : DOCK_DEFAULT_WIDTH;
+  }
+
+  function applyDockWidth(widthPx, { persist = false } = {}) {
+    const maxW = getMaxDockWidth();
+    const clamped = Math.max(DOCK_MIN_WIDTH, Math.min(maxW, Math.round(widthPx)));
+    document?.documentElement?.style?.setProperty?.("--preview-dock-w", `${clamped}px`);
+    if (dockPanel?.style) {
+      dockPanel.style.width = `${clamped}px`;
+    }
+    if (dockResizer) {
+      dockResizer.setAttribute?.("aria-valuemin", String(DOCK_MIN_WIDTH));
+      dockResizer.setAttribute?.("aria-valuemax", String(maxW));
+      dockResizer.setAttribute?.("aria-valuenow", String(clamped));
+    }
+    if (persist) {
+      saveStoredValue(PREVIEW_DOCK_WIDTH_KEY, String(clamped));
+    }
+    return clamped;
+  }
+
+  function clearAutoReloadTimer() {
+    if (autoReloadTimer !== null) {
+      clearTimeout(autoReloadTimer);
+      autoReloadTimer = null;
+    }
+  }
+
+  function isAutoReloadableMode() {
+    if (!previewSessionActive) return false;
+    return currentSandboxMode === "web" || currentSandboxMode === "markdown";
+  }
+
+  function syncDockControls() {
+    const viewportAllowsDock = canDockInCurrentViewport();
+    if (dockBtn) {
+      dockBtn.hidden = !isDockedActive && (!dockPanel || !previewShell || !viewportAllowsDock);
+      dockBtn.setAttribute("aria-pressed", String(isDockedActive));
+      dockBtn.classList?.toggle?.("is-active", isDockedActive);
+      dockBtn.setAttribute(
+        "title",
+        isDockedActive
+          ? "Desacoplar vista previa a ventana modal"
+          : "Acoplar vista previa junto al editor (pantallas anchas / iPad horizontal)"
+      );
+      const labelSpan = dockBtn.querySelector?.("span");
+      if (labelSpan) {
+        labelSpan.textContent = isDockedActive ? "Desacoplar" : "Acoplar";
+      } else {
+        dockBtn.textContent = isDockedActive ? "Desacoplar" : "Acoplar";
+      }
+    }
+    if (autoReloadBtn) {
+      const showAuto = Boolean(isDockedActive && isAutoReloadableMode());
+      autoReloadBtn.hidden = !showAuto;
+      autoReloadBtn.setAttribute("aria-pressed", String(autoReloadEnabled));
+      autoReloadBtn.classList?.toggle?.("is-active", autoReloadEnabled);
+      autoReloadBtn.setAttribute(
+        "title",
+        autoReloadEnabled
+          ? "Recargar vista previa automáticamente al editar (activa)"
+          : "Recarga automática pausada (tocá para activar)"
+      );
+    }
+  }
+
+  function reloadCurrentPreview() {
+    if (destroyed) return;
+    const { activeFileId } = getWorkspaceSnapshot();
+    const navigatedHtml =
+      currentPreviewPath &&
+      HTML_EXTENSIONS.has(getFileExtension(currentPreviewPath)) &&
+      (historyStack.length > 1 ||
+        (HTML_EXTENSIONS.has(activePreviewExt) &&
+          normalizePath(currentPreviewPath) !== normalizePath(activeFileId || "")));
+    if (navigatedHtml) {
+      void navigateToHtml(currentPreviewPath, false);
+      return;
+    }
+    void renderActiveTabPreview();
+  }
+
+  function movePreviewShellTo(targetParent) {
+    if (!previewShell || !targetParent || previewShell.parentElement === targetParent) return;
+    const isRealIframe = typeof HTMLIFrameElement === "function" && iframe instanceof HTMLIFrameElement;
+    if (isRealIframe) {
+      iframeNeedsReplacement = true;
+      if (hasControlledSrcdoc) {
+        expectingControlledLoad = true;
+      }
+    }
+    if (previewShell.parentElement && typeof previewShell.parentElement.removeChild === "function") {
+      previewShell.parentElement.removeChild(previewShell);
+    }
+    targetParent.appendChild(previewShell);
+  }
+
+  function mountShellIntoDock() {
+    if (!dockPanel || !previewShell) return false;
+    if (dialog?.open) {
+      suppressDialogCloseCleanup = true;
+      try {
+        dialog.close();
+      } finally {
+        suppressDialogCloseCleanup = false;
+      }
+    }
+    movePreviewShellTo(dockPanel);
+    applyDockWidth(readSavedDockWidth(), { persist: false });
+    dockPanel.hidden = false;
+    if (dockResizer) dockResizer.hidden = false;
+    isDockedActive = true;
+    if (document?.body?.dataset) {
+      document.body.dataset.previewDocked = "true";
+    }
+    return true;
+  }
+
+  function unmountDockShellToDialog() {
+    clearAutoReloadTimer();
+    if (dockPanel) dockPanel.hidden = true;
+    if (dockResizer) dockResizer.hidden = true;
+    if (dialog && previewShell) {
+      movePreviewShellTo(dialog);
+    }
+    isDockedActive = false;
+    if (document?.body?.dataset) {
+      document.body.dataset.previewDocked = "false";
+    }
+  }
+
+  function setDockMode(docked, { persist = true } = {}) {
+    if (destroyed) return false;
+    const wantDock = Boolean(docked);
+    if (wantDock && !canDockInCurrentViewport()) {
+      if (persist) {
+        preferredDockMode = "modal";
+        saveStoredValue(PREVIEW_DOCK_MODE_KEY, "modal");
+      }
+      syncDockControls();
+      return false;
+    }
+    if (persist) {
+      preferredDockMode = wantDock ? "dock" : "modal";
+      saveStoredValue(PREVIEW_DOCK_MODE_KEY, preferredDockMode);
+    }
+    if (!previewSessionActive) {
+      syncDockControls();
+      return wantDock;
+    }
+    const wasDockedBefore = isDockedActive;
+    const shouldRefreshReparentedIframe =
+      hasControlledSrcdoc &&
+      typeof HTMLIFrameElement === "function" &&
+      iframe instanceof HTMLIFrameElement;
+    if (wantDock) {
+      mountShellIntoDock();
+    } else {
+      unmountDockShellToDialog();
+      if (dialog && !dialog.open && typeof dialog.showModal === "function") {
+        dialog.showModal();
+      }
+    }
+    syncDockControls();
+    if (wasDockedBefore !== isDockedActive && shouldRefreshReparentedIframe) {
+      reloadCurrentPreview();
+    }
+    return isDockedActive;
+  }
+
   function handlePreviewCloseCleanup() {
     if (!previewSessionActive) return;
     previewSessionActive = false;
+    clearAutoReloadTimer();
     renderSeq += 1;
     stopIframe();
     clearConsoleOutput();
@@ -618,22 +833,172 @@ export function initLivePreviewModal({
     }
   }
 
-  closeBtn?.addEventListener("click", () => {
+  function closePreview() {
+    const wasModalOpen = Boolean(dialog?.open);
+    clearAutoReloadTimer();
+    if (isDockedActive) {
+      unmountDockShellToDialog();
+    }
     handlePreviewCloseCleanup();
-    dialog?.close();
+    if (wasModalOpen) {
+      suppressDialogCloseCleanup = true;
+      try {
+        dialog.close();
+      } finally {
+        suppressDialogCloseCleanup = false;
+      }
+    }
+    syncDockControls();
+  }
+
+  closeBtn?.addEventListener("click", () => {
+    closePreview();
   }, listenOpts);
 
   dialog?.addEventListener("close", () => {
-    if (dialog.open) return;
+    if (dialog.open || suppressDialogCloseCleanup || isDockedActive) return;
     handlePreviewCloseCleanup();
+    syncDockControls();
   }, listenOpts);
 
   dialog?.addEventListener("click", (event) => {
     if (event.target === dialog) {
-      handlePreviewCloseCleanup();
-      dialog.close();
+      closePreview();
     }
   }, listenOpts);
+
+  dockBtn?.addEventListener("click", () => {
+    if (destroyed) return;
+    setDockMode(!isDockedActive, { persist: true });
+  }, listenOpts);
+
+  autoReloadBtn?.addEventListener("click", () => {
+    if (destroyed) return;
+    autoReloadEnabled = !autoReloadEnabled;
+    saveStoredValue(PREVIEW_AUTORELOAD_KEY, autoReloadEnabled ? "1" : "0");
+    if (!autoReloadEnabled) {
+      clearAutoReloadTimer();
+    }
+    syncDockControls();
+  }, listenOpts);
+
+  // Drag-resize fluido del panel acoplado con Pointer Events y soporte de teclado
+  if (dockResizer && dockPanel) {
+    let activePointerId = null;
+    let dragStartX = 0;
+    let dragStartWidth = DOCK_DEFAULT_WIDTH;
+    let pendingClientX = null;
+    let lastAppliedWidth = null;
+
+    const flushDockDragRaf = () => {
+      dockDragRaf = 0;
+      if (pendingClientX !== null) {
+        const delta = dragStartX - pendingClientX;
+        pendingClientX = null;
+        lastAppliedWidth = applyDockWidth(dragStartWidth + delta, { persist: false });
+      }
+    };
+
+    const endDockDrag = (event) => {
+      if (activePointerId === null) return;
+      if (event && typeof event.pointerId === "number" && event.pointerId !== activePointerId) return;
+      if (dockDragRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(dockDragRaf);
+        dockDragRaf = 0;
+      }
+      if (pendingClientX !== null) {
+        const delta = dragStartX - pendingClientX;
+        pendingClientX = null;
+        lastAppliedWidth = applyDockWidth(dragStartWidth + delta, { persist: true });
+      } else if (lastAppliedWidth !== null) {
+        saveStoredValue(PREVIEW_DOCK_WIDTH_KEY, String(lastAppliedWidth));
+      }
+      try {
+        dockResizer.releasePointerCapture?.(activePointerId);
+      } catch {
+        /* captura ya liberada */
+      }
+      activePointerId = null;
+      lastAppliedWidth = null;
+      dockResizer.classList?.remove?.("is-dragging");
+      document?.body?.classList?.remove?.("is-resizing-preview-dock");
+    };
+
+    dockResizer.addEventListener("pointerdown", (event) => {
+      if (destroyed || !isDockedActive) return;
+      if (typeof event.button === "number" && event.button !== 0) return;
+      event.preventDefault?.();
+      activePointerId = typeof event.pointerId === "number" ? event.pointerId : 1;
+      dragStartX = Number(event.clientX) || 0;
+      const rect = typeof dockPanel.getBoundingClientRect === "function" ? dockPanel.getBoundingClientRect() : null;
+      dragStartWidth = rect && rect.width > 0 ? rect.width : readSavedDockWidth();
+      lastAppliedWidth = dragStartWidth;
+      dockResizer.classList?.add?.("is-dragging");
+      document?.body?.classList?.add?.("is-resizing-preview-dock");
+      try {
+        dockResizer.setPointerCapture?.(activePointerId);
+      } catch {
+        /* captura opcional */
+      }
+    }, listenOpts);
+
+    dockResizer.addEventListener("pointermove", (event) => {
+      if (activePointerId === null || destroyed) return;
+      if (typeof event.pointerId === "number" && event.pointerId !== activePointerId) return;
+      pendingClientX = Number(event.clientX) || 0;
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        if (!dockDragRaf) {
+          dockDragRaf = window.requestAnimationFrame(flushDockDragRaf);
+        }
+      } else {
+        flushDockDragRaf();
+      }
+    }, passiveListenOpts);
+
+    dockResizer.addEventListener("pointerup", endDockDrag, passiveListenOpts);
+    dockResizer.addEventListener("pointercancel", endDockDrag, passiveListenOpts);
+    dockResizer.addEventListener("lostpointercapture", endDockDrag, passiveListenOpts);
+
+    dockResizer.addEventListener("keydown", (event) => {
+      if (destroyed || !isDockedActive) return;
+      const step = 24;
+      const current = readSavedDockWidth();
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        applyDockWidth(current + step, { persist: true });
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        applyDockWidth(current - step, { persist: true });
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        applyDockWidth(DOCK_DEFAULT_WIDTH, { persist: true });
+      }
+    }, listenOpts);
+  }
+
+  window?.addEventListener?.("resize", () => {
+    if (destroyed) return;
+    if (isDockedActive) {
+      if (!canDockInCurrentViewport()) {
+        setDockMode(false, { persist: false });
+        return;
+      }
+      applyDockWidth(readSavedDockWidth(), { persist: false });
+    }
+    syncDockControls();
+  }, passiveListenOpts);
+
+  document?.addEventListener?.("visibilitychange", () => {
+    if (document.hidden) {
+      clearAutoReloadTimer();
+    }
+  }, listenOpts);
+
+  window?.addEventListener?.("pagehide", () => {
+    clearAutoReloadTimer();
+  }, listenOpts);
+
+  syncDockControls();
 
   jsModeBtn?.addEventListener("click", () => {
     if (destroyed) return;
@@ -681,19 +1046,7 @@ export function initLivePreviewModal({
   }, listenOpts);
 
   reloadBtn?.addEventListener("click", () => {
-    if (destroyed) return;
-    const { activeFileId } = getWorkspaceSnapshot();
-    const navigatedHtml =
-      currentPreviewPath &&
-      HTML_EXTENSIONS.has(getFileExtension(currentPreviewPath)) &&
-      (historyStack.length > 1 ||
-        (HTML_EXTENSIONS.has(activePreviewExt) &&
-          normalizePath(currentPreviewPath) !== normalizePath(activeFileId || "")));
-    if (navigatedHtml) {
-      void navigateToHtml(currentPreviewPath, false);
-      return;
-    }
-    void renderActiveTabPreview();
+    reloadCurrentPreview();
   }, listenOpts);
 
   toggleConsoleBtn?.addEventListener("click", () => {
@@ -706,6 +1059,38 @@ export function initLivePreviewModal({
 
   clearConsoleBtn?.addEventListener("click", () => {
     clearConsoleOutput();
+  }, listenOpts);
+
+  consoleList?.addEventListener("click", (event) => {
+    if (destroyed) return;
+    const jumpBtn = event.target?.closest?.(".preview-log-jump-btn");
+    if (jumpBtn) {
+      const meta = consoleActionMeta.get(jumpBtn);
+      if (!meta) return;
+      if (!isDockedActive) {
+        closePreview();
+      }
+      if (typeof onOpenFileAtLine === "function") {
+        onOpenFileAtLine(meta.filePath, meta.line, meta.column || 1);
+      } else if (typeof onGoToLine === "function" && meta.line > 0) {
+        onGoToLine(meta.line);
+      }
+      return;
+    }
+    const aiBtn = event.target?.closest?.(".preview-log-ai-btn");
+    if (aiBtn) {
+      const meta = consoleActionMeta.get(aiBtn);
+      if (!meta || typeof onAskAiFix !== "function") return;
+      if (!isDockedActive) {
+        closePreview();
+      }
+      onAskAiFix({
+        filePath: meta.filePath,
+        line: meta.line,
+        column: meta.column,
+        message: meta.message
+      });
+    }
   }, listenOpts);
 
   let iframeLoadController = null;
@@ -913,6 +1298,9 @@ export function initLivePreviewModal({
     currentSandboxMode = "";
     if (resetSrcdoc && iframe) {
       expectingControlledLoad = false;
+      if (typeof HTMLIFrameElement === "function" && iframe instanceof HTMLIFrameElement) {
+        iframeNeedsReplacement = true;
+      }
       if (iframe.getAttribute("srcdoc")) {
         expectingBlankUnload = true;
         iframe.srcdoc = "";
@@ -1021,7 +1409,68 @@ export function initLivePreviewModal({
         : level === "warn"
           ? "preview-log-item is-warn"
           : "preview-log-item";
-    item.textContent = safeText;
+
+    const textSpan = document.createElement("span");
+    textSpan.className = "preview-log-text";
+    textSpan.textContent = safeText;
+    if (!(typeof Node === "function" && item instanceof Node)) {
+      item.textContent = safeText;
+    }
+    item.appendChild(textSpan);
+
+    if (level === "error" || level === "warn") {
+      const snap = typeof getWorkspaceSnapshot === "function" ? getWorkspaceSnapshot() : null;
+      const files = Array.isArray(snap?.files) ? snap.files : [];
+      const activeFilePath = snap?.activeFileId || "";
+      const fallbackPath = currentPreviewPath || activeFilePath;
+      const parsed = parseConsoleErrorLocation(safeText, fallbackPath);
+      const targetFile = resolveErrorTargetFile(files, parsed?.filePath || "", fallbackPath);
+      const resolvedPath = targetFile?.path || parsed?.filePath || fallbackPath || "";
+      const line = parsed && Number.isFinite(parsed.line) && parsed.line >= 1 ? parsed.line : null;
+      const column = parsed && Number.isFinite(parsed.column) && parsed.column >= 1 ? parsed.column : null;
+
+      const canJump = Boolean(line && (typeof onOpenFileAtLine === "function" || typeof onGoToLine === "function"));
+      const canAskAi = level === "error" && typeof onAskAiFix === "function";
+
+      if (canJump || canAskAi) {
+        const actionsEl = document.createElement("div");
+        actionsEl.className = "preview-log-actions";
+
+        if (canJump) {
+          const jumpBtn = document.createElement("button");
+          jumpBtn.type = "button";
+          jumpBtn.className = "preview-log-jump-btn";
+          const shortName = resolvedPath ? resolvedPath.split("/").pop() : "";
+          jumpBtn.textContent = shortName ? `Ir a ${shortName}:L${line}` : `Ir a L${line}`;
+          jumpBtn.setAttribute(
+            "title",
+            resolvedPath
+              ? `Ir a ${resolvedPath} línea ${line}${column ? `, columna ${column}` : ""}`
+              : `Ir a la línea ${line}`
+          );
+          consoleActionMeta.set(jumpBtn, { filePath: resolvedPath, line, column: column || 1 });
+          actionsEl.appendChild(jumpBtn);
+        }
+
+        if (canAskAi) {
+          const aiBtn = document.createElement("button");
+          aiBtn.type = "button";
+          aiBtn.className = "preview-log-ai-btn";
+          aiBtn.textContent = "Corregir con IA";
+          aiBtn.setAttribute("title", "Enviar este error al asistente IA para analizar y corregir");
+          consoleActionMeta.set(aiBtn, {
+            filePath: resolvedPath,
+            line: line || undefined,
+            column: column || undefined,
+            message: safeText
+          });
+          actionsEl.appendChild(aiBtn);
+        }
+
+        item.appendChild(actionsEl);
+      }
+    }
+
     consoleList.appendChild(item);
     scheduleConsoleScrollBottom();
   }
@@ -1094,9 +1543,17 @@ export function initLivePreviewModal({
     await acornPromise;
     if (destroyed || openSeq !== renderSeq) return;
     primePreviewHeaderForOpen();
-    if (!dialog.open) {
-      dialog.showModal();
+    if (preferredDockMode === "dock" && canDockInCurrentViewport()) {
+      mountShellIntoDock();
+    } else {
+      if (isDockedActive) {
+        unmountDockShellToDialog();
+      }
+      if (!dialog.open) {
+        dialog.showModal();
+      }
     }
+    syncDockControls();
     await renderActiveTabPreview();
   }
 
@@ -1123,6 +1580,7 @@ export function initLivePreviewModal({
     if (unavailableTitleEl) unavailableTitleEl.textContent = messageTitle;
     if (unavailableDescEl) unavailableDescEl.textContent = messageDesc;
     if (unavailableBox) unavailableBox.hidden = false;
+    syncDockControls();
   }
 
   function showRunnableIframe({
@@ -1167,7 +1625,7 @@ export function initLivePreviewModal({
       const sandboxChanged = prevSandbox !== sandboxValue;
 
       if (
-        (wasWrapperHidden || wasIframeHidden || sandboxChanged) &&
+        (wasWrapperHidden || wasIframeHidden || sandboxChanged || iframeNeedsReplacement) &&
         typeof HTMLIFrameElement === "function" &&
         iframe instanceof HTMLIFrameElement &&
         iframe.parentNode &&
@@ -1185,12 +1643,14 @@ export function initLivePreviewModal({
         iframeLoadController?.abort();
         iframe.parentNode.replaceChild(freshIframe, iframe);
         iframe = freshIframe;
+        iframeNeedsReplacement = false;
         bindIframeLoad(iframe);
       } else {
         if (typeof iframe.setAttribute === "function") {
           iframe.setAttribute("sandbox", sandboxValue);
         }
         iframe.hidden = false;
+        iframeNeedsReplacement = false;
       }
 
       if (typeof iframe.getBoundingClientRect === "function") {
@@ -1224,6 +1684,7 @@ export function initLivePreviewModal({
         jsModeBtn.hidden = true;
       }
     }
+    syncDockControls();
   }
 
   async function showCRunnerView(activeFile, companionFiles = [], expectedSeq = renderSeq, projectId = "") {
@@ -1315,15 +1776,28 @@ export function initLivePreviewModal({
           }
         },
         onGoToLine(lineNum) {
-          handlePreviewCloseCleanup();
-          dialog?.close();
-          if (typeof onGoToLine === "function") {
+          if (!isDockedActive) {
+            closePreview();
+          }
+          if (typeof onOpenFileAtLine === "function" && activeFile?.path) {
+            onOpenFileAtLine(activeFile.path, lineNum, 1);
+          } else if (typeof onGoToLine === "function") {
             onGoToLine(lineNum);
           }
-        }
+        },
+        onAskAiFix:
+          typeof onAskAiFix === "function"
+            ? (payload) => {
+                if (!isDockedActive) {
+                  closePreview();
+                }
+                onAskAiFix(payload);
+              }
+            : undefined
       });
       activeCRunnerDestroy = runnerInstance?.destroy || null;
     }
+    syncDockControls();
   }
 
   async function renderActiveTabPreview() {
@@ -1717,10 +2191,41 @@ export function initLivePreviewModal({
     });
   }
 
+  function notifyDocumentChanged(_filePath) {
+    if (destroyed || !previewSessionActive || !isDockedActive || !autoReloadEnabled) return;
+    if (typeof document !== "undefined" && document.hidden) {
+      clearAutoReloadTimer();
+      return;
+    }
+    if (!isAutoReloadableMode()) return;
+    clearAutoReloadTimer();
+    autoReloadTimer = setTimeout(() => {
+      autoReloadTimer = null;
+      if (destroyed || !previewSessionActive || !isDockedActive || !autoReloadEnabled) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (!isAutoReloadableMode()) return;
+      reloadCurrentPreview();
+    }, AUTO_RELOAD_DEBOUNCE_MS);
+  }
+
   return {
     openPreview,
+    closePreview,
+    isOpen: () => Boolean(previewSessionActive && (isDockedActive || dialog?.open)),
+    isDocked: () => Boolean(previewSessionActive && isDockedActive),
+    setDockMode,
+    notifyDocumentChanged,
     destroy() {
       destroyed = true;
+      clearAutoReloadTimer();
+      if (dockDragRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(dockDragRaf);
+        dockDragRaf = 0;
+      }
+      document?.body?.classList?.remove?.("is-resizing-preview-dock");
+      if (isDockedActive) {
+        unmountDockShellToDialog();
+      }
       if (previewSessionActive) {
         handlePreviewCloseCleanup();
       } else {

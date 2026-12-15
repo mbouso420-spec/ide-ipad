@@ -227,6 +227,73 @@ async function initApp() {
     refreshTopbarBadge: () => github?.refreshTopbarBadge()
   });
 
+  let livePreviewInstance = null;
+  let livePreviewInitPromise = null;
+
+  function ensureRightPanelVisible() {
+    if (typeof layout?.setRightPanelVisible === "function") {
+      layout.setRightPanelVisible(true);
+      return;
+    }
+    if (layout?.isZenMode?.()) {
+      layout.toggleZenMode(false);
+    }
+    if (layout && !layout.isRightPanelOpen?.()) {
+      layout.toggleRightPanel?.();
+    }
+  }
+
+  async function openFileAtLine(filePath, line, _column) {
+    if (appDestroyed) return;
+    const normalizedTarget = filePath ? normalizePath(filePath) : "";
+    const targetFile = normalizedTarget
+      ? filesOnly.find((f) => f && f.path && normalizePath(f.path) === normalizedTarget) || null
+      : null;
+    if (targetFile && targetFile.id !== activeFileId) {
+      await projectLifecycle.openOrFocusFile(targetFile.path);
+    }
+    if (appDestroyed) return;
+    if (typeof line === "number" && Number.isFinite(line) && line > 0) {
+      editor?.goToLine?.(line);
+    }
+    editor?.focus?.();
+  }
+
+  async function handleAskAiFix({ filePath, line, column, message } = {}) {
+    if (appDestroyed) return;
+    const normalizedTarget = filePath ? normalizePath(filePath) : "";
+    const targetFile =
+      (normalizedTarget
+        ? filesOnly.find((f) => f && f.path && normalizePath(f.path) === normalizedTarget)
+        : null) ||
+      (activeFileId ? filesOnly.find((f) => f.id === activeFileId) : null) ||
+      null;
+
+    if (targetFile && !isBinaryFile(targetFile) && targetFile.contentLoaded === false) {
+      try {
+        await githubLazySync.ensureFileContentLoaded(targetFile);
+      } catch {
+        /* continuar con el contenido disponible en memoria */
+      }
+    }
+    if (appDestroyed) return;
+
+    if (livePreviewInstance?.isOpen?.() && !livePreviewInstance?.isDocked?.()) {
+      livePreviewInstance.closePreview?.();
+    }
+    ensureRightPanelVisible();
+
+    const resolvedPath = targetFile?.path || filePath || "";
+    const code = targetFile && !isBinaryFile(targetFile) ? (targetFile.content ?? "") : "";
+    chat?.askAboutError?.({
+      filePath: resolvedPath,
+      line,
+      column,
+      message,
+      code
+    });
+  }
+
   const diagnosticsPanel = initDiagnosticsPanel({
     panelEl: document.getElementById("diagnostics-panel"),
     statusBtnEl: document.getElementById("status-diagnostics-btn"),
@@ -237,6 +304,9 @@ async function initApp() {
     },
     onClearDiagnostics() {
       editor?.clearErrorMarkers?.();
+    },
+    onAskAiFix(payload) {
+      void handleAskAiFix(payload);
     }
   });
 
@@ -362,7 +432,10 @@ async function initApp() {
         onDirtyChange: (target, nowDirty) => tabManager?.updateTabDirtyBadge(target.id, nowDirty),
         getActiveProject: () => activeProject,
         scheduleAutosave: (pid, path, content) => autosaveManager.scheduleAutosave(pid, path, content),
-        onAfterEdit: (path, content) => splitController?.syncDoc(path, content)
+        onAfterEdit: (path, content) => {
+          splitController?.syncDoc(path, content);
+          livePreviewInstance?.notifyDocumentChanged?.(path);
+        }
       });
     },
     onSelectionChange(selection) {
@@ -696,9 +769,6 @@ async function initApp() {
     onCloudBackupProject: explorerActions.onCloudBackupProject
   });
 
-  let livePreviewInstance = null;
-  let livePreviewInitPromise = null;
-
   function ensureLivePreviewModal() {
     if (livePreviewInstance) return Promise.resolve(livePreviewInstance);
     if (!livePreviewInitPromise) {
@@ -743,6 +813,12 @@ async function initApp() {
             onGoToLine(lineNum) {
               editor?.goToLine?.(lineNum);
             },
+            onOpenFileAtLine(filePath, lineNum, colNum) {
+              void openFileAtLine(filePath, lineNum, colNum);
+            },
+            onAskAiFix(payload) {
+              void handleAskAiFix(payload);
+            },
             async onBeforePreview() {
               await autosaveManager.flushPendingSaves();
               const activeFile = activeFileId ? filesOnly.find((f) => f.id === activeFileId) : null;
@@ -768,6 +844,17 @@ async function initApp() {
       if (inst && !appDestroyed) {
         await inst.openPreview();
       }
+    },
+    closePreview() {
+      livePreviewInstance?.closePreview?.();
+    },
+    isOpen: () => Boolean(livePreviewInstance?.isOpen?.()),
+    isDocked: () => Boolean(livePreviewInstance?.isDocked?.()),
+    setDockMode(docked) {
+      return livePreviewInstance?.setDockMode?.(docked) ?? false;
+    },
+    notifyDocumentChanged(filePath) {
+      livePreviewInstance?.notifyDocumentChanged?.(filePath);
     },
     destroy() {
       livePreviewInstance?.destroy?.();
@@ -803,6 +890,7 @@ async function initApp() {
     getContextSnapshot,
     getTokenContextSnapshot,
     initialPanelVisible: lastRightPanelVisible ?? undefined,
+    onEnsurePanelVisible: ensureRightPanelVisible,
     onOpenKeyVault() {
       settingsModal?.open?.();
       document.getElementById("settings-tab-storage")?.click?.();
@@ -990,7 +1078,10 @@ async function initApp() {
     renderTabs: (opts) => tabManager.renderTabs(opts),
     onDirtyChange: (target, nowDirty) => tabManager.updateTabDirtyBadge(target.id, nowDirty),
     scheduleAutosave: (pid, path, content) => autosaveManager.scheduleAutosave(pid, path, content),
-    onSyncMainDoc: (filePath, newContent) => editor.syncDoc(filePath, newContent),
+    onSyncMainDoc: (filePath, newContent) => {
+      editor.syncDoc(filePath, newContent);
+      livePreviewInstance?.notifyDocumentChanged?.(filePath);
+    },
     onFocusMain: () => editor.focus()
   });
 

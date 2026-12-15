@@ -382,6 +382,134 @@ export function rewriteProgrammaticNavigation(code) {
   return lastCopied === 0 ? src : out + src.slice(lastCopied);
 }
 
+const SRCDOC_LINE_MAP_MARKER = "/*__STUDIO_LINE_MAP__*/[]";
+
+/**
+ * Devuelve el número de línea 1-based correspondiente a un offset de carácter dentro de `text`.
+ * @param {string} text
+ * @param {number} charOffset
+ * @returns {number}
+ */
+export function countLineNumberAtOffset(text, charOffset) {
+  const src = String(text || "");
+  const limit = Math.max(0, Math.min(src.length, Number(charOffset) || 0));
+  let line = 1;
+  for (let i = 0; i < limit; i += 1) {
+    if (src.charCodeAt(i) === 10) line += 1;
+  }
+  return line;
+}
+
+/**
+ * Cuenta cuántas líneas (mínimo 1) ocupa un bloque de código.
+ * @param {string} code
+ * @returns {number}
+ */
+export function countCodeLines(code) {
+  const src = String(code || "");
+  if (!src) return 1;
+  let lines = 1;
+  for (let i = 0; i < src.length; i += 1) {
+    if (src.charCodeAt(i) === 10) lines += 1;
+  }
+  return lines;
+}
+
+/**
+ * Extrae rangos `srcdocLine -> { file, origStartLine }` para cada módulo definido dentro de
+ * un bundle virtual generado por `formatVirtualModuleExecution`.
+ * @param {string} bundledCode
+ * @param {number} bundleStartLine
+ * @returns {Array<{ s: number, e: number, o: number, f: string }>}
+ */
+export function extractVirtualModuleLineEntries(bundledCode, bundleStartLine) {
+  const src = String(bundledCode || "");
+  const start = Math.trunc(Number(bundleStartLine) || 0);
+  if (!src || start < 1) return [];
+  const lines = src.split("\n");
+  const headerRe =
+    /^__studioDefine\(("(?:[^"\\]|\\.)*"),\s*(?:async\s+)?function\s*\(__studioRequire,\s*module,\s*exports(?:,\s*__studioRequireAsync)?\)\s*\{\r?$/;
+  const entries = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = headerRe.exec(lines[i]);
+    if (!m) continue;
+    let modFile = "";
+    try {
+      modFile = String(JSON.parse(m[1]) || "").trim();
+    } catch {
+      modFile = "";
+    }
+    if (!modFile) continue;
+    const bodyStartIdx = i + 1;
+    let closeIdx = -1;
+    for (let j = bodyStartIdx; j < lines.length; j += 1) {
+      if (lines[j] === "});" || lines[j] === "});\r") {
+        const nextLine = lines[j + 1] || "";
+        if (
+          j + 1 >= lines.length ||
+          nextLine.startsWith("__studioDefine(") ||
+          nextLine.startsWith("__studioRequire(") ||
+          nextLine.startsWith("await __studioRequireAsync(")
+        ) {
+          closeIdx = j;
+          break;
+        }
+      }
+    }
+    if (closeIdx > bodyStartIdx) {
+      let effectiveBodyStart = bodyStartIdx;
+      while (effectiveBodyStart < closeIdx) {
+        const preambleLine = lines[effectiveBodyStart];
+        if (
+          preambleLine.startsWith("__studioExport(exports, ") ||
+          preambleLine.startsWith("const __studioSync = function(__v)")
+        ) {
+          effectiveBodyStart += 1;
+        } else {
+          break;
+        }
+      }
+      if (closeIdx > effectiveBodyStart) {
+        entries.push({
+          s: start + effectiveBodyStart,
+          e: start + closeIdx - 1,
+          o: 1,
+          f: modFile
+        });
+      }
+      i = closeIdx;
+    }
+  }
+  return entries;
+}
+
+/**
+ * Inyecta el mapa de líneas `srcdoc -> { f, o }` en una única línea JSON segura dentro de
+ * `buildConsoleBridgeScript`, sin desplazar ninguna línea posterior del documento HTML.
+ * @param {string} html
+ * @param {Array<{ s: number, e: number, o?: number, f: string }>} entries
+ * @returns {string}
+ */
+export function injectSrcdocLineMap(html, entries) {
+  const doc = String(html || "");
+  if (!Array.isArray(entries) || entries.length === 0) return doc;
+  const markerIdx = doc.indexOf(SRCDOC_LINE_MAP_MARKER);
+  if (markerIdx === -1) return doc;
+  const cleanEntries = [];
+  for (const item of entries) {
+    if (!item || typeof item !== "object") continue;
+    const s = Math.trunc(Number(item.s));
+    const e = Math.trunc(Number(item.e));
+    const o = Math.trunc(Number(item.o || 1));
+    const f = typeof item.f === "string" ? item.f.trim() : "";
+    if (!(s >= 1) || !(e >= s)) continue;
+    cleanEntries.push({ s, e, o: o >= 1 ? o : 1, f });
+  }
+  if (cleanEntries.length === 0) return doc;
+  const serialized = escapeJsonForInlineScript(cleanEntries).replace(/[\r\n]+/g, "");
+  return doc.slice(0, markerIdx) + serialized + doc.slice(markerIdx + SRCDOC_LINE_MAP_MARKER.length);
+}
+
 export function buildConsoleBridgeScript(mirrorOnScreen, options = {}) {
   const rawNonce = typeof options === "string"
     ? options
@@ -394,6 +522,43 @@ ${buildLoopGuardRuntime()}
   var mirror = ${mirrorOnScreen ? "true" : "false"};
   var bridgeNonce = ${serializedNonce};
   var MAX_LOG_CHARS = 16384;
+  var SCRIPT_LINE_MAP = ${SRCDOC_LINE_MAP_MARKER};
+  function cleanBridgeFilename(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return "";
+    if (/^(?:about:|blob:|data:|javascript:|https?:|file:|filesystem:|chrome-extension:|moz-extension:|safari-)/i.test(s)) return "";
+    if (/^srcdoc$/i.test(s)) return "";
+    s = s.replace(/\\\\/g, "/").replace(/^\\.\\//, "").replace(/^\\/+/, "");
+    return s;
+  }
+  function mapSrcdocLocation(line, col) {
+    var ln = Number(line);
+    if (!(ln > 0 && ln < 1e9)) return null;
+    ln = Math.floor(ln);
+    var cn = Number(col);
+    cn = cn > 0 && cn < 1e9 ? Math.floor(cn) : 0;
+    if (Array.isArray(SCRIPT_LINE_MAP)) {
+      for (var i = 0; i < SCRIPT_LINE_MAP.length; i += 1) {
+        var entry = SCRIPT_LINE_MAP[i];
+        if (entry && ln >= entry.s && ln <= entry.e) {
+          return { file: cleanBridgeFilename(entry.f || ""), line: (ln - entry.s) + (entry.o || 1), col: cn };
+        }
+      }
+    }
+    return { file: "", line: ln, col: cn };
+  }
+  function rewriteSrcdocStackText(text) {
+    if (typeof text !== "string" || !text) return text;
+    if (!Array.isArray(SCRIPT_LINE_MAP) || SCRIPT_LINE_MAP.length === 0) return text;
+    return text.replace(/(?:about:)?srcdoc:(\\d+)(?::(\\d+))?/gi, function (full, lnStr, colStr) {
+      var mapped = mapSrcdocLocation(lnStr, colStr || 0);
+      if (!mapped) return full;
+      if (mapped.file) {
+        return mapped.file + ":" + mapped.line + (mapped.col > 0 ? ":" + mapped.col : "");
+      }
+      return "about:srcdoc:" + mapped.line + (mapped.col > 0 ? ":" + mapped.col : "");
+    });
+  }
   function postToParent(payload) {
     if (bridgeNonce) {
       payload.nonce = bridgeNonce;
@@ -402,7 +567,7 @@ ${buildLoopGuardRuntime()}
   }
   function formatArgs(args) {
     var out = Array.prototype.slice.call(args).map(function (item) {
-      if (typeof item === "string") return item;
+      if (typeof item === "string") return rewriteSrcdocStackText(item);
       if (item === undefined) return "undefined";
       if (item === null) return "null";
       if (typeof item === "bigint") return item.toString() + "n";
@@ -410,7 +575,18 @@ ${buildLoopGuardRuntime()}
       if (typeof item === "function") return "[Function " + (item.name || "anon") + "]";
       if (item instanceof Error) {
         var header = (item.name || "Error") + ": " + (item.message || "");
-        return item.stack ? header + "\\n" + item.stack : header;
+        if (item.stack) {
+          return header + "\\n" + rewriteSrcdocStackText(item.stack);
+        }
+        var errLine = Number(item.lineno || item.lineNumber || item.line || 0);
+        var errCol = Number(item.colno || item.columnNumber || item.column || 0);
+        if (errLine > 0) {
+          var mappedErr = mapSrcdocLocation(errLine, errCol);
+          if (mappedErr) {
+            return header + formatErrorLocation(mappedErr.file, mappedErr.line, mappedErr.col);
+          }
+        }
+        return header;
       }
       try {
         return JSON.stringify(item, null, 2);
@@ -479,6 +655,58 @@ ${buildLoopGuardRuntime()}
       };
     });
   })();
+  function extractStackLocation(stack) {
+    if (typeof stack !== "string" || !stack) return null;
+    var lines = stack.split(/\\r?\\n/);
+    var maxLines = lines.length < 12 ? lines.length : 12;
+    var fallbackLoc = null;
+    for (var i = 0; i < maxLines; i += 1) {
+      var rawLine = lines[i];
+      if (!rawLine) continue;
+      var maskedLine = rawLine.replace(/\\b(?:https?|blob|data|file|filesystem|chrome-extension|moz-extension|safari-web-extension|safari-extension):[^\\s)"'<>]+/gi, " ");
+      var fileMatch = /(?:^|[\\s(@])((?:\\.{0,2}\\/)?[^\\s:/\\\\()[\\]"'@<>]+(?:\\/[^\\s:/\\\\()[\\]"'@<>]+)*\\.[A-Za-z][A-Za-z0-9_]{0,11}):(\\d+)(?::(\\d+))?(?=$|[\\s)\\]])/.exec(maskedLine);
+      if (fileMatch) {
+        var fName = cleanBridgeFilename(fileMatch[1]);
+        var fLine = Number(fileMatch[2]);
+        var fCol = fileMatch[3] ? Number(fileMatch[3]) : 0;
+        if (fName && fLine > 0 && fLine < 1e9) {
+          return { file: fName, line: Math.floor(fLine), col: fCol > 0 && fCol < 1e9 ? Math.floor(fCol) : 0, mapped: true };
+        }
+      }
+      var srcdocMatch = /(?:about:)?srcdoc:(\\d+)(?::(\\d+))?/i.exec(rawLine);
+      if (srcdocMatch) {
+        var sLine = Number(srcdocMatch[1]);
+        var sCol = srcdocMatch[2] ? Number(srcdocMatch[2]) : 0;
+        if (sLine > 0 && sLine < 1e9) {
+          var mappedSrcdoc = mapSrcdocLocation(sLine, sCol);
+          if (mappedSrcdoc && mappedSrcdoc.file) {
+            return { file: mappedSrcdoc.file, line: mappedSrcdoc.line, col: mappedSrcdoc.col, mapped: true };
+          }
+          if (!fallbackLoc) {
+            fallbackLoc = {
+              file: "",
+              line: mappedSrcdoc ? mappedSrcdoc.line : Math.floor(sLine),
+              col: mappedSrcdoc ? mappedSrcdoc.col : (sCol > 0 && sCol < 1e9 ? Math.floor(sCol) : 0),
+              mapped: true
+            };
+          }
+        }
+      }
+    }
+    return fallbackLoc;
+  }
+  function formatErrorLocation(file, line, col) {
+    var ln = Number(line);
+    if (!(ln > 0 && ln < 1e9)) return "";
+    ln = Math.floor(ln);
+    var cn = Number(col);
+    cn = cn > 0 && cn < 1e9 ? Math.floor(cn) : 0;
+    var safeFile = cleanBridgeFilename(file);
+    if (safeFile) {
+      return " (" + safeFile + ":" + ln + (cn > 0 ? ":" + cn : "") + ")";
+    }
+    return " (línea " + ln + (cn > 0 ? ":" + cn : "") + ")";
+  }
   window.addEventListener("error", function (e) {
     var stErr = document.getElementById("__js_status");
     if (stErr) {
@@ -486,8 +714,39 @@ ${buildLoopGuardRuntime()}
       stErr.style.color = "var(--err)";
       stErr.textContent = "Error en ejecución";
     }
-    var fromLoopGuard = /Bucle detenido en la línea/.test(e.message || "");
-    send("error", [e.message + (e.lineno && !fromLoopGuard ? " (línea " + e.lineno + ")" : "")]);
+    var baseMsg = e && e.message ? String(e.message) : "Error en ejecución";
+    var fromLoopGuard = /Bucle detenido en la línea/.test(baseMsg);
+    var suffix = "";
+    if (!fromLoopGuard) {
+      var locFile = e && e.filename ? cleanBridgeFilename(e.filename) : "";
+      var locLine = e && Number(e.lineno) > 0 ? Math.floor(Number(e.lineno)) : 0;
+      var locCol = e && Number(e.colno) > 0 ? Math.floor(Number(e.colno)) : 0;
+      var locMapped = false;
+      if (!locFile && locLine > 0) {
+        var mappedEv = mapSrcdocLocation(locLine, locCol);
+        if (mappedEv && (mappedEv.file || mappedEv.line !== locLine)) {
+          locFile = mappedEv.file;
+          locLine = mappedEv.line;
+          locCol = mappedEv.col;
+          locMapped = true;
+        }
+      }
+      if (!locMapped && (!locLine || !locFile)) {
+        var stackLoc = extractStackLocation(e && e.error && e.error.stack);
+        if (stackLoc) {
+          if ((!locFile && stackLoc.file && stackLoc.line > 0) || (!locLine && stackLoc.line > 0)) {
+            locFile = stackLoc.file;
+            locLine = stackLoc.line;
+            locCol = stackLoc.col;
+          }
+        }
+      }
+      suffix = formatErrorLocation(locFile, locLine, locCol);
+      if (suffix && baseMsg.indexOf(suffix.trim()) !== -1) {
+        suffix = "";
+      }
+    }
+    send("error", [baseMsg + suffix]);
   });
   var reportedImgErrors = Object.create(null);
   var reportedImgCount = 0;
@@ -520,13 +779,44 @@ ${buildLoopGuardRuntime()}
       stErr.style.color = "var(--err)";
       stErr.textContent = "Error en ejecución";
     }
+    var reason = e ? e.reason : null;
     var reasonText = "Promesa rechazada desconocida";
     try {
-      reasonText = e.reason && e.reason.message ? e.reason.message : String(e.reason);
+      reasonText = reason && reason.message ? String(reason.message) : String(reason);
     } catch (_) {
       reasonText = "[objeto de rechazo no serializable]";
     }
-    send("error", ["Promesa rechazada: " + reasonText]);
+    var rejSuffix = "";
+    if (!/Bucle detenido en la línea/.test(reasonText)) {
+      var rFile = reason && typeof reason === "object" ? cleanBridgeFilename(reason.fileName || reason.sourceURL || "") : "";
+      var rLine = reason && typeof reason === "object" ? Number(reason.lineno || reason.lineNumber || reason.line || 0) : 0;
+      var rCol = reason && typeof reason === "object" ? Number(reason.colno || reason.columnNumber || reason.column || 0) : 0;
+      var rMapped = false;
+      if (!rFile && rLine > 0) {
+        var mappedRej = mapSrcdocLocation(rLine, rCol);
+        if (mappedRej && (mappedRej.file || mappedRej.line !== rLine)) {
+          rFile = mappedRej.file;
+          rLine = mappedRej.line;
+          rCol = mappedRej.col;
+          rMapped = true;
+        }
+      }
+      if (!rMapped && (!rFile || !(rLine > 0))) {
+        var rStack = reason && typeof reason === "object" && typeof reason.stack === "string" ? extractStackLocation(reason.stack) : null;
+        if (rStack) {
+          if ((!rFile && rStack.file && rStack.line > 0) || (!(rLine > 0) && rStack.line > 0)) {
+            rFile = rStack.file;
+            rLine = rStack.line;
+            rCol = rStack.col;
+          }
+        }
+      }
+      rejSuffix = formatErrorLocation(rFile, rLine, rCol);
+      if (rejSuffix && reasonText.indexOf(rejSuffix.trim()) !== -1) {
+        rejSuffix = "";
+      }
+    }
+    send("error", ["Promesa rechazada: " + reasonText + rejSuffix]);
   });
   // Shim seguro en memoria para localStorage/sessionStorage/history dentro de iframe sandbox (origin 'null')
   (function () {

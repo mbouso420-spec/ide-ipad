@@ -50,7 +50,7 @@ import {
   fetchLiveFreeModels
 } from "../ai/providers.js";
 
-export const APP_VERSION = "1.5.3";
+export const APP_VERSION = "1.6.0";
 const SW_SHELL_CACHE_PREFIX = "studio-ide-shell-";
 const MAX_VAULT_FILE_BYTES = 1024 * 1024;
 const QUOTA_TICK_INTERVAL_MS = 1000;

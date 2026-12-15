@@ -3,20 +3,22 @@ import { icon } from "./icons.js";
 
 /**
  * Panel táctil y accesible de Diagnósticos (errores y advertencias) para iPadOS y escritorio.
- * Permite leer el mensaje completo de cada problema y saltar a su línea con un toque.
+ * Permite leer el mensaje completo de cada problema, saltar a su línea o enviarlo al Asistente IA con un toque.
  *
  * @param {{
  *   panelEl?: HTMLElement | null,
  *   statusBtnEl?: HTMLElement | null,
  *   onJumpToLine?: (line: number, column?: number) => void,
- *   onClearDiagnostics?: () => void
+ *   onClearDiagnostics?: () => void,
+ *   onAskAiFix?: (diagnostic: { filePath: string, line: number, column: number, severity: string, message: string }) => void
  * }} [options]
  */
 export function initDiagnosticsPanel({
   panelEl = typeof document !== "undefined" ? document.getElementById("diagnostics-panel") : null,
   statusBtnEl = typeof document !== "undefined" ? document.getElementById("status-diagnostics-btn") : null,
   onJumpToLine = null,
-  onClearDiagnostics = null
+  onClearDiagnostics = null,
+  onAskAiFix = null
 } = {}) {
   const listenerController = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = listenerController ? { signal: listenerController.signal } : undefined;
@@ -124,13 +126,16 @@ export function initDiagnosticsPanel({
       : null;
 
     currentDiagnostics.forEach((diag, idx) => {
+      const row = document.createElement("div");
+      row.className = "diagnostics-row";
+      row.setAttribute("role", "listitem");
+
       const itemBtn = document.createElement("button");
       itemBtn.type = "button";
       itemBtn.className = `diagnostics-item ${diag.severity === "warning" ? "is-warning" : "is-error"}`;
-      itemBtn.setAttribute("role", "listitem");
-      itemBtn.dataset.diagIndex = String(idx);
-      itemBtn.dataset.line = String(diag.line);
-      itemBtn.dataset.column = String(diag.column);
+      itemBtn.setAttribute("data-diag-index", String(idx));
+      itemBtn.setAttribute("data-line", String(diag.line));
+      itemBtn.setAttribute("data-column", String(diag.column));
 
       const badge = diag.severity === "warning" ? "⚠" : "✖";
       itemBtn.innerHTML = `
@@ -138,7 +143,20 @@ export function initDiagnosticsPanel({
         <span class="diagnostics-item-loc code-font">L${diag.line}:${diag.column}</span>
         <span class="diagnostics-item-msg">${escapeHtml(diag.message)}</span>
       `;
-      (frag || list).appendChild(itemBtn);
+      row.appendChild(itemBtn);
+
+      if (typeof onAskAiFix === "function") {
+        const aiFixBtn = document.createElement("button");
+        aiFixBtn.type = "button";
+        aiFixBtn.className = "btn btn-ghost btn-sm diagnostics-ai-fix-btn";
+        aiFixBtn.setAttribute("data-diag-index", String(idx));
+        aiFixBtn.setAttribute("title", "Explicar y corregir este error con el Asistente IA");
+        aiFixBtn.setAttribute("aria-label", `Corregir error en línea ${diag.line} con IA`);
+        aiFixBtn.innerHTML = `${icon("sparkles")}<span>IA</span>`;
+        row.appendChild(aiFixBtn);
+      }
+
+      (frag || list).appendChild(row);
     });
 
     if (frag) {
@@ -198,6 +216,23 @@ export function initDiagnosticsPanel({
       event.preventDefault?.();
       event.stopPropagation?.();
       close();
+      return;
+    }
+    const aiFixBtn = event.target?.closest?.(".diagnostics-ai-fix-btn");
+    if (aiFixBtn) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      const idx = parseInt(aiFixBtn.dataset?.diagIndex ?? aiFixBtn.getAttribute?.("data-diag-index"), 10);
+      const diag = Number.isInteger(idx) ? currentDiagnostics[idx] : null;
+      if (diag && typeof onAskAiFix === "function") {
+        onAskAiFix({
+          filePath: currentFilePath,
+          line: diag.line,
+          column: diag.column,
+          severity: diag.severity,
+          message: diag.message
+        });
+      }
       return;
     }
     const itemBtn = event.target?.closest?.(".diagnostics-item");

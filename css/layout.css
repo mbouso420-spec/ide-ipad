@@ -621,7 +621,9 @@ body[data-zen-mode="true"] .ide-topbar {
 
 body[data-zen-mode="true"] .ide-panel-left,
 body[data-zen-mode="true"] .ide-panel-right,
-body[data-zen-mode="true"] .ide-resizer {
+body[data-zen-mode="true"] .ide-resizer,
+body[data-zen-mode="true"] .pane-resizer-preview,
+body[data-zen-mode="true"] .preview-dock-panel {
   display: none !important;
 }
 
@@ -791,5 +793,107 @@ body[data-zen-mode="true"] .btn-exit-zen:focus-visible {
 
   .btn-status-action::after {
     inset: -10px;
+  }
+}
+
+/* ==========================================================================
+   Live Preview Dock (Vista Previa acoplada lado a lado en escritorio / iPad horizontal)
+   ========================================================================== */
+:root {
+  --preview-dock-w: 440px;
+}
+
+.pane-resizer.pane-resizer-preview {
+  width: var(--resizer-track);
+  flex-shrink: 0;
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pane-resizer.pane-resizer-preview[hidden] {
+  display: none;
+}
+
+.pane-resizer.pane-resizer-preview::before {
+  content: "";
+  position: absolute;
+  inset: 0 -6px;
+  z-index: var(--z-raised);
+}
+
+.pane-resizer.pane-resizer-preview::after {
+  content: "";
+  width: 2px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  background: var(--color-rule);
+  opacity: 0;
+  transition:
+    opacity var(--dur-micro) var(--ease-out),
+    background-color var(--dur-micro) var(--ease-out);
+}
+
+.pane-resizer.pane-resizer-preview:hover::after,
+.pane-resizer.pane-resizer-preview:focus-visible::after,
+.pane-resizer.pane-resizer-preview.is-dragging::after {
+  opacity: 1;
+  background: var(--color-accent-text);
+}
+
+.preview-dock-panel {
+  width: var(--preview-dock-w, 440px);
+  min-width: 280px;
+  max-width: min(760px, 56vw);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+}
+
+.preview-dock-panel[hidden] {
+  display: none;
+}
+
+.preview-dock-panel .preview-dialog-shell {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+}
+
+.preview-dock-panel .dialog-header {
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs);
+  padding-inline: var(--space-sm);
+}
+
+.preview-dock-panel .preview-file-badge {
+  max-width: 160px;
+}
+
+body.is-resizing-preview-dock {
+  user-select: none;
+  cursor: col-resize;
+}
+
+body.is-resizing-preview-dock .preview-iframe {
+  pointer-events: none;
+}
+
+@media (max-width: 899px) {
+  .pane-resizer.pane-resizer-preview,
+  .preview-dock-panel {
+    display: none !important;
   }
 }

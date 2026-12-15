@@ -1,6 +1,6 @@
 # Manual de Usuario — Studio IDE
 
-> **Versión:** `1.5.3`
+> **Versión:** `1.6.0`
 
 Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad o PC, dominar todos los atajos de teclado y gestos táctiles, diagnosticar errores al escribir, crear proyectos desde plantillas, gestionar ramas y commits selectivos en GitHub, previsualizar sitios web multi-página y compilar C/C++ incluso sin conexión, además de programar asistido por inteligencia artificial gratuita.
 
@@ -36,7 +36,7 @@ Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad
 
 ### Paso C: Actualizar la app en el iPad (sin barra de navegador)
 - **Aviso automático en 1 toque:** cuando haya una versión nueva publicada, aparecerá un cartel flotante abajo en el centro (**"Nueva versión disponible · Actualizar"**). Al tocar **Actualizar**, el IDE guarda tus cambios pendientes y recarga a la nueva versión automáticamente.
-- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.5.3 · Caché SW v52`), junto a los botones **Aplicar actualización ahora** (aparece en cuanto hay una versión lista para instalar en 1 toque), **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
+- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.6.0 · Caché SW v53`), junto a los botones **Aplicar actualización ahora** (aparece en cuanto hay una versión lista para instalar en 1 toque), **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
 
 ---
 
@@ -55,7 +55,7 @@ La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
 Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX (`.ts`/`.tsx` 100% offline)**, **JSON (`.json`)**, **HTML (`.html`)** o **CSS (`.css`)**, Studio IDE analiza la sintaxis automáticamente (con debounce de 500 ms para cuidar batería y fluidez en el iPad):
 - **Indicador en la barra de estado:** cuando hay errores o advertencias aparece el botón de diagnósticos (`✖ E  ⚠ W`) junto al lenguaje del archivo activo. En archivos HTML y CSS, el analizador también advierte 100% offline sobre **rutas de imágenes locales inexistentes, escapes `../` o diferencias de mayúsculas/minúsculas**.
 - **Panel táctil de diagnósticos:** tocá el contador en la barra de estado, cualquier marcador en el gutter del editor o una píldora de la regla lateral para desplegar el **Panel de Diagnósticos** encima de la barra de estado.
-- **Salto directo al problema:** tocá cualquier diagnóstico de la lista para ir directo a la línea y columna exactas (con objetivos táctiles cómodos de `44px` en iPadOS). Presioná `Escape` o tocá el botón de cierre para ocultarlo.
+- **Salto directo al problema y «Corregir con IA» en 1 toque:** tocá cualquier diagnóstico de la lista para ir directo a la línea y columna exactas (con objetivos táctiles cómodos de `44px` en iPadOS), o tocá el botón **IA** a la derecha de cada error para enviarlo al Asistente IA con el fragmento relevante ya redactado. Presioná `Escape` o tocá el botón de cierre para ocultarlo.
 - **10 Temas Visuales WCAG 2.1 AA (8 oscuros y 2 claros):** desde **Configuración (`Cmd/Ctrl + ,`) → Apariencia** podés elegir con un toque en la **cuadrícula visual de tarjetas de color** (o desde la Paleta de Comandos `Cmd/Ctrl + K`) entre `Studio Dark`, `Dracula`, `Nord`, `Monokai`, `Tokyo Night`, `Catppuccin Mocha`, `Gruvbox Dark`, `OLED Negro Puro`, `Studio Light` y `Solarized Light`, sincronizando automáticamente el color de la barra de Safari/iPadOS, el editor CodeMirror y el minimapa.
 
 <p align="center">
@@ -165,6 +165,11 @@ Al presionar el botón **Vista previa** en la barra superior:
 - **Botones de historial (Atrás / Adelante):** navegá entre las páginas visitadas exactamente igual que en un navegador real.
 - **Selector desplegable de páginas HTML:** en la cabecera del visor podés cambiar directamente entre cualquier archivo `.html` existente en el proyecto en un toque. El selector limpia automáticamente carpetas de compilación (`dist`, `build`, `node_modules`, etc.) para no duplicar opciones ni mostrar archivos innecesarios.
 - **Soporte transparente para repositorios remotos de GitHub:** si estás trabajando en un repositorio grande con carga bajo demanda (*lazy*), el IDE descarga automáticamente el código de la página que elijas y todas sus hojas de estilo CSS (incluyendo reglas modulares `@import`) y scripts JS vinculados antes de mostrarla, garantizando que el diseño y la interactividad se vean de inmediato sin pantallas en blanco.
+
+### Live Preview Dock (Vista Previa Acoplada con Auto-Recarga) y Consola Accionable
+- **Acoplar junto al editor (`Acoplar` / `Desacoplar`):** en PC o iPad en horizontal (`>= 900px`) podés tocar **Acoplar** en la barra superior de la vista previa para fijarla como panel lateral redimensionable junto al editor (tu preferencia y ancho se guardan automáticamente; si achicás la ventana por debajo de `900px`, vuelve sola a modo modal).
+- **Auto-recarga inteligente (`Auto`):** estando acoplada, activá **Auto** para que archivos web (HTML/CSS/JS/TS) y Markdown se recarguen automáticamente tras `650 ms` de pausa al editar (se desactiva automáticamente en Python, SQL, C/C++ y cuando la pestaña pasa a segundo plano).
+- **Salto directo a línea y «Corregir con IA» desde consola multi-lenguaje:** cuando aparece un error en la consola de JS/TS/JSX/HTML, Python/Pyodide, SQL o compiladores C/C++/Rust/Go/Java/C#, cada entrada incluye botones táctiles **Ir a archivo:L#** (abre el archivo y salta directo a la línea exacta) y **Corregir con IA** (abre el Asistente IA con el error y `±25` líneas de contexto sin exponer claves ni tokens).
 
 ### Emulador de medidas responsivas
 En la barra superior del modal de vista previa podés alternar el tamaño de pantalla:

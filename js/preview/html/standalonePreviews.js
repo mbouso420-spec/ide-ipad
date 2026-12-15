@@ -21,7 +21,14 @@ import {
   formatVirtualModuleExecution
 } from "../moduleBundler.js";
 import { buildWorkspaceAssetMap, createProjectAssetHelpers } from "./assetResolver.js";
-import { buildConsoleBridgeScript, rewriteProgrammaticNavigation } from "./consoleBridge.js";
+import {
+  buildConsoleBridgeScript,
+  rewriteProgrammaticNavigation,
+  countLineNumberAtOffset,
+  countCodeLines,
+  extractVirtualModuleLineEntries,
+  injectSrcdocLineMap
+} from "./consoleBridge.js";
 
 export function buildStandaloneTsPreview(tsFile, transformJs = (code) => code, options = {}) {
   const exactMap = options?.prebuiltExactMap || buildExactModuleMap(options?.assetMap || options?.companionFiles || null);
@@ -71,7 +78,10 @@ export function buildStandaloneJsPreview(jsFile, transformJs = (code) => code, o
   const isModule = Boolean(!usesLocalModules && (moduleUsage.hasModuleSyntax || moduleUsage.hasTopLevelAwait));
   const safeName = escapeHtmlText(String(jsFile?.path || "script.js"));
 
-  let scriptSnippet = "";
+  let scriptPrefix = "";
+  let scriptBody = "";
+  let scriptSuffix = "";
+  let isVirtualBundle = false;
   if (usesLocalModules) {
     const cssAssetMap =
       options?.assetMap instanceof Map
@@ -109,70 +119,23 @@ export function buildStandaloneJsPreview(jsFile, transformJs = (code) => code, o
       }`;
     const openTag = exec.isModuleTag ? '<script type="module">' : "<script>";
     const preamble = exec.extImportPreamble ? `${exec.extImportPreamble}\n` : "";
-    scriptSnippet = `${openTag}
-${preamble}try {
-${exec.scriptBodyCode}
-${statusFooter}
-} catch (err) {
-  var stErr = document.getElementById("__js_status");
-  if (stErr) {
-    stErr.dataset.failed = "1";
-    stErr.style.color = "var(--err)";
-    stErr.textContent = "Error en ejecución: " + (err && err.message ? err.message : String(err));
-  }
-  console.error(err);
-}
-</script>`;
+    isVirtualBundle = true;
+    scriptPrefix = `${openTag}\n${preamble}try {\n`;
+    scriptBody = exec.scriptBodyCode;
+    scriptSuffix = `\n${statusFooter}\n} catch (err) {\n  var stErr = document.getElementById("__js_status");\n  if (stErr) {\n    stErr.dataset.failed = "1";\n    stErr.style.color = "var(--err)";\n    stErr.textContent = "Error en ejecución: " + (err && err.message ? err.message : String(err));\n  }\n  console.error(err);\n}\n</script>`;
   } else {
     const safeJs = escapeCloseScript(safeTransformJs(normalizedJsCode, isModule));
-    scriptSnippet = isModule
-      ? `<script type="module">
-${safeJs}
-</script>
-<script type="module">
-  window.addEventListener("load", function () {
-    setTimeout(function () {
-      var st = document.getElementById("__js_status");
-      if (st && st.dataset.failed !== "1") {
-        st.textContent = "Ejecutado correctamente (Módulo ES)";
-      }
-      var out = document.getElementById("__js_screen_log");
-      if (out && out.children.length === 0) {
-        var note = document.createElement("div");
-        note.className = "js-empty";
-        note.textContent = "El módulo JS se cargó sin errores. Usá console.log(...) para mostrar resultados acá.";
-        out.appendChild(note);
-      }
-    }, 40);
-  });
-</script>`
-      : `<script>
-    try {
-${safeJs}
-      var st = document.getElementById("__js_status");
-      if (st && st.dataset.failed !== "1") {
-        st.textContent = "Ejecutado correctamente";
-      }
-      var out = document.getElementById("__js_screen_log");
-      if (out && out.children.length === 0) {
-        var note = document.createElement("div");
-        note.className = "js-empty";
-        note.textContent = "El archivo se ejecutó sin errores. Usá console.log(...) para mostrar resultados acá.";
-        out.appendChild(note);
-      }
-    } catch (err) {
-      var stErr = document.getElementById("__js_status");
-      if (stErr) {
-        stErr.dataset.failed = "1";
-        stErr.style.color = "var(--err)";
-        stErr.textContent = "Error en ejecución: " + (err && err.message ? err.message : String(err));
-      }
-      console.error(err);
+    scriptBody = safeJs;
+    if (isModule) {
+      scriptPrefix = '<script type="module">\n';
+      scriptSuffix = `\n</script>\n<script type="module">\n  window.addEventListener("load", function () {\n    setTimeout(function () {\n      var st = document.getElementById("__js_status");\n      if (st && st.dataset.failed !== "1") {\n        st.textContent = "Ejecutado correctamente (Módulo ES)";\n      }\n      var out = document.getElementById("__js_screen_log");\n      if (out && out.children.length === 0) {\n        var note = document.createElement("div");\n        note.className = "js-empty";\n        note.textContent = "El módulo JS se cargó sin errores. Usá console.log(...) para mostrar resultados acá.";\n        out.appendChild(note);\n      }\n    }, 40);\n  });\n</script>`;
+    } else {
+      scriptPrefix = "<script>\n    try {\n";
+      scriptSuffix = `\n      var st = document.getElementById("__js_status");\n      if (st && st.dataset.failed !== "1") {\n        st.textContent = "Ejecutado correctamente";\n      }\n      var out = document.getElementById("__js_screen_log");\n      if (out && out.children.length === 0) {\n        var note = document.createElement("div");\n        note.className = "js-empty";\n        note.textContent = "El archivo se ejecutó sin errores. Usá console.log(...) para mostrar resultados acá.";\n        out.appendChild(note);\n      }\n    } catch (err) {\n      var stErr = document.getElementById("__js_status");\n      if (stErr) {\n        stErr.dataset.failed = "1";\n        stErr.style.color = "var(--err)";\n        stErr.textContent = "Error en ejecución: " + (err && err.message ? err.message : String(err));\n      }\n      console.error(err);\n    }\n</script>`;
     }
-</script>`;
   }
 
-  return `<!DOCTYPE html>
+  const docPrefix = `<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
@@ -258,9 +221,20 @@ ${safeJs}
     </div>
     <div id="__js_screen_log" class="js-screen-log"></div>
   </div>
-  ${scriptSnippet}
-</body>
-</html>`;
+  `;
+
+  const beforeBody = `${docPrefix}${scriptPrefix}`;
+  const bodyStartLine = countLineNumberAtOffset(beforeBody, beforeBody.length);
+  const lineMapEntries = isVirtualBundle
+    ? extractVirtualModuleLineEntries(scriptBody, bodyStartLine)
+    : [{
+        s: bodyStartLine,
+        e: bodyStartLine + countCodeLines(scriptBody) - 1,
+        o: 1,
+        f: String(jsFile?.path || "script.js")
+      }];
+  const fullHtml = `${beforeBody}${scriptBody}${scriptSuffix}\n</body>\n</html>`;
+  return injectSrcdocLineMap(fullHtml, lineMapEntries);
 }
 
 /**

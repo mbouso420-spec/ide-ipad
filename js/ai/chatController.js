@@ -1,10 +1,12 @@
 import { icon } from "../ui/icons.js";
 import {
   getAiThinkingSpeed,
+  getApiKey,
   setAiThinkingSpeed,
   isAbortError,
   streamAiCompletion
 } from "./providers.js";
+import { buildErrorFixPrompt } from "../preview/consoleErrorParser.js";
 import {
   AuthLockoutError,
   CREDENTIALS_UPDATED_EVENT,
@@ -263,6 +265,7 @@ export function initChatController({
   onConversationChange,
   onKeysImported,
   onOpenKeyVault,
+  onEnsurePanelVisible,
   initialPanelVisible
 }) {
   const clearChatBtn = document.getElementById("btn-ai-clear-chat");
@@ -1069,6 +1072,82 @@ export function initChatController({
     }
   }
 
+  function askAboutError({
+    filePath = "",
+    line = null,
+    column = null,
+    message = "",
+    code = "",
+    autoSend = true
+  } = {}) {
+    if (destroyed) {
+      return { sent: false, prompt: "" };
+    }
+
+    let resolvedFilePath = typeof filePath === "string" ? filePath : "";
+    let resolvedCode = typeof code === "string" ? code : "";
+    if (!resolvedCode && typeof getContextSnapshot === "function") {
+      const snap = getContextSnapshot();
+      const active = snap?.activeFile;
+      const activePath = active?.path || active?.name || "";
+      if (active && typeof active.content === "string" && (!resolvedFilePath || activePath === resolvedFilePath)) {
+        resolvedCode = active.content;
+        if (!resolvedFilePath) {
+          resolvedFilePath = activePath;
+        }
+      } else if (resolvedFilePath && Array.isArray(snap?.projectFiles)) {
+        const matched = snap.projectFiles.find(
+          (f) => f && f.path === resolvedFilePath && typeof f.content === "string" && f.content.length > 0
+        );
+        if (matched) {
+          resolvedCode = matched.content;
+        }
+      }
+    }
+
+    const prompt = buildErrorFixPrompt({
+      filePath: resolvedFilePath,
+      line,
+      column,
+      message,
+      code: resolvedCode,
+      radiusLines: 25
+    });
+
+    onEnsurePanelVisible?.();
+    setPanelVisible(true);
+    promptContext.closeMentionPopover();
+
+    const activeProvider = settingsPanel.getActiveProviderId();
+    const hasConfiguredKey = Boolean(getApiKey(activeProvider));
+    const hasActiveStream = activeStreams.has(conversationKey);
+
+    if (autoSend !== false && hasConfiguredKey && !hasActiveStream) {
+      const apiKey = settingsPanel.preflightAuthCheck();
+      if (apiKey) {
+        if (promptInput) {
+          promptInput.value = "";
+        }
+        messageView.setAutoScrollPinned(true);
+        void sendPrompt(prompt, apiKey);
+        return { sent: true, prompt };
+      }
+    }
+
+    if (promptInput) {
+      promptInput.value = prompt;
+      promptInput.focus?.();
+    }
+    promptContext.updateTokenEstimate();
+
+    if (!hasConfiguredKey) {
+      settingsPanel.preflightAuthCheck();
+      promptInput?.focus?.();
+    }
+
+    return { sent: false, prompt };
+  }
+
   document?.addEventListener?.(
     "visibilitychange",
     () => {
@@ -1132,6 +1211,7 @@ export function initChatController({
       promptContext.updateTokenEstimate(snapshot);
     },
     setPanelVisible,
+    askAboutError,
     abortProjectStream,
     setProject(projectId, fallbackHistory = []) {
       loadProjectConversations(fallbackHistory, projectId, { forceAbort: true });

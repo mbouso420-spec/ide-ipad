@@ -1243,14 +1243,23 @@ export async function compileAndRunWandbox(
 }
 
 /**
- * Parsea errores y advertencias de compilación devueltos por GCC / Clang / Rust / Go / TypeScript / C#.
+ * Parsea errores y advertencias de compilación devueltos por GCC / Clang / Rust / Go / Java / TypeScript / C#.
  * @param {string} output
- * @returns {Array<{ line: number, column: number, severity: string, message: string, raw: string }>}
+ * @returns {Array<{ file?: string, line: number, column: number, severity: string, message: string, raw: string }>}
  */
 export function parseGccErrors(output) {
   if (!output || typeof output !== "string") return [];
   const errors = [];
   const seen = new Set();
+  const cleanParsedFile = (rawFile) => {
+    const clean = String(rawFile || "")
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/^\.\//, "")
+      .replace(/^\/+/, "");
+    if (!clean || clean.startsWith("<")) return "";
+    return clean;
+  };
   const pushIssue = (issue) => {
     const key = `${issue.line}:${issue.column}:${issue.severity}:${issue.message}`;
     if (seen.has(key)) return;
@@ -1261,17 +1270,18 @@ export function parseGccErrors(output) {
   const GCC_CONTEXT_LINE_RE =
     /^(?:in function\b|in file included from\b|at top level\b|from\s+[^\s:]+:\d+|in expansion of macro\b|expanded from macro\b|each undeclared identifier is reported only once\b|for each function it appears in\b|previous (?:definition|declaration) of\b|in instantiation of\b|required from\b)/i;
 
-  // GCC / Clang / Go / TypeScript pretty (`file:line:col - error TSxxxx: msg`)
-  const regex = /(?:^|\n)(?:[^\s:(]+):(\d+)(?::(\d+))?(?::\s*|\s+-\s+)(?:(fatal error|error|warning|note)(?:\s+([A-Z]{1,6}\d{1,6}))?:\s*)?([^\r\n]+)/gi;
+  // GCC / Clang / Go / Java / TypeScript pretty (`file:line:col - error TSxxxx: msg`)
+  const regex = /(?:^|\n)([^\s:(]+):(\d+)(?::(\d+))?(?::\s*|\s+-\s+)(?:(fatal error|error|warning|note)(?:\s+([A-Z]{1,6}\d{1,6}))?:\s*)?([^\r\n]+)/gi;
   let match;
   while ((match = regex.exec(output)) !== null) {
-    const line = parseInt(match[1], 10);
-    const column = match[2] ? parseInt(match[2], 10) : 1;
-    const explicitSeverity = (match[3] || "").toLowerCase();
+    const file = cleanParsedFile(match[1]);
+    const line = parseInt(match[2], 10);
+    const column = match[3] ? parseInt(match[3], 10) : 1;
+    const explicitSeverity = (match[4] || "").toLowerCase();
     if (explicitSeverity === "note") continue;
     const severity = explicitSeverity || "error";
-    const diagCode = match[4] ? `${match[4]}: ` : "";
-    const rawMessage = `${diagCode}${match[5].trim()}`
+    const diagCode = match[5] ? `${match[5]}: ` : "";
+    const rawMessage = `${diagCode}${match[6].trim()}`
       .replace(/__studio_scanf\b/g, "scanf")
       .replace(/__studio_getchar\b/g, "getchar")
       .replace(/__studio_fgets\b/g, "fgets");
@@ -1281,6 +1291,7 @@ export function parseGccErrors(output) {
     if (/^compilation terminated\b/i.test(rawMessage)) continue;
     if (!isNaN(line)) {
       pushIssue({
+        file,
         line,
         column,
         severity,
@@ -1291,16 +1302,18 @@ export function parseGccErrors(output) {
   }
 
   // TypeScript (tsc) & C# (csc / Roslyn / MSBuild): `archivo(linea,columna): error TSxxxx/CSxxxx: mensaje`
-  const parenRegex = /(?:^|\n)[^\r\n(\n]{0,260}\((\d+)(?:,\s*(\d+))?\)\s*:\s*(fatal error|error|warning|note)(?:\s+([A-Z]{1,6}\d{1,6}))?:\s*([^\r\n]+)/gi;
+  const parenRegex = /(?:^|\n)([^\r\n(\n]{1,260})\((\d+)(?:,\s*(\d+))?\)\s*:\s*(fatal error|error|warning|note)(?:\s+([A-Z]{1,6}\d{1,6}))?:\s*([^\r\n]+)/gi;
   while ((match = parenRegex.exec(output)) !== null) {
-    const line = parseInt(match[1], 10);
-    const column = match[2] ? parseInt(match[2], 10) : 1;
-    const severity = (match[3] || "error").toLowerCase();
+    const file = cleanParsedFile(match[1]);
+    const line = parseInt(match[2], 10);
+    const column = match[3] ? parseInt(match[3], 10) : 1;
+    const severity = (match[4] || "error").toLowerCase();
     if (severity === "note") continue;
-    const diagCode = match[4] ? `${match[4]}: ` : "";
-    const rawMessage = `${diagCode}${match[5].trim()}`;
+    const diagCode = match[5] ? `${match[5]}: ` : "";
+    const rawMessage = `${diagCode}${match[6].trim()}`;
     if (!isNaN(line)) {
       pushIssue({
+        file,
         line,
         column,
         severity,
@@ -1311,14 +1324,16 @@ export function parseGccErrors(output) {
   }
 
   // Soporte para formato de error de Rust: error[E...]: mensaje \n  --> archivo:linea:columna
-  const rustRegex = /(?:^|\n)(error(?:\[[^\]]+\])?|warning(?:\[[^\]]+\])?):\s*([^\r\n]+)\s*\n\s*-->\s*(?:[^\s:]+):(\d+):(\d+)/gi;
+  const rustRegex = /(?:^|\n)(error(?:\[[^\]]+\])?|warning(?:\[[^\]]+\])?):\s*([^\r\n]+)\s*\n\s*-->\s*([^\s:]+):(\d+):(\d+)/gi;
   while ((match = rustRegex.exec(output)) !== null) {
     const severity = match[1].toLowerCase().startsWith("warning") ? "warning" : "error";
     const rawMessage = match[2].trim();
-    const line = parseInt(match[3], 10);
-    const column = parseInt(match[4], 10);
+    const file = cleanParsedFile(match[3]);
+    const line = parseInt(match[4], 10);
+    const column = parseInt(match[5], 10);
     if (!isNaN(line)) {
       pushIssue({
+        file,
         line,
         column,
         severity,
@@ -1375,6 +1390,7 @@ export function mountCRunnerView(containerEl, {
   companionFiles = [],
   onCompilerResult = () => {},
   onGoToLine = () => {},
+  onAskAiFix = null,
   fetchFn = (typeof window !== "undefined" ? window.fetch : fetch),
   initialMode = COMPILER_MODES.AUTO,
   wasmFn = null,
@@ -1820,6 +1836,22 @@ export function mountCRunnerView(containerEl, {
           banner.textContent = `⚠ Se detectaron ${compilerErrors.length} fallo(s) de compilación. Hacé clic en cualquier línea señalada para saltar al editor:`;
           compBlock.appendChild(banner);
 
+          const resolveCompiledErrorFilePath = (errFile) => {
+            const cleanErrFile = String(errFile || "").trim();
+            const activePath = activeFile?.path || "";
+            if (!cleanErrFile) return activePath;
+            if (/^prog\.(?:c|cc|cpp|cxx|rs|go|java|cs|ts)$/i.test(cleanErrFile)) {
+              const activeBase = normalizePath(activePath).split("/").pop() || "";
+              const matchesCompanion = Array.isArray(companionFiles) && companionFiles.some(
+                (c) => (normalizePath(c?.path || "").split("/").pop() || "").toLowerCase() === cleanErrFile.toLowerCase()
+              );
+              if (activeBase.toLowerCase() !== cleanErrFile.toLowerCase() && !matchesCompanion) {
+                return activePath || cleanErrFile;
+              }
+            }
+            return cleanErrFile;
+          };
+
           const errLines = rawErrText ? rawErrText.split("\n") : [];
           for (const lineText of errLines) {
             const trimmed = lineText.trim();
@@ -1830,7 +1862,8 @@ export function mountCRunnerView(containerEl, {
               return (
                 /(error|warning|fatal error)(?:\s*\[[^\]]+\]|\s+[A-Z]{1,6}\d{1,6})?:/i.test(trimmed) ||
                 /^\s*-->/.test(trimmed) ||
-                /-\s*(error|warning)\s+[A-Z]{1,6}\d{1,6}:/i.test(trimmed)
+                /-\s*(error|warning)\s+[A-Z]{1,6}\d{1,6}:/i.test(trimmed) ||
+                Boolean(e.raw && trimmed === e.raw)
               );
             });
             if (matched) {
@@ -1853,7 +1886,38 @@ export function mountCRunnerView(containerEl, {
                   onGoToLine(targetLine);
                 }
               }, errLineOpts);
-              compBlock.appendChild(errLineEl);
+              if (typeof onAskAiFix === "function") {
+                const errRow = document.createElement("div");
+                errRow.className = "c-term-err-row";
+                errRow.style.display = "flex";
+                errRow.style.alignItems = "center";
+                errRow.style.gap = "6px";
+                errLineEl.style.flex = "1 1 auto";
+                errLineEl.style.minWidth = "0";
+
+                const aiBtn = document.createElement("button");
+                aiBtn.type = "button";
+                aiBtn.className = "btn btn-ghost btn-xs c-err-ai-btn";
+                aiBtn.textContent = "IA";
+                aiBtn.title = "Explicar y corregir este error con IA";
+                aiBtn.setAttribute("aria-label", `Corregir error en línea ${targetLine} con IA`);
+                aiBtn.dataset.line = String(targetLine);
+                aiBtn.addEventListener("click", (evt) => {
+                  evt?.preventDefault?.();
+                  evt?.stopPropagation?.();
+                  onAskAiFix({
+                    filePath: resolveCompiledErrorFilePath(matched.file),
+                    line: targetLine,
+                    column: matched.column || 1,
+                    message: matched.message || trimmed
+                  });
+                }, errLineOpts);
+
+                errRow.append(errLineEl, aiBtn);
+                compBlock.appendChild(errRow);
+              } else {
+                compBlock.appendChild(errLineEl);
+              }
             } else {
               const normalLine = document.createElement("div");
               normalLine.className = "c-term-err-raw-line";

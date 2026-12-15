@@ -244,7 +244,11 @@ class MockElement {
     }
   }
   contains(child) { return this.children.includes(child); }
-  addEventListener(type, fn) {
+  addEventListener(type, fn, opts) {
+    if (opts && typeof opts === "object" && opts.signal) {
+      if (opts.signal.aborted) return;
+      opts.signal.addEventListener?.("abort", () => this.removeEventListener(type, fn), { once: true });
+    }
     if (!this._listeners.has(type)) this._listeners.set(type, []);
     this._listeners.get(type).push(fn);
   }

@@ -357,6 +357,17 @@
       </main>
 
       <div
+        id="resizer-preview-dock"
+        class="pane-resizer pane-resizer-preview"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Redimensionar vista previa acoplada"
+        tabindex="0"
+        hidden
+      ></div>
+      <aside id="preview-dock-panel" class="preview-dock-panel" aria-label="Vista previa acoplada" hidden></aside>
+
+      <div
         id="resizer-right"
         class="ide-resizer ide-resizer-right"
         role="separator"
@@ -928,6 +939,12 @@
           <button type="button" id="btn-preview-console" class="btn btn-ghost btn-sm" aria-pressed="true" title="Mostrar u ocultar consola JavaScript">
             <span data-icon="terminal"></span>
             <span>Consola</span>
+          </button>
+          <button type="button" id="btn-preview-autoreload" class="btn btn-ghost btn-sm" aria-pressed="true" title="Recargar vista previa automáticamente al editar" hidden>
+            <span>Auto</span>
+          </button>
+          <button type="button" id="btn-preview-dock" class="btn btn-ghost btn-sm" aria-pressed="false" title="Acoplar vista previa junto al editor (pantallas anchas / iPad horizontal)">
+            <span>Acoplar</span>
           </button>
           <button type="button" id="btn-close-preview" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar vista previa">
             <span data-icon="x"></span>

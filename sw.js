@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v52";
+const SHELL_CACHE = "studio-ide-shell-v53";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -65,6 +65,7 @@ const APP_SHELL_URLS = [
   "./js/preview/bundler/modulePathResolver.js",
   "./js/preview/bundler/virtualRuntime.js",
   "./js/preview/clangWorker.js",
+  "./js/preview/consoleErrorParser.js",
   "./js/preview/cRunner.js",
   "./js/preview/html/assetResolver.js",
   "./js/preview/html/consoleBridge.js",
