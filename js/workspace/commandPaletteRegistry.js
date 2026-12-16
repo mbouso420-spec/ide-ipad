@@ -140,7 +140,11 @@ export function createCommandPaletteCommands({
       category: "Proyecto",
       icon: "plus",
       shortcut: "",
-      run: () => document.getElementById("btn-new-file")?.click()
+      run: () => {
+        if (layout?.isZenMode?.()) layout.toggleZenMode?.();
+        if (layout?.isLeftPanelOpen && !layout.isLeftPanelOpen()) layout.toggleLeftPanel?.();
+        document.getElementById("btn-new-file")?.click();
+      }
     },
     {
       id: "new-folder",
@@ -148,7 +152,11 @@ export function createCommandPaletteCommands({
       category: "Proyecto",
       icon: "folderPlus",
       shortcut: "",
-      run: () => document.getElementById("btn-new-folder")?.click()
+      run: () => {
+        if (layout?.isZenMode?.()) layout.toggleZenMode?.();
+        if (layout?.isLeftPanelOpen && !layout.isLeftPanelOpen()) layout.toggleLeftPanel?.();
+        document.getElementById("btn-new-folder")?.click();
+      }
     },
     ...THEME_CATALOG.map((theme) => ({
       id: `theme-${theme.id}`,

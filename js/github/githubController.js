@@ -28,10 +28,12 @@ import {
   countPendingGithubChanges,
   discardEntryChange,
   getPendingGithubChanges,
+  getProject,
   getProjectEntries,
   hydrateGithubProject,
   hydrateLazyGithubProject,
   makeGithubProjectId,
+  makeLegacyGithubProjectId,
   markProjectSynced,
   migrateGithubProjectBranch,
   normalizePath,
@@ -542,7 +544,10 @@ export function initGithubController({
     }
   }, listenOpts);
 
-  dialog?.addEventListener("close", cleanupDialogTransientState, listenOpts);
+  dialog?.addEventListener("close", () => {
+    if (dialog.open) return;
+    cleanupDialogTransientState();
+  }, listenOpts);
 
   closeDialogBtn?.addEventListener("click", () => {
     cleanupDialogTransientState();
@@ -659,7 +664,24 @@ export function initGithubController({
   }, listenOpts);
 
   async function guardOverwritePendingChanges(owner, repo, branch, kind, triggerBtn) {
-    const targetId = makeGithubProjectId(owner, repo, branch);
+    const newId = makeGithubProjectId(owner, repo, branch);
+    let targetId = newId;
+    const existingNew = await getProject(newId);
+    if (!existingNew) {
+      const legacyId = makeLegacyGithubProjectId(owner, repo, branch);
+      if (legacyId !== newId) {
+        const legacyProj = await getProject(legacyId);
+        if (
+          legacyProj &&
+          legacyProj.kind === "github" &&
+          String(legacyProj.github?.owner || "").toLowerCase() === String(owner || "").toLowerCase() &&
+          String(legacyProj.github?.repo || "").toLowerCase() === String(repo || "").toLowerCase() &&
+          String(legacyProj.github?.branch || "") === String(branch || "")
+        ) {
+          targetId = legacyId;
+        }
+      }
+    }
     const pendingChanges = await getPendingGithubChanges(targetId);
     if (pendingChanges.length > 0 && pendingOpenConfirmKind !== kind) {
       resetOpenConfirm();
@@ -825,7 +847,6 @@ export function initGithubController({
       });
       hideConflictBox();
       historyPanel.reset();
-      isPulling = false;
       await onProjectClonedOrSynced(updated.id);
       await refreshSyncPanel();
       if (wasTruncated) {
@@ -970,69 +991,115 @@ export function initGithubController({
               reconciled = true;
             }
           }
-          if (!reconciled && allChanges.length === changes.length) {
-            const remainingAfterPush = await getPendingGithubChanges(project.id);
-            if (remainingAfterPush.length === 0) {
-              const remoteSnapshot = await fetchRepoTreeIndex({
-                token,
-                owner: project.github.owner,
-                repo: project.github.repo,
-                branch: project.github.branch
-              });
-              if (remoteSnapshot && !remoteSnapshot.isEmptyRepo) {
-                const recheckPending = await getPendingGithubChanges(project.id);
-                if (recheckPending.length === 0) {
-                  if (project.offlineCached) {
-                    const localEntriesBefore = await getProjectEntries(project.id);
-                    const cachedByPath = new Map(
-                      localEntriesBefore
-                        .filter((e) => !e.isFolder && !e.deleted && e.contentLoaded !== false && e.blobSha)
-                        .map((e) => [e.path, e])
-                    );
-                    const toDownload = remoteSnapshot.entries.filter((item) => {
-                      const prev = cachedByPath.get(item.path);
-                      return !prev || prev.blobSha !== item.blobSha;
-                    });
-                    const downloaded = toDownload.length > 0
-                      ? await downloadBatchBlobs({
-                          token,
-                          owner: project.github.owner,
-                          repo: project.github.repo,
-                          items: toDownload,
-                          throwOnFailure: true
-                        })
-                      : [];
-                    const downloadedByPath = new Map(downloaded.map((d) => [d.path, d]));
-                    const fullFiles = remoteSnapshot.entries.map((item) => {
-                      const dl = downloadedByPath.get(item.path);
-                      if (dl) return dl;
-                      const prev = cachedByPath.get(item.path);
-                      return {
-                        path: item.path,
-                        blobSha: item.blobSha,
-                        mode: item.mode || prev?.mode || null,
-                        isBinary: Boolean(prev?.isBinary ?? item.isBinary),
-                        base64: prev?.isBinary ? (prev.base64 ?? null) : null,
-                        content: prev?.isBinary ? "" : String(prev?.content ?? "")
-                      };
-                    });
-                    await hydrateGithubProject({
-                      owner: project.github.owner,
-                      repo: project.github.repo,
-                      branch: project.github.branch,
-                      commitSha: remoteSnapshot.commitSha || commitSha,
-                      files: fullFiles
-                    });
-                  } else {
-                    await hydrateLazyGithubProject({
-                      owner: project.github.owner,
-                      repo: project.github.repo,
-                      branch: project.github.branch,
-                      commitSha: remoteSnapshot.commitSha || commitSha,
-                      entries: remoteSnapshot.entries
+          if (!reconciled) {
+            const remoteSnapshot = await fetchRepoTreeIndex({
+              token,
+              owner: project.github.owner,
+              repo: project.github.repo,
+              branch: project.github.branch
+            });
+            if (remoteSnapshot && !remoteSnapshot.isEmptyRepo) {
+              const remainingAfterPush = await getPendingGithubChanges(project.id);
+              if (allChanges.length === changes.length && remainingAfterPush.length === 0) {
+                if (project.offlineCached) {
+                  const localEntriesBefore = await getProjectEntries(project.id);
+                  const cachedByPath = new Map(
+                    localEntriesBefore
+                      .filter((e) => !e.isFolder && !e.deleted && e.contentLoaded !== false && e.blobSha)
+                      .map((e) => [e.path, e])
+                  );
+                  const toDownload = remoteSnapshot.entries.filter((item) => {
+                    const prev = cachedByPath.get(item.path);
+                    return !prev || prev.blobSha !== item.blobSha;
+                  });
+                  const downloaded = toDownload.length > 0
+                    ? await downloadBatchBlobs({
+                        token,
+                        owner: project.github.owner,
+                        repo: project.github.repo,
+                        items: toDownload,
+                        throwOnFailure: true
+                      })
+                    : [];
+                  const downloadedByPath = new Map(downloaded.map((d) => [d.path, d]));
+                  const fullFiles = remoteSnapshot.entries.map((item) => {
+                    const dl = downloadedByPath.get(item.path);
+                    if (dl) return dl;
+                    const prev = cachedByPath.get(item.path);
+                    return {
+                      path: item.path,
+                      blobSha: item.blobSha,
+                      mode: item.mode || prev?.mode || null,
+                      isBinary: Boolean(prev?.isBinary ?? item.isBinary),
+                      base64: prev?.isBinary ? (prev.base64 ?? null) : null,
+                      content: prev?.isBinary ? "" : String(prev?.content ?? "")
+                    };
+                  });
+                  await hydrateGithubProject({
+                    owner: project.github.owner,
+                    repo: project.github.repo,
+                    branch: project.github.branch,
+                    commitSha: remoteSnapshot.commitSha || commitSha,
+                    files: fullFiles
+                  });
+                } else {
+                  await hydrateLazyGithubProject({
+                    owner: project.github.owner,
+                    repo: project.github.repo,
+                    branch: project.github.branch,
+                    commitSha: remoteSnapshot.commitSha || commitSha,
+                    entries: remoteSnapshot.entries
+                  });
+                }
+                reconciled = true;
+              } else {
+                // Force-push parcial con compare divergente/truncado: reconciliar archivos no tocados vía árbol remoto
+                const localEntriesNow = await getProjectEntries(project.id);
+                const pendingSet = new Set(remainingAfterPush.map((c) => c.path));
+                const remoteByPath = new Map(remoteSnapshot.entries.map((e) => [e.path, e]));
+                const syntheticDiff = [];
+                for (const [rPath, rEntry] of remoteByPath.entries()) {
+                  if (pushedPaths.has(rPath) || pendingSet.has(rPath)) continue;
+                  const loc = localEntriesNow.find((e) => !e.isFolder && e.path === rPath);
+                  if (!loc || loc.blobSha !== rEntry.blobSha) {
+                    syntheticDiff.push({
+                      path: rPath,
+                      status: loc ? "modified" : "added",
+                      blobSha: rEntry.blobSha
                     });
                   }
                 }
+                for (const loc of localEntriesNow) {
+                  if (loc.isFolder || !loc.trackedInGithub || pushedPaths.has(loc.path) || pendingSet.has(loc.path)) {
+                    continue;
+                  }
+                  if (!remoteByPath.has(loc.path)) {
+                    syntheticDiff.push({ path: loc.path, status: "removed", blobSha: null });
+                  }
+                }
+                if (syntheticDiff.length > 0) {
+                  const cls = classifyRemotePullChanges({
+                    localEntries: localEntriesNow,
+                    localPendingChanges: remainingAfterPush,
+                    remoteDiffFiles: syntheticDiff
+                  });
+                  const plan = await buildRemotePullPlan({
+                    project,
+                    localEntries: localEntriesNow,
+                    classification: cls,
+                    newCommitSha: remoteSnapshot.commitSha || commitSha,
+                    fetchBlob: (blobSha, filePath) =>
+                      fetchSingleRepoBlob({
+                        token,
+                        owner: project.github.owner,
+                        repo: project.github.repo,
+                        blobSha,
+                        path: filePath
+                      })
+                  });
+                  await applyRemotePullPlan(project.id, plan);
+                }
+                reconciled = true;
               }
             }
           }
@@ -1042,7 +1109,6 @@ export function initGithubController({
       }
       if (commitMsgInput) commitMsgInput.value = "";
       historyPanel.reset();
-      isPushing = false;
       await onProjectClonedOrSynced(project.id);
       await refreshSyncPanel();
       setStatus(pushStatusEl, `Commit publicado con éxito (${commitSha.slice(0, 7)}).`, "ok");
@@ -1698,9 +1764,25 @@ export function initGithubController({
       if (preferredBranch && branches.some((b) => b.name === preferredBranch)) {
         branchSelect.value = preferredBranch;
       }
-    } catch {
+    } catch (err) {
       if (seq !== branchesRequestSeq) return;
-      branchSelect.innerHTML = '<option value="main">main</option><option value="master">master</option>';
+      const errStatus = Number(err?.status) || 0;
+      const isAuthOrRateOrServerErr =
+        errStatus === 401 ||
+        errStatus === 403 ||
+        errStatus === 429 ||
+        errStatus >= 500 ||
+        Boolean(err?.credentialRejected);
+      if (isAuthOrRateOrServerErr) {
+        branchSelect.innerHTML = '<option value="">Error al cargar ramas</option>';
+        setStatus(
+          cloneStatusEl,
+          formatSafeErrorMessage(err, [token], "No se pudieron cargar las ramas del repositorio."),
+          "error"
+        );
+      } else {
+        branchSelect.innerHTML = '<option value="main">main</option><option value="master">master</option>';
+      }
     } finally {
       if (seq === branchesRequestSeq) {
         branchSelect.disabled = false;
@@ -1825,7 +1907,7 @@ export function initGithubController({
 
     const openChangesDiff = (initialIndex = 0) => {
       const diffItems = changes.map((item) => {
-        const meta = statusMap[item.status] || statusMap.modified;
+        const meta = Object.hasOwn(statusMap, item.status) ? statusMap[item.status] : statusMap.modified;
         const binSizeHint =
           item.isBinary && typeof item.base64 === "string"
             ? ` (${item.base64.length} caracteres Base64)`
@@ -1907,7 +1989,7 @@ export function initGithubController({
         changes.forEach((ch, idx) => {
           const li = document.createElement("li");
           li.className = "gh-change-item";
-          const st = statusMap[ch.status] || statusMap.modified;
+          const st = Object.hasOwn(statusMap, ch.status) ? statusMap[ch.status] : statusMap.modified;
 
           const leftWrap = document.createElement("label");
           leftWrap.className = "gh-change-select-label";

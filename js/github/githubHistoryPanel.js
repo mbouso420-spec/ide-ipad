@@ -52,7 +52,7 @@ function getRepoKey(project) {
 
 function getFileStatusMeta(status) {
   const key = String(status || "modified").toLowerCase();
-  return FILE_STATUS_BADGES[key] || FILE_STATUS_BADGES.modified;
+  return Object.hasOwn(FILE_STATUS_BADGES, key) ? FILE_STATUS_BADGES[key] : FILE_STATUS_BADGES.modified;
 }
 
 function setRefreshButtonLabel(btn, text) {

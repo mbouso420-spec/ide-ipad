@@ -1,4 +1,5 @@
 import { downloadBlob } from "../utils/dom.js";
+import { PROTOTYPE_POLLUTION_SEGMENTS } from "../utils/encoding.js";
 
 /**
  * Exportador puro de proyectos a archivos .zip estándar (PKZIP 2.0).
@@ -70,7 +71,33 @@ function buildZipParts(files, options = {}) {
   const MAX_ZIP_UINT32 = 0xffffffff;
   const eocdSize = 22;
   const entriesByPath = new Map();
+  const lowerToCanonicalPath = new Map();
   let runningTotalBytes = eocdSize;
+
+  const resolveSafeZipPath = (candidatePath) => {
+    const lower = candidatePath.toLowerCase();
+    const existingCanonical = lowerToCanonicalPath.get(lower);
+    // Duplicado exacto tras normalización ("src/app.js" y "/src/./app.js"): deduplicar sobre la misma entrada
+    if (!existingCanonical || existingCanonical === candidatePath) {
+      lowerToCanonicalPath.set(lower, candidatePath);
+      return candidatePath;
+    }
+    // Colisión solo por mayúsculas/minúsculas ("App.js" vs "app.js"): desambiguar para sistemas case-insensitive (iPadOS/Windows/macOS)
+    const lastSlash = candidatePath.lastIndexOf("/");
+    const dir = lastSlash >= 0 ? candidatePath.slice(0, lastSlash + 1) : "";
+    const base = lastSlash >= 0 ? candidatePath.slice(lastSlash + 1) : candidatePath;
+    const dotIdx = base.lastIndexOf(".");
+    const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
+    const ext = dotIdx > 0 ? base.slice(dotIdx) : "";
+    let n = 2;
+    let next = `${dir}${stem} (${n})${ext}`;
+    while (lowerToCanonicalPath.has(next.toLowerCase())) {
+      n += 1;
+      next = `${dir}${stem} (${n})${ext}`;
+    }
+    lowerToCanonicalPath.set(next.toLowerCase(), next);
+    return next;
+  };
 
   for (const file of files || []) {
     if (!file || file.isFolder || !file.path) continue;
@@ -85,10 +112,14 @@ function buildZipParts(files, options = {}) {
       if (part === "..") {
         throw new Error(`Ruta ZIP inválida (traversal '..' no permitido): ${file.path}`);
       }
+      if (PROTOTYPE_POLLUTION_SEGMENTS.has(part)) {
+        throw new Error(`Ruta ZIP inválida (segmento reservado '${part}' no permitido): ${file.path}`);
+      }
       cleanSegments.push(part);
     }
-    const cleanPath = cleanSegments.join("/");
-    if (!cleanPath) continue;
+    const baseCleanPath = cleanSegments.join("/");
+    if (!baseCleanPath) continue;
+    const cleanPath = resolveSafeZipPath(baseCleanPath);
 
     const nameBytes = encoder.encode(cleanPath);
     if (nameBytes.length > MAX_ZIP_UINT16) {

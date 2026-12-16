@@ -86,6 +86,7 @@ export function initProjectModal({ onCreateProject } = {}) {
     if (event.target === dialog) close();
   }, listenOpts);
   dialog?.addEventListener("close", () => {
+    if (dialog.open) return;
     if (focusTimer !== null) {
       clearTimeout(focusTimer);
       focusTimer = null;

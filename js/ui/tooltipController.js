@@ -16,6 +16,14 @@ const WARM_SHOW_DELAY_MS = 60;
 const WARM_WINDOW_MS = 650;
 const VIEWPORT_MARGIN_PX = 8;
 const OFFSET_PX = 8;
+const MAX_TOOLTIP_CHARS = 240;
+
+function truncateTooltipText(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  if (clean.length <= MAX_TOOLTIP_CHARS) return clean;
+  return `${clean.slice(0, MAX_TOOLTIP_CHARS - 1).trimEnd()}…`;
+}
 
 /**
  * Extrae el texto descriptivo de un elemento candidato a tooltip.
@@ -25,16 +33,16 @@ const OFFSET_PX = 8;
 export function resolveTooltipText(el) {
   if (!el || typeof el.getAttribute !== "function") return "";
   const explicit = el.getAttribute("data-tooltip");
-  if (explicit && explicit.trim()) return explicit.trim();
+  if (explicit && explicit.trim()) return truncateTooltipText(explicit);
 
   const stashed = el.getAttribute(STASHED_TITLE_ATTR);
-  if (stashed && stashed.trim()) return stashed.trim();
+  if (stashed && stashed.trim()) return truncateTooltipText(stashed);
 
   const nativeTitle = el.getAttribute("title");
-  if (nativeTitle && nativeTitle.trim()) return nativeTitle.trim();
+  if (nativeTitle && nativeTitle.trim()) return truncateTooltipText(nativeTitle);
 
   const ariaLabel = el.getAttribute("aria-label");
-  if (ariaLabel && ariaLabel.trim()) return ariaLabel.trim();
+  if (ariaLabel && ariaLabel.trim()) return truncateTooltipText(ariaLabel);
 
   return "";
 }

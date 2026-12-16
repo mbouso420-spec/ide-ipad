@@ -465,6 +465,59 @@ function sanitizeSvgOpeningTag(tagSource) {
 }
 
 /**
+ * Escanea un comentario HTML5 que inicia en `<!--` (índice `start`) siguiendo exactamente
+ * los estados 13.2.5.43–13.2.5.50 del estándar HTML5 (`<!-->`, `<!--->`, `-->`, `--!>` y EOF).
+ * Devuelve el índice inmediatamente posterior al cierre del comentario (o `src.length` si no cierra).
+ *
+ * @param {string} src
+ * @param {number} start
+ * @returns {number}
+ */
+export function scanHtmlCommentEnd(src, start) {
+  const input = String(src ?? "");
+  const len = input.length;
+  let i = start + 4; // justo después de "<!--"
+  if (i >= len) return len;
+
+  // 13.2.5.43 Comment start state
+  if (input[i] === ">") return i + 1; // <!-->
+  let state = "comment";
+  if (input[i] === "-") {
+    state = "start_dash";
+    i += 1;
+  }
+
+  while (i < len) {
+    const ch = input[i];
+    if (state === "start_dash") {
+      // 13.2.5.44 Comment start dash state
+      if (ch === ">") return i + 1; // <!--->
+      if (ch === "-") state = "end";
+      else state = "comment";
+    } else if (state === "comment") {
+      // 13.2.5.45 Comment state
+      if (ch === "-") state = "end_dash";
+    } else if (state === "end_dash") {
+      // 13.2.5.47 Comment end dash state
+      if (ch === "-") state = "end";
+      else state = "comment";
+    } else if (state === "end") {
+      // 13.2.5.48 Comment end state
+      if (ch === ">") return i + 1; // -->
+      if (ch === "!") state = "end_bang";
+      else if (ch !== "-") state = "comment";
+    } else if (state === "end_bang") {
+      // 13.2.5.49 Comment end bang state
+      if (ch === ">") return i + 1; // --!>
+      if (ch === "-") state = "end_dash";
+      else state = "comment";
+    }
+    i += 1;
+  }
+  return len;
+}
+
+/**
  * Sanea SVG antes de pasarlo a `data:image/svg+xml` para neutralizar scripts embebidos,
  * `foreignObject`, animaciones SVG activas, entidades XML, cualquier cantidad de `on*` y URIs peligrosas.
  * @param {string} svgMarkup
@@ -490,8 +543,7 @@ export function sanitizeSvgMarkup(svgMarkup) {
         out.push(input.slice(i, lt));
       }
       if (input.startsWith("<!--", lt)) {
-        const endComment = input.indexOf("-->", lt + 4);
-        i = endComment === -1 ? len : endComment + 3;
+        i = scanHtmlCommentEnd(input, lt);
         continue;
       }
       if (input.startsWith("<?", lt)) {
@@ -620,9 +672,212 @@ export function sanitizeSvgMarkup(svgMarkup) {
 const PREVIEW_BASE64_RE = /^[A-Za-z0-9+/_=-]+$/;
 
 /**
- * Escapa cierres `</script` para inyectar JS seguro dentro de etiquetas `<script>`.
+ * Escapa cierres `</script` y secuencias HTML5 `<!--` (script-data-double-escaped)
+ * de forma sensible a tokens JS para inyectar código seguro dentro de `<script>`.
  */
-export const escapeCloseScript = (js) => String(js ?? "").replace(/<\/script(?=[\s>/]|$)/gi, "<\\/script");
+export function escapeCloseScript(js) {
+  const src = String(js ?? "");
+  if (!/<\/script|<!--/i.test(src)) return src;
+
+  const len = src.length;
+  const out = [];
+  let p = 0;
+  let lastSig = { kind: "start", value: "" };
+  const tplDepthStack = [];
+  const REGEX_PREV_KW = new Set([
+    "return", "throw", "case", "else", "do", "in", "of", "instanceof",
+    "typeof", "void", "delete", "new", "yield", "await"
+  ]);
+
+  const canRegex = () => {
+    if (lastSig.kind === "start") return true;
+    if (lastSig.kind === "op") return lastSig.value !== "++" && lastSig.value !== "--";
+    if (lastSig.kind === "ident") return REGEX_PREV_KW.has(lastSig.value);
+    return false;
+  };
+
+  const escapeInStringLike = (chunk) =>
+    chunk
+      .replace(/<\/script(?=[\s>/]|$)/gi, "<\\/script")
+      .replace(/<!--/g, "\\u003c!--");
+
+  const escapeInComment = (chunk) =>
+    chunk
+      .replace(/<\/script(?=[\s>/]|$)/gi, "<\\/script")
+      .replace(/<!--/g, "< !--");
+
+  const escapeInRegex = (chunk) =>
+    chunk
+      .replace(/<\/script(?=[\s>/]|$)/gi, "<\\/script")
+      .replace(/<!--/g, "\\x3c!--");
+
+  while (p < len) {
+    if (tplDepthStack.length > 0 && tplDepthStack[tplDepthStack.length - 1] === 0) {
+      const start = p;
+      while (p < len) {
+        const tc = src[p];
+        if (tc === "\\") {
+          p += 2;
+          continue;
+        }
+        if (tc === "`") {
+          p += 1;
+          tplDepthStack.pop();
+          lastSig = { kind: "literal", value: "`" };
+          break;
+        }
+        if (tc === "$" && src[p + 1] === "{") {
+          p += 2;
+          tplDepthStack[tplDepthStack.length - 1] = 1;
+          lastSig = { kind: "op", value: "{" };
+          break;
+        }
+        p += 1;
+      }
+      out.push(escapeInStringLike(src.slice(start, p)));
+      continue;
+    }
+
+    const ch = src[p];
+    if (ch === "/" && src[p + 1] === "/") {
+      const nl = src.indexOf("\n", p + 2);
+      const end = nl === -1 ? len : nl;
+      out.push(escapeInComment(src.slice(p, end)));
+      p = end;
+      continue;
+    }
+    if (ch === "/" && src[p + 1] === "*") {
+      const endC = src.indexOf("*/", p + 2);
+      const end = endC === -1 ? len : endC + 2;
+      out.push(escapeInComment(src.slice(p, end)));
+      p = end;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const start = p;
+      p += 1;
+      while (p < len) {
+        if (src[p] === "\\") {
+          p += 2;
+          continue;
+        }
+        if (src[p] === ch) {
+          p += 1;
+          break;
+        }
+        p += 1;
+      }
+      out.push(escapeInStringLike(src.slice(start, p)));
+      lastSig = { kind: "literal", value: ch };
+      continue;
+    }
+    if (ch === "`") {
+      tplDepthStack.push(0);
+      out.push("`");
+      p += 1;
+      continue;
+    }
+    if (ch === "/" && canRegex()) {
+      const start = p;
+      p += 1;
+      let inClass = false;
+      while (p < len) {
+        const rc = src[p];
+        if (rc === "\\") {
+          p += 2;
+          continue;
+        }
+        if (rc === "[") inClass = true;
+        else if (rc === "]") inClass = false;
+        else if (rc === "/" && !inClass) {
+          p += 1;
+          break;
+        } else if (rc === "\n") {
+          break;
+        }
+        p += 1;
+      }
+      while (p < len && /[a-z]/i.test(src[p])) p += 1;
+      out.push(escapeInRegex(src.slice(start, p)));
+      lastSig = { kind: "literal", value: "/" };
+      continue;
+    }
+    if (ch === "<") {
+      if (src.startsWith("<!--", p)) {
+        // Evitar secuencia HTML5 `<!--`: si inicia línea/bloque (comentario Annex B) usar `// `, si es expresión `a <!-- b` usar `< !--`
+        const isExprContext = lastSig.kind === "literal" || lastSig.kind === "close" || lastSig.kind === "ident";
+        if (isExprContext) {
+          out.push("< !--");
+          lastSig = { kind: "op", value: "--" };
+          p += 4;
+        } else {
+          const nl = src.indexOf("\n", p + 4);
+          const end = nl === -1 ? len : nl;
+          out.push("// ", escapeInComment(src.slice(p + 4, end)));
+          p = end;
+        }
+        continue;
+      }
+      const closeMatch = /^<\/script(?=[\s>/]|$)/i.exec(src.slice(p, Math.min(len, p + 12)));
+      if (closeMatch) {
+        out.push("<\\/script");
+        p += 8;
+        lastSig = { kind: "ident", value: "script" };
+        continue;
+      }
+    }
+    if (/\s/.test(ch)) {
+      out.push(ch);
+      p += 1;
+      continue;
+    }
+    if (ch === "{") {
+      if (tplDepthStack.length > 0) tplDepthStack[tplDepthStack.length - 1] += 1;
+      lastSig = { kind: "op", value: "{" };
+      out.push(ch);
+      p += 1;
+      continue;
+    }
+    if (ch === "}") {
+      if (tplDepthStack.length > 0) tplDepthStack[tplDepthStack.length - 1] -= 1;
+      lastSig = { kind: "close", value: "}" };
+      out.push(ch);
+      p += 1;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      const start = p;
+      p += 1;
+      while (p < len && /[A-Za-z0-9_$]/.test(src[p])) p += 1;
+      const ident = src.slice(start, p);
+      lastSig = { kind: "ident", value: ident };
+      out.push(ident);
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      const start = p;
+      p += 1;
+      while (p < len && /[0-9A-Za-z._]/.test(src[p])) p += 1;
+      lastSig = { kind: "literal", value: "0" };
+      out.push(src.slice(start, p));
+      continue;
+    }
+    if (ch === ")" || ch === "]") {
+      lastSig = { kind: "close", value: ch };
+      out.push(ch);
+      p += 1;
+    } else if ((ch === "+" && src[p + 1] === "+") || (ch === "-" && src[p + 1] === "-")) {
+      lastSig = { kind: "op", value: ch + ch };
+      out.push(ch + ch);
+      p += 2;
+    } else {
+      lastSig = { kind: "op", value: ch };
+      out.push(ch);
+      p += 1;
+    }
+  }
+  return out.join("");
+}
 
 /**
  * Serializa datos JSON de forma segura para embeber dentro de `<script>`,
@@ -804,6 +1059,45 @@ export function saveBoundedStorageHistoryEntry(
   if (storage && typeof storage.setItem === "function") {
     try {
       storage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      /* tolerante a QuotaExceededError / SecurityError */
+    }
+  }
+  return next;
+}
+
+export const STRICT_OFFLINE_PREVIEW_STORAGE_KEY = "ide.preview.strictOfflineMode";
+
+/**
+ * Indica si el Modo Offline Estricto está activo para las vistas previas HTML/Markdown.
+ * @param {Storage | null} [storage]
+ * @returns {boolean}
+ */
+export function getStrictOfflinePreviewMode(
+  storage = typeof localStorage !== "undefined" ? localStorage : null
+) {
+  if (!storage || typeof storage.getItem !== "function") return false;
+  try {
+    return storage.getItem(STRICT_OFFLINE_PREVIEW_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Activa o desactiva el Modo Offline Estricto para las vistas previas HTML/Markdown.
+ * @param {boolean} enabled
+ * @param {Storage | null} [storage]
+ * @returns {boolean}
+ */
+export function setStrictOfflinePreviewMode(
+  enabled,
+  storage = typeof localStorage !== "undefined" ? localStorage : null
+) {
+  const next = Boolean(enabled);
+  if (storage && typeof storage.setItem === "function") {
+    try {
+      storage.setItem(STRICT_OFFLINE_PREVIEW_STORAGE_KEY, next ? "1" : "0");
     } catch {
       /* tolerante a QuotaExceededError / SecurityError */
     }

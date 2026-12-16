@@ -156,17 +156,19 @@ export function buildProjectTemplatePayload(projectId, cleanName, templateId, no
       activeFileId = "main.py";
       break;
 
-    case "sql":
+    case "sql": {
+      const safeSqlName = cleanName.replace(/[\r\n\u2028\u2029]+/g, " ").trim() || "Proyecto";
       files = [
         {
           path: "schema.sql",
           content:
-            `-- Playground SQLite para ${cleanName}\nCREATE TABLE usuarios (\n  id INTEGER PRIMARY KEY,\n  nombre TEXT NOT NULL,\n  rol TEXT NOT NULL\n);\n\nINSERT INTO usuarios (nombre, rol) VALUES\n  ('Ada Lovelace', 'Arquitectura'),\n  ('Alan Turing', 'Algoritmos'),\n  ('Grace Hopper', 'Compiladores');\n\nSELECT id, nombre, rol\nFROM usuarios\nORDER BY id ASC;\n`
+            `-- Playground SQLite para ${safeSqlName}\nCREATE TABLE usuarios (\n  id INTEGER PRIMARY KEY,\n  nombre TEXT NOT NULL,\n  rol TEXT NOT NULL\n);\n\nINSERT INTO usuarios (nombre, rol) VALUES\n  ('Ada Lovelace', 'Arquitectura'),\n  ('Alan Turing', 'Algoritmos'),\n  ('Grace Hopper', 'Compiladores');\n\nSELECT id, nombre, rol\nFROM usuarios\nORDER BY id ASC;\n`
         }
       ];
       openTabIds = ["schema.sql"];
       activeFileId = "schema.sql";
       break;
+    }
 
     case "c":
       files = [

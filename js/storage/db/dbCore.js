@@ -5,22 +5,28 @@
 import {
   FLAT_BASE64_RE,
   FORBIDDEN_PATH_SEGMENTS,
-  PROTOTYPE_POLLUTION_SEGMENTS
+  PROTOTYPE_POLLUTION_SEGMENTS,
+  base64ToBytes,
+  bytesToBase64
 } from "../../utils/encoding.js";
 import { readStoredValue, saveStoredValue } from "../../utils/storage.js";
 
 const DB_NAME = "studio_ide_db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 export const STORE_PROJECTS = "projects";
 export const STORE_FILES = "files";
+export const STORE_CRYPTO_KEYS = "crypto_keys";
+export const STORE_SECURE_BACKUPS = "secure_backups";
 const ACTIVE_PROJECT_KEY = "ide.workspace.activeProjectId";
 
 export const SEED_PROJECT_ID = "espacio-local";
 export const MAX_STORED_CHAT_TURNS = 40;
 export const MAX_GIST_RESTORE_ENTRY_BYTES = 5 * 1024 * 1024;
 
+export const MAX_USER_PATH_LENGTH = 1024;
+export const UNSAFE_UNICODE_CONTROL_CHARS_RE = /[\u0080-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/;
 const INVALID_PATH_CHARS = /[:*?"<>|\u0000-\u001f\u007f]/;
-const INVALID_REMOTE_CONTROL_CHARS = /[\u0080-\u009f\u2028\u2029]/;
+const INVALID_REMOTE_CONTROL_CHARS = UNSAFE_UNICODE_CONTROL_CHARS_RE;
 
 /**
  * Solicita almacenamiento persistente al navegador (evita el borrado automático tras 7 días en Safari iPadOS).
@@ -131,10 +137,16 @@ export function validateUserPath(rawPath) {
     const shown = code < 32 || code === 127 ? "caracteres de control" : `"${rawBadChar[0]}"`;
     throw new Error(`El nombre no puede contener ${shown}. Evitá : * ? " < > |`);
   }
+  if (UNSAFE_UNICODE_CONTROL_CHARS_RE.test(rawStr)) {
+    throw new Error("El nombre no puede contener caracteres de control Unicode ni direccionales ocultos.");
+  }
 
   const raw = rawStr.trim();
   if (!raw) {
     throw new Error("Escribí un nombre válido.");
+  }
+  if (raw.length > MAX_USER_PATH_LENGTH) {
+    throw new Error(`La ruta completa no puede superar los ${MAX_USER_PATH_LENGTH} caracteres.`);
   }
   if (raw.includes("::") || /[/\\]{2,}/.test(raw)) {
     throw new Error('El nombre no puede contener barras consecutivas "//" ni "::".');
@@ -160,6 +172,9 @@ export function validateUserPath(rawPath) {
   if (!clean) {
     throw new Error("Escribí un nombre válido.");
   }
+  if (clean.length > MAX_USER_PATH_LENGTH) {
+    throw new Error(`La ruta completa no puede superar los ${MAX_USER_PATH_LENGTH} caracteres.`);
+  }
   return clean;
 }
 
@@ -172,10 +187,11 @@ export function validateUserPath(rawPath) {
 export function sanitizeRemoteRepoPath(rawPath) {
   if (typeof rawPath !== "string") return "";
   const trimmed = rawPath.trim();
-  if (!trimmed || /[/\\]{2,}/.test(trimmed)) return "";
+  if (!trimmed || trimmed.length > MAX_USER_PATH_LENGTH || /[/\\]{2,}/.test(trimmed)) return "";
   const raw = trimmed.replace(/\\/g, "/").replace(/^\//, "");
   if (
     !raw ||
+    raw.length > MAX_USER_PATH_LENGTH ||
     raw.includes("::") ||
     /^[A-Za-z]:\//.test(raw) ||
     INVALID_PATH_CHARS.test(raw) ||
@@ -237,6 +253,12 @@ function openDb() {
       if (!db.objectStoreNames.contains(STORE_FILES)) {
         const fileStore = db.createObjectStore(STORE_FILES, { keyPath: "key" });
         fileStore.createIndex("byProject", "projectId", { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORE_CRYPTO_KEYS)) {
+        db.createObjectStore(STORE_CRYPTO_KEYS, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(STORE_SECURE_BACKUPS)) {
+        db.createObjectStore(STORE_SECURE_BACKUPS, { keyPath: "id" });
       }
     };
 
@@ -439,42 +461,210 @@ export function isValidBase64String(raw) {
   return FLAT_BASE64_RE.test(compact);
 }
 
-/**
- * Guarda un respaldo persistente de las credenciales (claves IA y token GitHub) en IndexedDB
- * para protegerlas si Safari / iPadOS vacía el localStorage durante recargas o suspensión de memoria.
- * @param {string} rawJson
- */
-export async function saveCredentialsBackup(rawJson) {
-  try {
-    const key = makeFileKey("__system__", "credentials");
-    if (!rawJson) {
-      await deleteRecord(STORE_FILES, key);
+const CREDENTIALS_BACKUP_ID = "credentials";
+const CREDENTIALS_CRYPTO_KEY_ID = "credentials-backup-key";
+const CREDENTIALS_ENC_VERSION = "aes-gcm-v1";
+const CREDENTIALS_IV_BYTES = 12;
+
+let credentialsBackupChain = Promise.resolve();
+
+function getCredentialsCrypto() {
+  const api = typeof globalThis !== "undefined" ? globalThis.crypto : null;
+  if (api?.subtle && typeof api.getRandomValues === "function") {
+    return api;
+  }
+  return null;
+}
+
+async function generateAndStoreCredentialsKey(cryptoApi) {
+  const key = await cryptoApi.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+  await putRecord(STORE_CRYPTO_KEYS, {
+    id: CREDENTIALS_CRYPTO_KEY_ID,
+    key,
+    updatedAt: Date.now()
+  });
+  return key;
+}
+
+async function getOrCreateCredentialsCryptoKey(cryptoApi) {
+  const existing = await getRecord(STORE_CRYPTO_KEYS, CREDENTIALS_CRYPTO_KEY_ID);
+  if (existing && existing.key) {
+    return existing.key;
+  }
+  return generateAndStoreCredentialsKey(cryptoApi);
+}
+
+function commitCredentialsBackupRecord(record) {
+  const legacyKey = makeFileKey("__system__", "credentials");
+  return openDbTransaction(
+    [STORE_SECURE_BACKUPS, STORE_FILES],
+    "readwrite",
+    (tx) =>
+      new Promise((resolve, reject) => {
+        tx.objectStore(STORE_SECURE_BACKUPS).put(record);
+        tx.objectStore(STORE_FILES).delete(legacyKey);
+        tx.oncomplete = () => resolve();
+        tx.onerror = (ev) => reject(resolveTxError(ev, tx, "La transacción commitCredentialsBackup falló."));
+        tx.onabort = (ev) => reject(resolveTxError(ev, tx, "La transacción commitCredentialsBackup se canceló."));
+      })
+  );
+}
+
+function deleteAllCredentialsBackups() {
+  const legacyKey = makeFileKey("__system__", "credentials");
+  return openDbTransaction(
+    [STORE_SECURE_BACKUPS, STORE_FILES],
+    "readwrite",
+    (tx) =>
+      new Promise((resolve, reject) => {
+        tx.objectStore(STORE_SECURE_BACKUPS).delete(CREDENTIALS_BACKUP_ID);
+        tx.objectStore(STORE_FILES).delete(legacyKey);
+        tx.oncomplete = () => resolve();
+        tx.onerror = (ev) => reject(resolveTxError(ev, tx, "La transacción deleteCredentialsBackup falló."));
+        tx.onabort = (ev) => reject(resolveTxError(ev, tx, "La transacción deleteCredentialsBackup se canceló."));
+      })
+  );
+}
+
+async function writeEncryptedOrFallbackBackup(rawJson) {
+  const valueStr = String(rawJson);
+  const cryptoApi = getCredentialsCrypto();
+  if (cryptoApi) {
+    const plainBytes = new TextEncoder().encode(valueStr);
+    try {
+      const iv = cryptoApi.getRandomValues(new Uint8Array(CREDENTIALS_IV_BYTES));
+      let key = await getOrCreateCredentialsCryptoKey(cryptoApi);
+      let cipherBuffer;
+      try {
+        cipherBuffer = await cryptoApi.subtle.encrypt(
+          { name: "AES-GCM", iv },
+          key,
+          plainBytes
+        );
+      } catch {
+        key = await generateAndStoreCredentialsKey(cryptoApi);
+        cipherBuffer = await cryptoApi.subtle.encrypt(
+          { name: "AES-GCM", iv },
+          key,
+          plainBytes
+        );
+      }
+      await commitCredentialsBackupRecord({
+        id: CREDENTIALS_BACKUP_ID,
+        enc: CREDENTIALS_ENC_VERSION,
+        iv: bytesToBase64(iv),
+        ct: bytesToBase64(new Uint8Array(cipherBuffer)),
+        updatedAt: Date.now()
+      });
       return;
+    } catch {
+      // Contexto sin WebCrypto funcional o mock restringido: respaldar en formato compatible
+    } finally {
+      plainBytes.fill(0);
     }
-    await putRecord(STORE_FILES, {
-      key,
-      projectId: "__system__",
-      path: "credentials",
-      isFolder: false,
-      content: rawJson,
-      baseContent: "",
-      deleted: false,
-      updatedAt: Date.now()
-    });
-  } catch {
-    // Entorno restringido o sin soporte
+  }
+  await commitCredentialsBackupRecord({
+    id: CREDENTIALS_BACKUP_ID,
+    content: valueStr,
+    updatedAt: Date.now()
+  });
+}
+
+async function decryptSecureBackupRecord(record) {
+  const cryptoApi = getCredentialsCrypto();
+  if (!cryptoApi) return "";
+  const keyRecord = await getRecord(STORE_CRYPTO_KEYS, CREDENTIALS_CRYPTO_KEY_ID);
+  if (!keyRecord?.key) return "";
+  const iv = base64ToBytes(record.iv, { strict: true });
+  const ct = base64ToBytes(record.ct, { strict: true });
+  if (iv.length !== CREDENTIALS_IV_BYTES || ct.length < 16) return "";
+  const plainBuffer = await cryptoApi.subtle.decrypt(
+    { name: "AES-GCM", iv },
+    keyRecord.key,
+    ct
+  );
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(plainBuffer);
+  } finally {
+    new Uint8Array(plainBuffer).fill(0);
   }
 }
 
 /**
- * Lee el respaldo persistente de credenciales desde IndexedDB.
+ * Guarda un respaldo persistente de las credenciales (claves IA y token GitHub) en IndexedDB
+ * cifrado con AES-GCM 256 mediante una CryptoKey no exportable cuando WebCrypto está disponible,
+ * para protegerlas si Safari / iPadOS vacía el localStorage durante recargas o suspensión de memoria.
+ * Serializado en cadena para garantizar que el purgado en modo sesión se complete en orden.
+ * @param {string} rawJson
+ */
+export function saveCredentialsBackup(rawJson) {
+  const run = async () => {
+    try {
+      if (!rawJson) {
+        await deleteAllCredentialsBackups();
+        return;
+      }
+      await writeEncryptedOrFallbackBackup(rawJson);
+    } catch {
+      // Entorno restringido o sin soporte
+    }
+  };
+  const op = credentialsBackupChain.then(run, run);
+  credentialsBackupChain = op.catch(() => {});
+  return op;
+}
+
+/**
+ * Lee el respaldo persistente de credenciales desde IndexedDB (esperando cualquier escritura/purgado pendiente).
+ * Migra de forma transparente registros heredados en texto plano desde `STORE_FILES` hacia `STORE_SECURE_BACKUPS`.
  * @returns {Promise<string>}
  */
 export async function readCredentialsBackup() {
   try {
-    const key = makeFileKey("__system__", "credentials");
-    const record = await getRecord(STORE_FILES, key);
-    return record && typeof record.content === "string" ? record.content : "";
+    await credentialsBackupChain.catch(() => {});
+    const secureRecord = await getRecord(STORE_SECURE_BACKUPS, CREDENTIALS_BACKUP_ID);
+    if (secureRecord) {
+      if (
+        secureRecord.enc === CREDENTIALS_ENC_VERSION &&
+        typeof secureRecord.iv === "string" &&
+        typeof secureRecord.ct === "string"
+      ) {
+        return await decryptSecureBackupRecord(secureRecord);
+      }
+      if (typeof secureRecord.content === "string") {
+        return secureRecord.content;
+      }
+      return "";
+    }
+
+    const legacyKey = makeFileKey("__system__", "credentials");
+    const legacyRecord = await getRecord(STORE_FILES, legacyKey);
+    if (legacyRecord && typeof legacyRecord.content === "string") {
+      const plaintext = legacyRecord.content;
+      if (plaintext) {
+        const migrateOp = credentialsBackupChain.then(async () => {
+          try {
+            const currentSecure = await getRecord(STORE_SECURE_BACKUPS, CREDENTIALS_BACKUP_ID);
+            if (!currentSecure) {
+              await writeEncryptedOrFallbackBackup(plaintext);
+            } else {
+              await deleteRecord(STORE_FILES, legacyKey).catch(() => {});
+            }
+          } catch {
+            // Si la migración falla en un entorno restringido, la lectura sigue devolviendo el contenido
+          }
+        });
+        credentialsBackupChain = migrateOp.catch(() => {});
+        await migrateOp;
+      }
+      return plaintext;
+    }
+
+    return "";
   } catch {
     return "";
   }

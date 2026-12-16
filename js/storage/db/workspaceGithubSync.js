@@ -19,8 +19,32 @@ import {
   migrateProjectWithEntries
 } from "./workspaceProjects.js";
 
-export function makeGithubProjectId(owner, repo, branch) {
+function hashGithubIdFnv1a(raw) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+export function makeLegacyGithubProjectId(owner, repo, branch) {
   return `gh-${owner}-${repo}-${branch}`.toLowerCase().replace(/[^a-z0-9-_]/g, "-");
+}
+
+export function makeGithubProjectId(owner, repo, branch) {
+  const legacySlug = makeLegacyGithubProjectId(owner, repo, branch);
+  const canonical = `${String(owner ?? "").toLowerCase()}\0${String(repo ?? "").toLowerCase()}\0${String(branch ?? "")}`;
+  return `${legacySlug}-${hashGithubIdFnv1a(canonical)}`;
+}
+
+function isMatchingLegacyGithubProject(proj, owner, repo, branch) {
+  if (!proj || proj.kind !== "github" || !proj.github) return false;
+  return (
+    String(proj.github.owner || "").toLowerCase() === String(owner || "").toLowerCase() &&
+    String(proj.github.repo || "").toLowerCase() === String(repo || "").toLowerCase() &&
+    String(proj.github.branch || "") === String(branch || "")
+  );
 }
 
 function buildGithubFileRecords(projectId, files, now) {
@@ -77,7 +101,8 @@ function buildGithubFileRecords(projectId, files, now) {
 }
 
 export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha, entries }) {
-  const projectId = makeGithubProjectId(owner, repo, branch);
+  const newProjectId = makeGithubProjectId(owner, repo, branch);
+  const legacyProjectId = makeLegacyGithubProjectId(owner, repo, branch);
   let hydratedProject = null;
 
   await openDbTransaction(
@@ -87,6 +112,7 @@ export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha,
       new Promise((resolve, reject) => {
         const projectsStore = tx.objectStore(STORE_PROJECTS);
         const fileStore = tx.objectStore(STORE_FILES);
+        let projectId = newProjectId;
         let existingProject = undefined;
         let oldEntries = null;
         let finished = false;
@@ -97,6 +123,7 @@ export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha,
           const now = Date.now();
           const reusableByPath = new Map();
           for (const old of oldEntries) {
+            if (!old || typeof old.path !== "string" || !old.path) continue;
             if (!old.isFolder && !old.deleted && old.contentLoaded !== false && (!old.isBinary || Boolean(old.base64)) && old.blobSha) {
               reusableByPath.set(old.path, old);
             }
@@ -143,7 +170,8 @@ export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha,
             fileStore.put(record);
           }
 
-          const keptTabs = (existingProject?.openTabIds || []).filter((p) => validPaths.has(p));
+          const rawExistingTabs = Array.isArray(existingProject?.openTabIds) ? existingProject.openTabIds : [];
+          const keptTabs = rawExistingTabs.filter((p) => typeof p === "string" && validPaths.has(p));
           hydratedProject = {
             id: projectId,
             name: `${owner}/${repo} (${branch})`,
@@ -161,19 +189,38 @@ export async function hydrateLazyGithubProject({ owner, repo, branch, commitSha,
           projectsStore.put(hydratedProject);
         };
 
-        const projReq = projectsStore.get(projectId);
+        const loadFilesForTarget = (resolvedId, resolvedProject) => {
+          projectId = resolvedId;
+          existingProject = resolvedProject;
+          const filesReq = fileStore.index("byProject").getAll(resolvedId);
+          filesReq.onsuccess = () => {
+            oldEntries = Array.isArray(filesReq.result) ? filesReq.result : [];
+            maybeApply();
+          };
+          filesReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo archivos previos de GitHub."));
+        };
+
+        const projReq = projectsStore.get(newProjectId);
         projReq.onsuccess = () => {
-          existingProject = projReq.result || null;
-          maybeApply();
+          if (projReq.result) {
+            loadFilesForTarget(newProjectId, projReq.result);
+            return;
+          }
+          if (legacyProjectId !== newProjectId) {
+            const legacyReq = projectsStore.get(legacyProjectId);
+            legacyReq.onsuccess = () => {
+              if (isMatchingLegacyGithubProject(legacyReq.result, owner, repo, branch)) {
+                loadFilesForTarget(legacyProjectId, legacyReq.result);
+              } else {
+                loadFilesForTarget(newProjectId, null);
+              }
+            };
+            legacyReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo proyecto GitHub legado."));
+            return;
+          }
+          loadFilesForTarget(newProjectId, null);
         };
         projReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo proyecto GitHub para hidratar."));
-
-        const filesReq = fileStore.index("byProject").getAll(projectId);
-        filesReq.onsuccess = () => {
-          oldEntries = Array.isArray(filesReq.result) ? filesReq.result : [];
-          maybeApply();
-        };
-        filesReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo archivos previos de GitHub."));
 
         tx.oncomplete = () => resolve();
         tx.onerror = (ev) => reject(resolveTxError(ev, tx, "La hidratación lazy de GitHub falló."));
@@ -361,7 +408,8 @@ export async function markProjectOfflineCached(projectId, isCached = true) {
 }
 
 export async function hydrateGithubProject({ owner, repo, branch, commitSha, files }) {
-  const projectId = makeGithubProjectId(owner, repo, branch);
+  const newProjectId = makeGithubProjectId(owner, repo, branch);
+  const legacyProjectId = makeLegacyGithubProjectId(owner, repo, branch);
   let hydratedProject = null;
 
   await openDbTransaction(
@@ -371,6 +419,7 @@ export async function hydrateGithubProject({ owner, repo, branch, commitSha, fil
       new Promise((resolve, reject) => {
         const projectsStore = tx.objectStore(STORE_PROJECTS);
         const fileStore = tx.objectStore(STORE_FILES);
+        let projectId = newProjectId;
         let existingProject = undefined;
         let oldEntries = null;
         let finished = false;
@@ -417,8 +466,9 @@ export async function hydrateGithubProject({ owner, repo, branch, commitSha, fil
             }
           }
           const firstPaths = storedFilePaths.slice(0, 3);
-          const preservedTabs = existingProject?.openTabIds?.filter((p) => filePathSet.has(p));
-          const openTabIds = preservedTabs && preservedTabs.length > 0 ? preservedTabs : firstPaths;
+          const rawExistingTabs = Array.isArray(existingProject?.openTabIds) ? existingProject.openTabIds : [];
+          const preservedTabs = rawExistingTabs.filter((p) => typeof p === "string" && filePathSet.has(p));
+          const openTabIds = preservedTabs.length > 0 ? preservedTabs : firstPaths;
           hydratedProject = {
             id: projectId,
             name: `${owner}/${repo} (${branch})`,
@@ -438,19 +488,38 @@ export async function hydrateGithubProject({ owner, repo, branch, commitSha, fil
           projectsStore.put(hydratedProject);
         };
 
-        const projReq = projectsStore.get(projectId);
+        const loadFilesForTarget = (resolvedId, resolvedProject) => {
+          projectId = resolvedId;
+          existingProject = resolvedProject;
+          const filesReq = fileStore.index("byProject").getAll(resolvedId);
+          filesReq.onsuccess = () => {
+            oldEntries = Array.isArray(filesReq.result) ? filesReq.result : [];
+            maybeApply();
+          };
+          filesReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo archivos previos de GitHub."));
+        };
+
+        const projReq = projectsStore.get(newProjectId);
         projReq.onsuccess = () => {
-          existingProject = projReq.result || null;
-          maybeApply();
+          if (projReq.result) {
+            loadFilesForTarget(newProjectId, projReq.result);
+            return;
+          }
+          if (legacyProjectId !== newProjectId) {
+            const legacyReq = projectsStore.get(legacyProjectId);
+            legacyReq.onsuccess = () => {
+              if (isMatchingLegacyGithubProject(legacyReq.result, owner, repo, branch)) {
+                loadFilesForTarget(legacyProjectId, legacyReq.result);
+              } else {
+                loadFilesForTarget(newProjectId, null);
+              }
+            };
+            legacyReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo proyecto GitHub legado."));
+            return;
+          }
+          loadFilesForTarget(newProjectId, null);
         };
         projReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo proyecto GitHub para hidratar."));
-
-        const filesReq = fileStore.index("byProject").getAll(projectId);
-        filesReq.onsuccess = () => {
-          oldEntries = Array.isArray(filesReq.result) ? filesReq.result : [];
-          maybeApply();
-        };
-        filesReq.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo archivos previos de GitHub."));
 
         tx.oncomplete = () => resolve();
         tx.onerror = (ev) => reject(resolveTxError(ev, tx, "La hidratación de GitHub falló."));
@@ -591,7 +660,9 @@ export async function markProjectSynced(projectId, newCommitSha, pushedChanges =
 
         const filesReq = store.index("byProject").getAll(projectId);
         filesReq.onsuccess = () => {
-          const all = Array.isArray(filesReq.result) ? filesReq.result : [];
+          const all = (Array.isArray(filesReq.result) ? filesReq.result : []).filter(
+            (item) => item && typeof item.path === "string" && item.path.length > 0
+          );
 
           for (const item of all) {
             if (item.isFolder) continue;
@@ -711,7 +782,9 @@ export async function applyRemotePullPlan(
 
           const filesReq = fileStore.index("byProject").getAll(projectId);
           filesReq.onsuccess = () => {
-            const allRaw = Array.isArray(filesReq.result) ? filesReq.result : [];
+            const allRaw = (Array.isArray(filesReq.result) ? filesReq.result : []).filter(
+              (entry) => entry && typeof entry.path === "string" && entry.path.length > 0
+            );
             const rawByPath = new Map(allRaw.map((entry) => [entry.path, entry]));
             const deletedSet = new Set(deletions.map((p) => sanitizeRemoteRepoPath(p)).filter(Boolean));
             const now = Date.now();
@@ -817,6 +890,14 @@ export async function applyRemotePullPlan(
             for (const rebase of keepLocalRebases) {
               const cleanPath = sanitizeRemoteRepoPath(rebase?.path);
               if (!cleanPath) continue;
+              // Proteger integridad del árbol: nunca pisar una carpeta creada por `updates` ni una ruta eliminada
+              if (deletedSet.has(cleanPath)) continue;
+              const pendingRec = recordsToPut.get(cleanPath);
+              if (pendingRec?.isFolder) continue;
+              const rebaseChildPrefix = `${cleanPath}/`;
+              if ([...recordsToPut.values()].some((r) => !r.deleted && r.path.startsWith(rebaseChildPrefix))) {
+                continue;
+              }
               keptLocalCount += 1;
               const existing = rawByPath.get(cleanPath);
               if (!existing || existing.isFolder) continue;
@@ -874,7 +955,8 @@ export async function applyRemotePullPlan(
             if (newCommitSha) {
               project.github.commitSha = newCommitSha;
             }
-            const nextTabs = (project.openTabIds || []).filter((id) => !deletedSet.has(normalizePath(id)));
+            const rawTabs = Array.isArray(project.openTabIds) ? project.openTabIds : [];
+            const nextTabs = rawTabs.filter((id) => typeof id === "string" && !deletedSet.has(normalizePath(id)));
             project.openTabIds = nextTabs;
             if (project.activeFileId && deletedSet.has(normalizePath(project.activeFileId))) {
               project.activeFileId = nextTabs[0] || null;

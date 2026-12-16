@@ -87,13 +87,18 @@ export function findBestHtmlEntrypoint(allFiles, activeFile, preferredHtmlPath =
 export function findTargetHtmlFile(allFiles, currentPreviewPath, requestedHref) {
   if (!requestedHref || typeof requestedHref !== "string") return null;
 
-  let clean = requestedHref.trim().split("?")[0].split("#")[0];
+  const rawTrimmed = requestedHref.trim();
+  if (!rawTrimmed || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(rawTrimmed)) {
+    return null;
+  }
+
+  let clean = rawTrimmed.split("?")[0].split("#")[0];
   try {
     clean = decodeURIComponent(clean);
   } catch (_) {
     /* Mantener cadena original ante % inválido */
   }
-  if (!clean) return null;
+  if (!clean || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(clean.trim())) return null;
 
   const htmlFiles = (allFiles || []).filter((f) => {
     if (!f || !f.path) return false;

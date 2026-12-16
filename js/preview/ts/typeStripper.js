@@ -5,6 +5,7 @@
 import {
   nextSigIndex,
   prevSigIndex,
+  hasNewlineBetween,
   OBJECT_LITERAL_BEFORE_PUNCT as OBJ_BEFORE_PUNCT
 } from "../jsTokenUtils.js";
 import {
@@ -61,20 +62,33 @@ function skipTypeAnnotation(tokens, startIdx, stopPuncts) {
   let paren = 0;
   let brace = 0;
   let bracket = 0;
+  let tpl = 0;
 
   while (k < tokens.length) {
     const t = tokens[k];
-    if (
-      (t.type === "template_tail" || t.type === "template_mid") &&
-      angle === 0 &&
-      paren === 0 &&
-      brace === 0 &&
-      bracket === 0
-    ) {
-      return k;
+    if (t.type === "template_head") {
+      tpl += 1;
+      k += 1;
+      continue;
+    }
+    if (t.type === "template_mid") {
+      if (tpl === 0 && angle === 0 && paren === 0 && brace === 0 && bracket === 0) {
+        return k;
+      }
+      k += 1;
+      continue;
+    }
+    if (t.type === "template_tail") {
+      if (tpl === 0 && angle === 0 && paren === 0 && brace === 0 && bracket === 0) {
+        return k;
+      }
+      if (tpl > 0) tpl -= 1;
+      k += 1;
+      continue;
     }
     if (t.type === "ws" || t.type === "comment") {
       if (
+        tpl === 0 &&
         angle === 0 &&
         paren === 0 &&
         brace === 0 &&
@@ -236,7 +250,21 @@ function scanBalancedGenericCloseIndex(tokens, ltIdx) {
           if (depth <= 0) {
             return -1;
           }
-        } else if (t.value === "(" || t.value === "[") {
+        } else if (t.value === "(") {
+          // En tipo TypeScript fuera de `{ ... }`, `ident(...)` (salvo `new(...)` / `import(...)`) es llamada JS, no tipo genérico
+          if (innerBraces === 0) {
+            const beforeParen = prevSigToken(tokens, k);
+            if (
+              beforeParen &&
+              ((beforeParen.type === "ident" && beforeParen.value !== "new" && beforeParen.value !== "import") ||
+                beforeParen.value === ")" ||
+                beforeParen.value === "]")
+            ) {
+              return -1;
+            }
+          }
+          innerParens += 1;
+        } else if (t.value === "[") {
           innerParens += 1;
         } else if (t.value === ")" || t.value === "]") {
           if (innerParens === 0) return -1;
@@ -306,10 +334,12 @@ function skipStatement(tokens, startIdx) {
           const nxtTok = nxt < tokens.length ? tokens[nxt] : null;
           if (
             nxtTok &&
-            ((nxtTok.type === "ident" && (nxtTok.value === "from" || nxtTok.value === "extends" || nxtTok.value === "implements")) ||
+            ((nxtTok.type === "ident" && (nxtTok.value === "from" || nxtTok.value === "extends" || nxtTok.value === "implements" || nxtTok.value === "is")) ||
               nxtTok.value === "|" ||
               nxtTok.value === "&" ||
-              nxtTok.value === "[")
+              nxtTok.value === "[" ||
+              nxtTok.value === "?" ||
+              nxtTok.value === ":")
           ) {
             k += 1;
             continue;
@@ -341,8 +371,39 @@ function skipStatement(tokens, startIdx) {
       const nxtIdx = nextSigIndex(tokens, k + 1);
       const nxt = nxtIdx < tokens.length ? tokens[nxtIdx] : null;
       const continues =
-        (prev && prev.type === "punct" && (prev.value === "=" || prev.value === "|" || prev.value === "&" || prev.value === "<")) ||
-        (nxt && nxt.type === "punct" && (nxt.value === "|" || nxt.value === "&" || nxt.value === "{" || nxt.value === ">"));
+        (prev &&
+          ((prev.type === "punct" &&
+            (prev.value === "=" ||
+              prev.value === "|" ||
+              prev.value === "&" ||
+              prev.value === "<" ||
+              prev.value === "?" ||
+              prev.value === ":" ||
+              prev.value === "=>" ||
+              prev.value === ",")) ||
+            (prev.type === "ident" &&
+              (prev.value === "extends" ||
+                prev.value === "implements" ||
+                prev.value === "keyof" ||
+                prev.value === "typeof" ||
+                prev.value === "readonly" ||
+                prev.value === "infer" ||
+                prev.value === "is" ||
+                prev.value === "asserts" ||
+                prev.value === "type" ||
+                prev.value === "interface")))) ||
+        (nxt &&
+          ((nxt.type === "punct" &&
+            (nxt.value === "|" ||
+              nxt.value === "&" ||
+              nxt.value === "{" ||
+              nxt.value === ">" ||
+              nxt.value === "?" ||
+              nxt.value === ":" ||
+              nxt.value === "=>" ||
+              nxt.value === "[")) ||
+            (nxt.type === "ident" &&
+              (nxt.value === "extends" || nxt.value === "implements" || nxt.value === "is"))));
       if (!continues) return k;
     }
     k += 1;
@@ -533,19 +594,144 @@ function classifyParamParen(tokens, openParenIdx, stack) {
   return { isParams: false, isMethodOrFunc: false };
 }
 
+function isPrecededByNewKeyword(tokens, identIdx) {
+  let cur = identIdx;
+  while (cur >= 0) {
+    const pIdx = prevSigIndex(tokens, cur);
+    if (pIdx < 0) return false;
+    const pTok = tokens[pIdx];
+    if (pTok.type === "ident" && pTok.value === "new") return true;
+    if (pTok.type === "punct" && pTok.value === ".") {
+      const beforeDot = prevSigIndex(tokens, pIdx);
+      if (beforeDot < 0 || tokens[beforeDot].type !== "ident") return false;
+      cur = beforeDot;
+      continue;
+    }
+    return false;
+  }
+  return false;
+}
+
 function looksLikeCallGeneric(tokens, ltIdx) {
-  const prev = prevSigToken(tokens, ltIdx);
-  if (!prev || prev.type !== "ident" || EXPR_BEFORE_REGEX_KEYWORDS.has(prev.value)) {
+  const prevIdx = prevSigIndex(tokens, ltIdx);
+  if (prevIdx < 0) return false;
+  const prev = tokens[prevIdx];
+  const isGeneratorStar =
+    prev.type === "punct" &&
+    prev.value === "*" &&
+    prevSigToken(tokens, prevIdx)?.value === "function";
+  if (!isGeneratorStar && (prev.type !== "ident" || EXPR_BEFORE_REGEX_KEYWORDS.has(prev.value))) {
     return false;
   }
   const closeIdx = scanBalancedGenericCloseIndex(tokens, ltIdx);
   if (closeIdx === -1) return false;
   const after = nextSigIndex(tokens, closeIdx + 1);
-  return (
-    after < tokens.length &&
-    tokens[after].type === "punct" &&
-    (tokens[after].value === "(" || tokens[after].value === "=>")
-  );
+  if (after < tokens.length) {
+    const afterTok = tokens[after];
+    if (afterTok.type === "punct" && (afterTok.value === "(" || afterTok.value === "=>")) {
+      return true;
+    }
+    // Tagged template genérico: tag<T>`...`
+    if (afterTok.type === "template_full" || afterTok.type === "template_head") {
+      return true;
+    }
+  }
+  // `new Map<K, V>` sin paréntesis finales
+  if (prev.type === "ident" && isPrecededByNewKeyword(tokens, prevIdx)) {
+    if (after >= tokens.length) return true;
+    const afterTok = tokens[after];
+    if (
+      hasNewlineBetween(tokens, closeIdx + 1, after) ||
+      (afterTok.type === "punct" &&
+        (afterTok.value === ";" ||
+          afterTok.value === "," ||
+          afterTok.value === ")" ||
+          afterTok.value === "]" ||
+          afterTok.value === "}" ||
+          afterTok.value === "." ||
+          afterTok.value === "?."))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function skipDecoratorExpression(tokens, atIdx) {
+  let k = nextSigIndex(tokens, atIdx + 1);
+  if (k >= tokens.length) return atIdx + 1;
+  if (tokens[k].type === "punct" && tokens[k].value === "(") {
+    return skipBalancedPair(tokens, k, "(", ")");
+  }
+  if (tokens[k].type !== "ident") return atIdx + 1;
+  let lastEnd = k;
+  k += 1;
+  while (k < tokens.length) {
+    const nxt = nextSigIndex(tokens, k);
+    if (nxt >= tokens.length) break;
+    const nt = tokens[nxt];
+    if (nt.type === "punct" && nt.value === ".") {
+      const prop = nextSigIndex(tokens, nxt + 1);
+      if (prop < tokens.length && tokens[prop].type === "ident") {
+        lastEnd = prop;
+        k = prop + 1;
+        continue;
+      }
+      break;
+    }
+    if (nt.type === "punct" && nt.value === "<") {
+      const gClose = scanBalancedGenericCloseIndex(tokens, nxt);
+      if (gClose !== -1) {
+        lastEnd = gClose;
+        k = gClose + 1;
+        continue;
+      }
+      break;
+    }
+    if (nt.type === "punct" && nt.value === "(" && !hasNewlineBetween(tokens, lastEnd + 1, nxt)) {
+      const afterCall = skipBalancedPair(tokens, nxt, "(", ")");
+      return afterCall;
+    }
+    break;
+  }
+  return lastEnd + 1;
+}
+
+function constructorBodyHasSuperCall(tokens, openBraceIdx) {
+  let depth = 1;
+  let nestedSkipDepth = -1;
+  let pendingNestedBrace = false;
+  for (let k = openBraceIdx + 1; k < tokens.length; k += 1) {
+    const t = tokens[k];
+    if (t.type === "ws" || t.type === "comment") continue;
+    if (nestedSkipDepth === -1 && t.type === "ident" && (t.value === "class" || t.value === "function")) {
+      pendingNestedBrace = true;
+      continue;
+    }
+    if (t.type === "punct" && t.value === "{") {
+      depth += 1;
+      if (pendingNestedBrace && nestedSkipDepth === -1) {
+        nestedSkipDepth = depth;
+        pendingNestedBrace = false;
+      }
+      continue;
+    }
+    if (t.type === "punct" && t.value === "}") {
+      if (nestedSkipDepth !== -1 && depth === nestedSkipDepth) {
+        nestedSkipDepth = -1;
+      }
+      depth -= 1;
+      if (depth === 0) return false;
+      continue;
+    }
+    if (nestedSkipDepth === -1 && t.type === "ident" && t.value === "super") {
+      const nxt = nextSigIndex(tokens, k + 1);
+      if (nxt < tokens.length && tokens[nxt].type === "punct" && tokens[nxt].value === "(") {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 const TOP_TYPE_STOP = new Set(["=", ";", ",", "in", "of", ")", "}"]);
@@ -687,25 +873,54 @@ function isFunctionOverloadStart(tokens, startIdx) {
 export function stripTypeScriptFromTokens(tokens) {
   let out = "";
   let i = 0;
-  let ternaryDepth = 0;
+  let rootTernaryDepth = 0;
   let inVarDecl = false;
   let inVarInit = false;
   let inImportExportClause = false;
   let inCaseExpr = false;
   let pendingClassBody = false;
+  let classExpectsNameGeneric = false;
+  let classInExtends = false;
   let pendingFunctionBodyIdx = -1;
   let pendingConstructorParams = null;
   let constructorParenDepth = -1;
   let injectConstructorThis = null;
-  let waitingForSuperEnd = false;
-  let superBodyDepth = -1;
-  let superCallClosed = false;
+  const superInjectStack = [];
+  let pendingNestedFnOrClassInCtor = false;
   let lastClosedParen = null;
   const stack = [];
+
+  function getCurrentTernaryDepth() {
+    return stack.length > 0 ? (stack[stack.length - 1].ternaryDepth || 0) : rootTernaryDepth;
+  }
+  function incCurrentTernaryDepth() {
+    if (stack.length > 0) {
+      stack[stack.length - 1].ternaryDepth = (stack[stack.length - 1].ternaryDepth || 0) + 1;
+    } else {
+      rootTernaryDepth += 1;
+    }
+  }
+  function decCurrentTernaryDepth() {
+    if (stack.length > 0) {
+      stack[stack.length - 1].ternaryDepth = Math.max(0, (stack[stack.length - 1].ternaryDepth || 0) - 1);
+    } else {
+      rootTernaryDepth = Math.max(0, rootTernaryDepth - 1);
+    }
+  }
+  function activeSuperInject() {
+    return superInjectStack.length > 0 ? superInjectStack[superInjectStack.length - 1] : null;
+  }
 
   function currentParen() {
     for (let s = stack.length - 1; s >= 0; s -= 1) {
       if (stack[s].kind === "paren") return stack[s];
+    }
+    return null;
+  }
+
+  function currentBracket() {
+    for (let s = stack.length - 1; s >= 0; s -= 1) {
+      if (stack[s].kind === "bracket") return stack[s];
     }
     return null;
   }
@@ -718,30 +933,6 @@ export function stripTypeScriptFromTokens(tokens) {
       if (tok.value.includes("\n")) {
         if (inImportExportClause && prev?.type === "string") {
           inImportExportClause = false;
-        }
-        if (
-          waitingForSuperEnd &&
-          injectConstructorThis &&
-          superCallClosed &&
-          stack.length === superBodyDepth
-        ) {
-          const nxtIdx = nextSigIndex(tokens, i + 1);
-          const nxt = nxtIdx < tokens.length ? tokens[nxtIdx] : null;
-          if (
-            !nxt ||
-            (nxt.value !== "." &&
-              nxt.value !== "?." &&
-              nxt.value !== "(" &&
-              nxt.value !== "[" &&
-              nxt.value !== ";")
-          ) {
-            waitingForSuperEnd = false;
-            superCallClosed = false;
-            superBodyDepth = -1;
-            const assignments = injectConstructorThis.map((p) => `this.${p} = ${p};`).join(" ");
-            injectConstructorThis = null;
-            out += `; ${assignments}`;
-          }
         }
         if (inVarDecl) {
           const top = stack[stack.length - 1];
@@ -934,8 +1125,32 @@ export function stripTypeScriptFromTokens(tokens) {
       inCaseExpr = true;
     }
 
+    // Decoradores TypeScript (`@Dec`, `@Dec(args)`, `@ns.Dec`, `@(expr)`) antes de clases, miembros o parámetros
+    if (tok.type === "punct" && tok.value === "@") {
+      i = skipDecoratorExpression(tokens, i);
+      continue;
+    }
+
     if (tok.type === "ident" && tok.value === "class") {
       pendingClassBody = true;
+      classExpectsNameGeneric = true;
+      classInExtends = false;
+      const curSuper = activeSuperInject();
+      if (curSuper && curSuper.nestedSkipDepth === -1) {
+        pendingNestedFnOrClassInCtor = true;
+      }
+    }
+
+    if (tok.type === "ident" && tok.value === "function") {
+      const curSuper = activeSuperInject();
+      if (curSuper && curSuper.nestedSkipDepth === -1) {
+        pendingNestedFnOrClassInCtor = true;
+      }
+    }
+
+    if (pendingClassBody && tok.type === "ident" && tok.value === "extends" && !currentParen() && !currentBracket()) {
+      classExpectsNameGeneric = false;
+      classInExtends = true;
     }
 
     if (tok.type === "ident" && tok.value === "implements") {
@@ -1063,6 +1278,8 @@ export function stripTypeScriptFromTokens(tokens) {
         (nTok.type === "ident" ||
           nTok.type === "string" ||
           nTok.type === "number" ||
+          nTok.type === "template_full" ||
+          nTok.type === "template_head" ||
           nTok.value === "{" ||
           nTok.value === "[" ||
           nTok.value === "(");
@@ -1078,8 +1295,15 @@ export function stripTypeScriptFromTokens(tokens) {
       const isArrowGen =
         isArrowGenericAhead(tokens, i) &&
         (!prev || prev.type === "punct" || EXPR_START_KEYWORDS.has(prev.value || "") || prev.value === "function" || prev.value === "async");
-      if (pendingClassBody || isArrowGen || looksLikeCallGeneric(tokens, i)) {
-        i = skipBalancedPair(tokens, i, "<", ">");
+      const isClassHeaderGen =
+        pendingClassBody &&
+        !currentParen() &&
+        !currentBracket() &&
+        (classExpectsNameGeneric || classInExtends) &&
+        scanBalancedGenericCloseIndex(tokens, i) !== -1;
+      if (isClassHeaderGen || isArrowGen || looksLikeCallGeneric(tokens, i)) {
+        const closeIdx = scanBalancedGenericCloseIndex(tokens, i);
+        i = closeIdx !== -1 ? closeIdx + 1 : skipBalancedPair(tokens, i, "<", ">");
         continue;
       }
     }
@@ -1108,7 +1332,7 @@ export function stripTypeScriptFromTokens(tokens) {
         i += 1;
         continue;
       }
-      ternaryDepth += 1;
+      incCurrentTernaryDepth();
       out += tok.value;
       i += 1;
       continue;
@@ -1121,24 +1345,45 @@ export function stripTypeScriptFromTokens(tokens) {
         i += 1;
         continue;
       }
-      if (ternaryDepth > 0) {
-        ternaryDepth -= 1;
-        out += tok.value;
-        i += 1;
-        continue;
-      }
 
       const top = stack[stack.length - 1];
       const brace = findTopBrace(stack);
       const paren = currentParen();
 
-      if (top?.kind === "paren" && top.isParams) {
+      // Parámetros tipados `(x: number)` tienen prioridad sobre ternarios externos (solo si no hay ternario abierto dentro del propio paréntesis)
+      if (top?.kind === "paren" && top.isParams && getCurrentTernaryDepth() === 0) {
         const stopIdx = skipTypeAnnotation(tokens, i + 1, PARAM_TYPE_STOP);
         const stopTok = tokens[stopIdx];
         if (stopTok && stopTok.value === "=" && out.length > 0 && !/\s$/.test(out)) {
           out += " ";
         }
         i = stopIdx;
+        continue;
+      }
+
+      // Tipo de retorno de función flecha dentro de ternario: `cond ? (x): number => x : (x): number => x`
+      if (
+        getCurrentTernaryDepth() > 0 &&
+        prev &&
+        prev.value === ")" &&
+        lastClosedParen?.token === prev &&
+        lastClosedParen.isParams
+      ) {
+        const retStopIdx = skipTypeAnnotation(tokens, i + 1, ARROW_RET_TYPE_STOP);
+        const retNextIdx = nextSigIndex(tokens, retStopIdx);
+        if (retNextIdx < tokens.length && tokens[retNextIdx].value === "=>") {
+          if (out.length > 0 && !/\s$/.test(out)) {
+            out += " ";
+          }
+          i = retStopIdx;
+          continue;
+        }
+      }
+
+      if (getCurrentTernaryDepth() > 0) {
+        decCurrentTernaryDepth();
+        out += tok.value;
+        i += 1;
         continue;
       }
 
@@ -1199,20 +1444,28 @@ export function stripTypeScriptFromTokens(tokens) {
       continue;
     }
 
-    if (tok.type === "punct" && (tok.value === "." || tok.value === "?.")) {
-      if (waitingForSuperEnd && stack.length === superBodyDepth) {
-        superCallClosed = false;
+    // Inyección de propiedades de parámetro de constructor tras cada llamada `super(...)` en cualquier rama
+    if (tok.type === "ident" && tok.value === "super") {
+      const curSuper = activeSuperInject();
+      if (curSuper && curSuper.nestedSkipDepth === -1 && curSuper.superParenDepth === -1) {
+        const nxtIdx = nextSigIndex(tokens, i + 1);
+        if (nxtIdx < tokens.length && tokens[nxtIdx].type === "punct" && tokens[nxtIdx].value === "(") {
+          curSuper.superParenDepth = stack.length;
+          out += "(super";
+          i += 1;
+          continue;
+        }
       }
+    }
+
+    if (tok.type === "punct" && (tok.value === "." || tok.value === "?.")) {
       out += tok.value;
       i += 1;
       continue;
     }
 
     if (tok.type === "punct" && tok.value === "[") {
-      if (waitingForSuperEnd && stack.length === superBodyDepth) {
-        superCallClosed = false;
-      }
-      stack.push({ kind: "bracket" });
+      stack.push({ kind: "bracket", ternaryDepth: 0 });
       out += tok.value;
       i += 1;
       continue;
@@ -1222,20 +1475,14 @@ export function stripTypeScriptFromTokens(tokens) {
       if (stack.length > 0 && stack[stack.length - 1].kind === "bracket") {
         stack.pop();
       }
-      if (waitingForSuperEnd && stack.length === superBodyDepth) {
-        superCallClosed = true;
-      }
       out += tok.value;
       i += 1;
       continue;
     }
 
     if (tok.type === "punct" && tok.value === "(") {
-      if (waitingForSuperEnd && stack.length === superBodyDepth) {
-        superCallClosed = false;
-      }
       const parenMeta = classifyParamParen(tokens, i, stack);
-      stack.push({ kind: "paren", isParams: parenMeta.isParams, isMethodOrFunc: parenMeta.isMethodOrFunc });
+      stack.push({ kind: "paren", isParams: parenMeta.isParams, isMethodOrFunc: parenMeta.isMethodOrFunc, ternaryDepth: 0 });
       out += tok.value;
       if (parenMeta.isParams) {
         // Parámetro explícito `this: Type` de TypeScript (debe eliminarse completo en JS)
@@ -1262,7 +1509,7 @@ export function stripTypeScriptFromTokens(tokens) {
     if (tok.type === "punct" && tok.value === ")") {
       if (stack.length > 0 && stack[stack.length - 1].kind === "paren") {
         const closed = stack.pop();
-        lastClosedParen = { token: tok, isMethodOrFunc: closed.isMethodOrFunc };
+        lastClosedParen = { token: tok, isParams: closed.isParams, isMethodOrFunc: closed.isMethodOrFunc };
         if (
           closed.isParams &&
           stack.length === constructorParenDepth &&
@@ -1277,8 +1524,13 @@ export function stripTypeScriptFromTokens(tokens) {
           constructorParenDepth = -1;
         }
       }
-      if (waitingForSuperEnd && stack.length === superBodyDepth) {
-        superCallClosed = true;
+      const curSuper = activeSuperInject();
+      if (curSuper && curSuper.superParenDepth !== -1 && stack.length === curSuper.superParenDepth) {
+        const assignments = curSuper.props.map((p) => `this.${p} = ${p}`).join(", ");
+        curSuper.superParenDepth = -1;
+        out += `), ${assignments}, this)`;
+        i += 1;
+        continue;
       }
       out += tok.value;
       i += 1;
@@ -1287,8 +1539,15 @@ export function stripTypeScriptFromTokens(tokens) {
 
     if (tok.type === "punct" && tok.value === "{") {
       if (pendingClassBody) {
-        stack.push({ kind: "brace", isObject: false, isPattern: false, inClass: true });
+        stack.push({ kind: "brace", isObject: false, isPattern: false, inClass: true, ternaryDepth: 0 });
         pendingClassBody = false;
+        classExpectsNameGeneric = false;
+        classInExtends = false;
+        const curSuper = activeSuperInject();
+        if (pendingNestedFnOrClassInCtor && curSuper && curSuper.nestedSkipDepth === -1) {
+          curSuper.nestedSkipDepth = stack.length;
+          pendingNestedFnOrClassInCtor = false;
+        }
         out += tok.value;
         i += 1;
         continue;
@@ -1320,14 +1579,22 @@ export function stripTypeScriptFromTokens(tokens) {
         prev.type === "ident" &&
         EXPR_START_KEYWORDS.has(prev.value);
       const braceIsObject = Boolean(isObj || isObjFromKeyword);
-      stack.push({ kind: "brace", isObject: braceIsObject, isPattern, inClass: false });
+      stack.push({ kind: "brace", isObject: braceIsObject, isPattern, inClass: false, ternaryDepth: 0 });
+      const curSuperForNested = activeSuperInject();
+      if (pendingNestedFnOrClassInCtor && !braceIsObject && curSuperForNested && curSuperForNested.nestedSkipDepth === -1) {
+        curSuperForNested.nestedSkipDepth = stack.length;
+        pendingNestedFnOrClassInCtor = false;
+      }
       out += tok.value;
       if (injectConstructorThis && !braceIsObject) {
-        const nextTokIdx = nextSigIndex(tokens, i + 1);
-        if (tokens[nextTokIdx]?.value === "super") {
-          waitingForSuperEnd = true;
-          superBodyDepth = stack.length;
-          superCallClosed = false;
+        if (constructorBodyHasSuperCall(tokens, i)) {
+          superInjectStack.push({
+            props: injectConstructorThis,
+            bodyDepth: stack.length,
+            nestedSkipDepth: -1,
+            superParenDepth: -1
+          });
+          injectConstructorThis = null;
         } else {
           const assignments = injectConstructorThis.map((p) => `this.${p} = ${p};`).join(" ");
           injectConstructorThis = null;
@@ -1339,14 +1606,12 @@ export function stripTypeScriptFromTokens(tokens) {
     }
 
     if (tok.type === "punct" && tok.value === "}") {
-      if (waitingForSuperEnd && stack.length === superBodyDepth) {
-        waitingForSuperEnd = false;
-        superCallClosed = false;
-        superBodyDepth = -1;
-        if (injectConstructorThis) {
-          const assignments = injectConstructorThis.map((p) => `this.${p} = ${p};`).join(" ");
-          injectConstructorThis = null;
-          out += `${out.trimEnd().endsWith(";") ? " " : "; "}${assignments} `;
+      const curSuper = activeSuperInject();
+      if (curSuper) {
+        if (curSuper.nestedSkipDepth !== -1 && stack.length === curSuper.nestedSkipDepth) {
+          curSuper.nestedSkipDepth = -1;
+        } else if (stack.length === curSuper.bodyDepth) {
+          superInjectStack.pop();
         }
       }
       if (stack.length > 0 && stack[stack.length - 1].kind === "brace") {
@@ -1384,14 +1649,6 @@ export function stripTypeScriptFromTokens(tokens) {
       inVarInit = false;
       inImportExportClause = false;
       out += tok.value;
-      if (waitingForSuperEnd && injectConstructorThis && stack.length === superBodyDepth) {
-        waitingForSuperEnd = false;
-        superCallClosed = false;
-        superBodyDepth = -1;
-        const assignments = injectConstructorThis.map((p) => `this.${p} = ${p};`).join(" ");
-        injectConstructorThis = null;
-        out += ` ${assignments}`;
-      }
       i += 1;
       continue;
     }

@@ -383,24 +383,35 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
     var pyodide = null;
     var loading = null;
     var filesWritten = false;
+    var runnerDisposed = false;
+    var loadGen = 0;
     var isMainThread = Boolean(self.__studioMainThread);
     var MAIN_THREAD_LIMIT_SEC = 5;
-    function send(msg) { self.postMessage(msg); }
+    function send(msg) { if (!runnerDisposed) self.postMessage(msg); }
     function ensurePyodide() {
+      if (runnerDisposed) return Promise.resolve(null);
       if (pyodide) return Promise.resolve(pyodide);
       if (!loading) {
+        var startGen = loadGen;
         send({ type: "status", text: "loading" });
         loading = (async function () {
           var lastErr = null;
           for (var attempt = 1; attempt <= 2; attempt += 1) {
+            if (runnerDisposed || startGen !== loadGen) return null;
             try {
               await __loadScript(PYODIDE_URL + "pyodide.js");
+              if (runnerDisposed || startGen !== loadGen) return null;
               var py = await loadPyodide({ indexURL: PYODIDE_URL });
+              if (runnerDisposed || startGen !== loadGen) {
+                try { py.runPython("import gc; gc.collect()"); } catch (_) {}
+                return null;
+              }
               py.setStdout({ batched: function (line) { send({ type: "out", level: "log", text: line }); } });
               py.setStderr({ batched: function (line) { send({ type: "out", level: "error", text: line }); } });
               pyodide = py;
               return py;
             } catch (err) {
+              if (runnerDisposed || startGen !== loadGen) return null;
               lastErr = err;
               if (attempt < 2) {
                 send({ type: "status", text: "loading" });
@@ -408,7 +419,8 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
               }
             }
           }
-          loading = null;
+          if (startGen === loadGen) loading = null;
+          if (runnerDisposed || startGen !== loadGen) return null;
           throw lastErr;
         })();
       }
@@ -441,7 +453,12 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       ensureDir(py.FS, workDir);
       var entrySource = typeof job.entryCode === "string" ? job.entryCode : job.code;
       if (typeof entrySource === "string") {
-        var entryRelPath = job.entryPath ? String(job.entryPath).replace(/^\\/+/, "") : (job.entryName || "main.py");
+        var rawEntryRel = job.entryPath ? String(job.entryPath).replace(/\\\\/g, "/").replace(/^\\/+/, "") : (job.entryName || "main.py");
+        var entrySegs = rawEntryRel.split("/").filter(Boolean);
+        var hasUnsafeEntrySeg = entrySegs.length === 0 || entrySegs.some(function (seg) { return seg === "." || seg === ".."; });
+        var safeEntryFallback = String(job.entryName || "main.py").replace(/\\\\/g, "/").split("/").pop() || "main.py";
+        if (safeEntryFallback === "." || safeEntryFallback === "..") safeEntryFallback = "main.py";
+        var entryRelPath = hasUnsafeEntrySeg ? safeEntryFallback : entrySegs.join("/");
         var entryAbsPath = WORKSPACE_ROOT + "/" + entryRelPath;
         ensureParentDirs(py.FS, entryAbsPath);
         try { py.FS.writeFile(entryAbsPath, entrySource, { encoding: "utf8" }); } catch (_) {}
@@ -462,6 +479,8 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       var job = event.data;
       if (!job) return;
       if (job.type === "dispose") {
+        runnerDisposed = true;
+        loadGen += 1;
         if (pyodide) {
           try {
             pyodide.runPython("import gc\\nif '_studio_repl_ns' in globals() and isinstance(_studio_repl_ns, dict): _studio_repl_ns.clear()\\ngc.collect()");
@@ -472,9 +491,12 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
         filesWritten = false;
         return;
       }
+      if (runnerDisposed) return;
+      var jobGen = loadGen;
       if (job.type === "eval") {
         try {
           var pyEval = await ensurePyodide();
+          if (runnerDisposed || jobGen !== loadGen || !pyEval) return;
           send({ type: "status", text: "running" });
           if (!filesWritten && Array.isArray(job.modules)) writeFiles(pyEval, job);
           if (job.entryName) pyEval.globals.set("__studio_entry_name", String(job.entryName));
@@ -555,6 +577,7 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       if (job.type !== "run") return;
       try {
         var py = await ensurePyodide();
+        if (runnerDisposed || jobGen !== loadGen || !py) return;
         send({ type: "status", text: "running" });
         if (!filesWritten) {
           writeFiles(py, job);
@@ -567,8 +590,10 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
         py.globals.set("__studio_mod_prefixes_json", JSON.stringify(job.modPrefixes));
         py.globals.set("__studio_exec_limit_sec", isMainThread ? MAIN_THREAD_LIMIT_SEC : 0);
         var raw = await py.runPythonAsync(job.bootstrap);
+        if (runnerDisposed || jobGen !== loadGen) return;
         send({ type: "result", outcome: JSON.parse(String(raw || '{"status":"ok"}')) });
       } catch (err) {
+        if (runnerDisposed || jobGen !== loadGen) return;
         send({ type: "fatal", message: err && err.message ? String(err.message) : String(err) });
       }
     };
@@ -684,17 +709,45 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
         }, WORKER_IDLE_TTL_MS);
       }
 
+      var MAX_SCREEN_LINES = 2000;
+      var MAX_PARENT_LINES = 400;
+      var MAX_PARENT_CHARS = 128 * 1024;
+      var MAX_PARENT_SINGLE_LINE = 4096;
+      var parentLinesSent = 0;
+      var parentCharsSent = 0;
+      var parentBudgetNotified = false;
+
+      function resetParentOutputBudget() {
+        parentLinesSent = 0;
+        parentCharsSent = 0;
+        parentBudgetNotified = false;
+      }
+
       function clearOutputs() {
         cancelEmitRaf();
         pendingScreenRows = [];
+        resetParentOutputBudget();
         if (screenBox) screenBox.innerHTML = "";
         postToParent({ source: "studio-ide-preview", action: "clear" });
       }
 
-      var MAX_SCREEN_LINES = 2000;
       function emit(level, text) {
         var msg = String(text == null ? "" : text);
-        postToParent({ source: "studio-ide-preview", level: level, text: msg });
+        var clippedForParent = msg.length > MAX_PARENT_SINGLE_LINE
+          ? msg.slice(0, MAX_PARENT_SINGLE_LINE) + "… [truncado]"
+          : msg;
+        if (parentLinesSent < MAX_PARENT_LINES && parentCharsSent + clippedForParent.length <= MAX_PARENT_CHARS) {
+          parentLinesSent += 1;
+          parentCharsSent += clippedForParent.length;
+          postToParent({ source: "studio-ide-preview", level: level, text: clippedForParent });
+        } else if (!parentBudgetNotified) {
+          parentBudgetNotified = true;
+          postToParent({
+            source: "studio-ide-preview",
+            level: "warn",
+            text: "Salida extensa truncada en la consola del IDE para proteger el rendimiento."
+          });
+        }
         if (screenBox) {
           pendingScreenRows.push({ level: level, text: msg });
           if (pendingScreenRows.length > MAX_SCREEN_LINES * 2) {

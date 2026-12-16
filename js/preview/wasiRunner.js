@@ -14,6 +14,114 @@ const ERRNO_SPIPE = 70;
 const MAX_IOVS = 4096;
 const FILETYPE_CHARACTER_DEVICE = 2;
 const DEFAULT_MAX_OUTPUT_BYTES = 512 * 1024;
+const DEFAULT_MAX_MEMORY_PAGES = 2048; // 128 MB de memoria lineal máxima segura
+
+function readUleb128(bytes, offset) {
+  let result = 0;
+  let shift = 0;
+  let pos = offset;
+  while (pos < bytes.length && shift < 35) {
+    const byte = bytes[pos++];
+    result |= (byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) return { value: result >>> 0, nextOffset: pos };
+    shift += 7;
+  }
+  return null;
+}
+
+function encodeUleb128(value) {
+  const out = [];
+  let v = value >>> 0;
+  do {
+    let byte = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) byte |= 0x80;
+    out.push(byte);
+  } while (v !== 0);
+  return out;
+}
+
+/**
+ * Impone un techo seguro de páginas en la sección de memoria (section ID 5) de un binario WASM
+ * antes de compilarlo, evitando crecimiento ilimitado vía `memory.grow(...)`.
+ */
+function enforceWasmMemoryLimit(wasmInput, maxPages) {
+  const src =
+    wasmInput instanceof Uint8Array
+      ? wasmInput
+      : wasmInput instanceof ArrayBuffer
+        ? new Uint8Array(wasmInput)
+        : ArrayBuffer.isView(wasmInput)
+          ? new Uint8Array(wasmInput.buffer, wasmInput.byteOffset, wasmInput.byteLength)
+          : null;
+  if (!src || src.byteLength < 8) return wasmInput;
+  // Verificar cabecera mágica \0asm + versión 1
+  if (
+    src[0] !== 0x00 ||
+    src[1] !== 0x61 ||
+    src[2] !== 0x73 ||
+    src[3] !== 0x6d ||
+    src[4] !== 0x01 ||
+    src[5] !== 0x00 ||
+    src[6] !== 0x00 ||
+    src[7] !== 0x00
+  ) {
+    return wasmInput;
+  }
+
+  let pos = 8;
+  while (pos < src.byteLength) {
+    const secId = src[pos++];
+    const sizeInfo = readUleb128(src, pos);
+    if (!sizeInfo) return wasmInput;
+    const payloadStart = sizeInfo.nextOffset;
+    const payloadEnd = payloadStart + sizeInfo.value;
+    if (payloadEnd > src.byteLength) return wasmInput;
+
+    if (secId === 5) {
+      const countInfo = readUleb128(src, payloadStart);
+      if (!countInfo || countInfo.value < 1) return wasmInput;
+      let cursor = countInfo.nextOffset;
+      const newPayload = [...encodeUleb128(countInfo.value)];
+      for (let m = 0; m < countInfo.value; m += 1) {
+        if (cursor >= payloadEnd) return wasmInput;
+        const flags = src[cursor++];
+        const minInfo = readUleb128(src, cursor);
+        if (!minInfo) return wasmInput;
+        cursor = minInfo.nextOffset;
+        if (minInfo.value > maxPages) {
+          throw new Error(
+            `El módulo WASM solicita memoria inicial excesiva (${minInfo.value} páginas > límite seguro de ${maxPages}).`
+          );
+        }
+        let nextMax = maxPages;
+        if ((flags & 0x01) !== 0) {
+          const maxInfo = readUleb128(src, cursor);
+          if (!maxInfo) return wasmInput;
+          cursor = maxInfo.nextOffset;
+          nextMax = Math.min(maxInfo.value, maxPages);
+        }
+        newPayload.push(flags | 0x01, ...encodeUleb128(minInfo.value), ...encodeUleb128(nextMax));
+      }
+      // Conservar posibles bytes extra si hubiera extensiones
+      for (let r = cursor; r < payloadEnd; r += 1) {
+        newPayload.push(src[r]);
+      }
+      const newSecHeader = [5, ...encodeUleb128(newPayload.length)];
+      const before = src.subarray(0, pos - 1);
+      const after = src.subarray(payloadEnd);
+      const patched = new Uint8Array(before.length + newSecHeader.length + newPayload.length + after.length);
+      patched.set(before, 0);
+      patched.set(newSecHeader, before.length);
+      patched.set(newPayload, before.length + newSecHeader.length);
+      patched.set(after, before.length + newSecHeader.length + newPayload.length);
+      return patched;
+    }
+
+    pos = payloadEnd;
+  }
+  return wasmInput;
+}
 
 export class WasiExitError extends Error {
   /**
@@ -41,7 +149,8 @@ export async function runWasiModule(wasmInput, {
   stdin = "",
   args = ["program.wasm"],
   env = {},
-  maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES
+  maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES,
+  maxMemoryPages: rawMaxMemoryPages = DEFAULT_MAX_MEMORY_PAGES
 } = {}) {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: false });
@@ -335,7 +444,11 @@ export async function runWasiModule(wasmInput, {
         return ERRNO_FAULT;
       }
       if (nsubscriptions > 0) {
+        const userdata = bytes.slice(inPtr, inPtr + 8);
+        const subType = bytes[inPtr + 8] || 0;
         bytes.fill(0, outPtr, outPtr + 32);
+        bytes.set(userdata, outPtr);
+        bytes[outPtr + 10] = subType;
       }
       view.setUint32(neventsPtr >>> 0, nsubscriptions > 0 ? 1 : 0, true);
       return ERRNO_SUCCESS;
@@ -367,9 +480,17 @@ export async function runWasiModule(wasmInput, {
     }
   };
 
-  const module = wasmInput instanceof WebAssembly.Module
-    ? wasmInput
-    : await WebAssembly.compile(wasmInput);
+  const maxMemoryPages = Math.max(
+    1,
+    Math.min(4096, Number(rawMaxMemoryPages) || DEFAULT_MAX_MEMORY_PAGES)
+  );
+  const compiledInput =
+    wasmInput instanceof WebAssembly.Module
+      ? wasmInput
+      : enforceWasmMemoryLimit(wasmInput, maxMemoryPages);
+  const module = compiledInput instanceof WebAssembly.Module
+    ? compiledInput
+    : await WebAssembly.compile(compiledInput);
 
   const instance = await WebAssembly.instantiate(module, {
     wasi_snapshot_preview1: wasiSnapshotPreview1
@@ -379,6 +500,9 @@ export async function runWasiModule(wasmInput, {
     throw new Error("El módulo WASM no exportó una instancia válida de WebAssembly.Memory.");
   }
   memory = instance.exports.memory;
+  if (memory.buffer.byteLength > maxMemoryPages * 65536) {
+    throw new Error(`El módulo WASM excede el límite seguro de memoria lineal (${Math.round((maxMemoryPages * 65536) / (1024 * 1024))} MB).`);
+  }
 
   let exitCode = 0;
   try {

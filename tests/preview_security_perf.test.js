@@ -465,7 +465,8 @@ describe("Preview Security & iPadOS Performance Hardening", () => {
         // 1. HTML preview -> web sandbox (allows scripts + forms + popups; no allow-same-origin, no allow-modals, no allow-downloads, no allow-top-navigation) + capped image preloads
         await modal.openPreview();
         const webSandbox = dom.iframe.getAttribute("sandbox");
-        assert.equal(webSandbox, "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox");
+        assert.equal(webSandbox, "allow-scripts allow-forms allow-popups");
+        assert.equal(webSandbox.includes("allow-popups-to-escape-sandbox"), false);
         assert.equal(webSandbox.includes("allow-forms"), true);
         assert.equal(webSandbox.includes("allow-same-origin"), false);
         assert.equal(webSandbox.includes("allow-modals"), false);

@@ -60,7 +60,24 @@ export function convertResultsToCsv(results, maxRows = Infinity) {
 function escapeCsvField(val) {
   if (val === null || val === undefined) return "";
   if (typeof val === "number") return String(val);
-  let str = String(val);
+  let str;
+  if (val instanceof Uint8Array || (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(val))) {
+    const bytes = val instanceof Uint8Array ? val : new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+    const previewLen = Math.min(bytes.byteLength, 32);
+    let hex = "";
+    for (let b = 0; b < previewLen; b += 1) {
+      hex += bytes[b].toString(16).padStart(2, "0");
+    }
+    str =
+      bytes.byteLength <= 32
+        ? `0x${hex}`
+        : `<BLOB ${bytes.byteLength} bytes: 0x${hex}…>`;
+  } else {
+    str = String(val);
+    if (str.length > 32768) {
+      str = `${str.slice(0, 32768)}… [truncado]`;
+    }
+  }
   if (str.length === 0) return "";
   const firstCode = str.charCodeAt(0);
   const trimmedLead = str.replace(/^[ \t\r\n]+/, "");
@@ -366,6 +383,29 @@ export function splitSqlStatementsWithLines(sql) {
  * @param {number} [maxRows] Límite de filas a serializar.
  * @returns {Array<Record<string, any>>}
  */
+function serializeSqlCellForJson(cell) {
+  if (cell === null || cell === undefined) return null;
+  if (cell instanceof Uint8Array || (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(cell))) {
+    const bytes = cell instanceof Uint8Array ? cell : new Uint8Array(cell.buffer, cell.byteOffset, cell.byteLength);
+    const previewLen = Math.min(bytes.byteLength, 32);
+    let hex = "";
+    for (let b = 0; b < previewLen; b += 1) {
+      hex += bytes[b].toString(16).padStart(2, "0");
+    }
+    return bytes.byteLength <= 32 ? `0x${hex}` : `<BLOB ${bytes.byteLength} bytes: 0x${hex}…>`;
+  }
+  if (typeof cell === "string" && cell.length > 32768) {
+    return `${cell.slice(0, 32768)}… [truncado]`;
+  }
+  return cell;
+}
+
+/**
+ * Convierte resultados de sql.js a un array de objetos JSON (seguro frente a `__proto__` y BLOBs enormes).
+ * @param {Array<{ columns: string[], values: any[][] }>} results
+ * @param {number} [maxRows] Límite de filas a serializar.
+ * @returns {Array<Record<string, any>>}
+ */
 export function convertResultsToJson(results, maxRows = Infinity) {
   if (!Array.isArray(results) || results.length === 0) {
     return [];
@@ -384,7 +424,7 @@ export function convertResultsToJson(results, maxRows = Infinity) {
       const obj = {};
       for (let i = 0; i < cols.length; i += 1) {
         Object.defineProperty(obj, cols[i], {
-          value: row[i] !== undefined ? row[i] : null,
+          value: serializeSqlCellForJson(row[i]),
           enumerable: true,
           writable: true,
           configurable: true
@@ -641,6 +681,10 @@ export function buildCountQuery(query) {
   if (!query || typeof query !== "string") return "";
   const cleaned = stripSqlCommentsSafe(query).trim().replace(/;+\s*$/, "");
   if (!isSelectQuery(cleaned)) return "";
+  // Evitar COUNT(*) sin acotar sobre CTEs recursivos (pueden ser infinitos sin LIMIT)
+  if (/^WITH\s+RECURSIVE\b/i.test(cleaned) && !hasLimitClause(cleaned)) {
+    return "";
+  }
   return `SELECT COUNT(*) AS total_rows FROM (${cleaned});`;
 }
 
@@ -670,6 +714,395 @@ export function saveSqlQueryHistoryEntry(projectId, rawQuery, storage = (typeof 
   );
 }
 
+/**
+ * Punto de entrada ejecutado dentro del Blob Web Worker dedicado para SQLite WASM (sql.js).
+ * Se serializa con Function.prototype.toString() dentro del documento HTML de vista previa.
+ * @param {string} cdnBaseParam
+ */
+function sqlWorkerEntry(cdnBaseParam) {
+  var SQL = null;
+  var db = null;
+  var disposed = false;
+  var lastExecResults = [];
+  var EXPORT_MAX_ROWS = 10000;
+  var MAX_UI_ROWS = 5000;
+
+  function summarizeCellForTransfer(cell, maxBytes, maxChars) {
+    if (cell === null || cell === undefined) return cell;
+    if (cell instanceof Uint8Array || (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(cell))) {
+      var bytes = cell instanceof Uint8Array ? cell : new Uint8Array(cell.buffer, cell.byteOffset, cell.byteLength);
+      if (bytes.byteLength > maxBytes) {
+        var hex = "";
+        for (var b = 0; b < maxBytes; b++) {
+          hex += bytes[b].toString(16).padStart(2, "0");
+        }
+        return "<BLOB " + bytes.byteLength + " bytes: 0x" + hex + "…>";
+      }
+      return bytes;
+    }
+    if (typeof cell === "string" && cell.length > maxChars) {
+      return cell.slice(0, maxChars) + "… [truncado]";
+    }
+    return cell;
+  }
+
+  function sanitizeResultsForTransfer(rawResults, maxRows, keepOriginalCount) {
+    var list = Array.isArray(rawResults) ? rawResults : [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (!r || !Array.isArray(r.columns)) continue;
+      var vals = Array.isArray(r.values) ? r.values : [];
+      var rowCap = typeof maxRows === "number" && maxRows > 0 ? Math.min(vals.length, maxRows) : vals.length;
+      var safeRows = new Array(rowCap);
+      for (var ri = 0; ri < rowCap; ri++) {
+        var row = vals[ri];
+        if (!Array.isArray(row)) {
+          safeRows[ri] = row;
+          continue;
+        }
+        var safeRow = new Array(row.length);
+        for (var ci = 0; ci < row.length; ci++) {
+          safeRow[ci] = summarizeCellForTransfer(row[ci], 32, 32768);
+        }
+        safeRows[ri] = safeRow;
+      }
+      var item = { columns: r.columns, values: safeRows };
+      if (keepOriginalCount) {
+        item.originalRowCount = vals.length;
+      }
+      out.push(item);
+    }
+    return out;
+  }
+
+  function applyExportRowCapWorker(rawResults, maxRows) {
+    var limit = typeof maxRows === "number" && maxRows > 0 ? maxRows : EXPORT_MAX_ROWS;
+    var truncated = false;
+    var list = Array.isArray(rawResults) ? rawResults : [];
+    var trimmedList = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (!r || !Array.isArray(r.columns)) continue;
+      var vals = Array.isArray(r.values) ? r.values : [];
+      if (vals.length > limit) {
+        truncated = true;
+        trimmedList.push({ columns: r.columns, values: vals.slice(0, limit) });
+      } else {
+        trimmedList.push(r);
+      }
+    }
+    return {
+      results: sanitizeResultsForTransfer(trimmedList, limit, false),
+      truncated: truncated
+    };
+  }
+
+  function ensureSqlEngine(cdnBase) {
+    if (SQL) return Promise.resolve(SQL);
+    var base = cdnBase || cdnBaseParam;
+    var attempt = 0;
+    function tryInit() {
+      attempt += 1;
+      if (disposed) return Promise.reject(new Error("Worker cerrado"));
+      if (attempt > 1) {
+        self.postMessage({
+          type: "status",
+          status: "retrying",
+          message: "Reintentando carga de SQLite WebAssembly..."
+        });
+      }
+      return new Promise(function (resolve, reject) {
+        try {
+          if (typeof self.initSqlJs !== "function") {
+            self.importScripts(base + "sql-wasm.js");
+          }
+          if (typeof self.initSqlJs !== "function") {
+            reject(new Error("No se pudo cargar sql.js desde CDN."));
+            return;
+          }
+          self.initSqlJs({
+            locateFile: function (file) {
+              return base + file;
+            }
+          }).then(function (engine) {
+            if (disposed) {
+              reject(new Error("Worker cerrado"));
+              return;
+            }
+            SQL = engine;
+            resolve(engine);
+          }).catch(reject);
+        } catch (err) {
+          reject(err);
+        }
+      }).catch(function (err) {
+        if (disposed) throw err;
+        if (attempt < 2) {
+          return new Promise(function (r) { setTimeout(r, 600); }).then(tryInit);
+        }
+        throw err;
+      });
+    }
+    return tryInit();
+  }
+
+  function createFreshDb() {
+    if (db && typeof db.close === "function") {
+      try { db.close(); } catch (_) {}
+    }
+    db = new SQL.Database();
+    try {
+      db.run("PRAGMA max_page_count = 16384;");
+    } catch (_) {}
+  }
+
+  function runStatementsInWorker(sqlText, applyRecursiveLimit) {
+    var stmts = splitSqlStatementsWithLines(sqlText || "");
+    var currentStartLine = stmts.length > 0 ? stmts[0].startLine : 1;
+    var warnings = [];
+    try {
+      var res = [];
+      for (var sIdx = 0; sIdx < stmts.length; sIdx++) {
+        currentStartLine = stmts[sIdx].startLine || 1;
+        var stmtSql = stmts[sIdx].sql;
+        if (applyRecursiveLimit) {
+          var cleanStmt = stripSqlCommentsSafe(stmtSql).trim().replace(/;+\s*$/, "");
+          if (/^WITH\s+RECURSIVE\b/i.test(cleanStmt) && isWithSelectStatement(cleanStmt) && !hasLimitClause(cleanStmt, stripSqlCommentsSafe)) {
+            stmtSql = cleanStmt + " LIMIT 5000;";
+            warnings.push("Se aplicó LIMIT 5000 automático a una consulta WITH RECURSIVE sin límite para evitar congelar la pestaña.");
+          }
+        }
+        var stmtRes = db.exec(stmtSql);
+        if (Array.isArray(stmtRes) && stmtRes.length > 0) {
+          for (var rIdx = 0; rIdx < stmtRes.length; rIdx++) {
+            res.push(stmtRes[rIdx]);
+          }
+        }
+      }
+      var exportCache = [];
+      for (var ei = 0; ei < res.length; ei++) {
+        var er = res[ei];
+        if (!er || !Array.isArray(er.columns)) continue;
+        var ev = Array.isArray(er.values) ? er.values : [];
+        exportCache.push({
+          columns: er.columns,
+          values: ev.length > EXPORT_MAX_ROWS + 1 ? ev.slice(0, EXPORT_MAX_ROWS + 1) : ev
+        });
+      }
+      return {
+        ok: true,
+        exportCache: exportCache,
+        uiResults: sanitizeResultsForTransfer(res, MAX_UI_ROWS, true),
+        warnings: warnings
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        error: e && e.message ? String(e.message) : String(e),
+        startLine: currentStartLine,
+        warnings: warnings
+      };
+    }
+  }
+
+  self.onmessage = function (ev) {
+    var msg = ev && ev.data;
+    if (!msg || disposed) return;
+
+    if (msg.type === "dispose") {
+      disposed = true;
+      if (db && typeof db.close === "function") {
+        try { db.close(); } catch (_) {}
+      }
+      db = null;
+      SQL = null;
+      lastExecResults = [];
+      try { self.close(); } catch (_) {}
+      return;
+    }
+
+    if (msg.type === "init") {
+      ensureSqlEngine(msg.cdnBase).then(function () {
+        if (disposed) return;
+        createFreshDb();
+        lastExecResults = [];
+        self.postMessage({ id: msg.id, ok: true, type: "init" });
+      }).catch(function (err) {
+        if (disposed) return;
+        self.postMessage({
+          id: msg.id,
+          ok: false,
+          type: "init",
+          error: err && err.message ? String(err.message) : String(err)
+        });
+      });
+      return;
+    }
+
+    if (msg.type === "reset") {
+      ensureSqlEngine(msg.cdnBase).then(function () {
+        if (disposed) return;
+        createFreshDb();
+        lastExecResults = [];
+        var resetOut = runStatementsInWorker(msg.sql || "", msg.applyRecursiveLimit !== false);
+        if (resetOut.ok) {
+          lastExecResults = resetOut.exportCache;
+          self.postMessage({
+            id: msg.id,
+            ok: true,
+            type: "reset",
+            results: resetOut.uiResults,
+            warnings: resetOut.warnings
+          });
+        } else {
+          lastExecResults = [];
+          self.postMessage({
+            id: msg.id,
+            ok: false,
+            type: "reset",
+            error: resetOut.error,
+            startLine: resetOut.startLine,
+            warnings: resetOut.warnings
+          });
+        }
+      }).catch(function (err) {
+        if (disposed) return;
+        self.postMessage({
+          id: msg.id,
+          ok: false,
+          type: "reset",
+          error: err && err.message ? String(err.message) : String(err),
+          startLine: 1
+        });
+      });
+      return;
+    }
+
+    if (msg.type === "exec") {
+      if (!db) {
+        self.postMessage({
+          id: msg.id,
+          ok: false,
+          type: "exec",
+          error: "Base de datos SQLite no inicializada.",
+          startLine: 1
+        });
+        return;
+      }
+      var execOut = runStatementsInWorker(msg.sql || "", msg.applyRecursiveLimit !== false);
+      if (execOut.ok) {
+        lastExecResults = execOut.exportCache;
+        self.postMessage({
+          id: msg.id,
+          ok: true,
+          type: "exec",
+          results: execOut.uiResults,
+          warnings: execOut.warnings
+        });
+      } else {
+        lastExecResults = [];
+        self.postMessage({
+          id: msg.id,
+          ok: false,
+          type: "exec",
+          error: execOut.error,
+          startLine: execOut.startLine,
+          warnings: execOut.warnings
+        });
+      }
+      return;
+    }
+
+    if (msg.type === "queryPage") {
+      if (!db) {
+        self.postMessage({
+          id: msg.id,
+          ok: false,
+          type: "queryPage",
+          error: "Base de datos SQLite no inicializada.",
+          startLine: msg.startLine || 1
+        });
+        return;
+      }
+      var clean = String(msg.query || "");
+      var safePage = Math.max(1, parseInt(msg.page, 10) || 1);
+      var safePageSize = Math.max(1, parseInt(msg.pageSize, 10) || 50);
+      var totalRows = msg.totalRows !== undefined ? msg.totalRows : null;
+      if (msg.computeCount) {
+        totalRows = null;
+        if (!/^WITH\s+RECURSIVE\b/i.test(clean)) {
+          try {
+            var countSql = "SELECT COUNT(*) AS total_rows FROM (" + clean + ");";
+            var countRes = db.exec(countSql);
+            if (countRes && countRes[0] && countRes[0].values && countRes[0].values[0]) {
+              totalRows = countRes[0].values[0][0];
+            }
+          } catch (_) {
+            totalRows = null;
+          }
+        }
+      }
+      var offset = (safePage - 1) * safePageSize;
+      var paginatedSql = clean + " LIMIT " + safePageSize + " OFFSET " + offset + ";";
+      try {
+        var pageRes = db.exec(paginatedSql);
+        var safePageRes = sanitizeResultsForTransfer(pageRes || [], safePageSize, false);
+        self.postMessage({
+          id: msg.id,
+          ok: true,
+          type: "queryPage",
+          results: safePageRes,
+          totalRows: totalRows,
+          page: safePage,
+          pageSize: safePageSize,
+          paginatedSql: paginatedSql
+        });
+      } catch (err) {
+        self.postMessage({
+          id: msg.id,
+          ok: false,
+          type: "queryPage",
+          error: err && err.message ? String(err.message) : String(err),
+          startLine: msg.startLine || 1
+        });
+      }
+      return;
+    }
+
+    if (msg.type === "exportAll") {
+      var maxRows = typeof msg.maxRows === "number" && msg.maxRows > 0 ? msg.maxRows : EXPORT_MAX_ROWS;
+      if (db && msg.isPaginated && msg.query) {
+        try {
+          var boundedSql = String(msg.query) + " LIMIT " + (maxRows + 1) + ";";
+          var fullRes = db.exec(boundedSql);
+          if (fullRes && fullRes.length > 0) {
+            var bounded = applyExportRowCapWorker(fullRes, maxRows);
+            self.postMessage({
+              id: msg.id,
+              ok: true,
+              type: "exportAll",
+              results: bounded.results,
+              isFull: !bounded.truncated,
+              truncated: bounded.truncated
+            });
+            return;
+          }
+        } catch (_) {}
+      }
+      var cappedLast = applyExportRowCapWorker(lastExecResults, maxRows);
+      self.postMessage({
+        id: msg.id,
+        ok: true,
+        type: "exportAll",
+        results: cappedLast.results,
+        isFull: !msg.isPaginated && !cappedLast.truncated,
+        truncated: cappedLast.truncated
+      });
+    }
+  };
+}
+
 let cachedSqlPreviewParts = null;
 
 function getSqlPreviewParts() {
@@ -679,7 +1112,7 @@ function getSqlPreviewParts() {
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; connect-src https://cdn.jsdelivr.net blob: data:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; object-src 'none'; form-action 'none';">
   <title>`,
     ` — SQLite en Vivo</title>
   <style>
@@ -774,12 +1207,26 @@ function getSqlPreviewParts() {
       transition: background 120ms ease;
     }
     .btn:hover { background: oklch(24% 0.015 255); }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
     .btn-primary {
       background: var(--accent-solid);
       color: var(--accent-ink);
       border-color: transparent;
     }
     .btn-primary:hover { background: var(--accent-hover); }
+    .btn-danger {
+      border-color: var(--err);
+      color: var(--err);
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: var(--err-soft);
+    }
+    @media (pointer: coarse) {
+      .btn { min-height: 44px; padding: 8px 14px; }
+    }
     .sql-query-box {
       background: var(--card);
       border: 1px solid var(--border);
@@ -970,7 +1417,6 @@ function getSqlPreviewParts() {
     }
   </style>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <script src="https://cdn.jsdelivr.net/npm/sql.js@1.12.0/dist/sql-wasm.js" crossorigin="anonymous"></script>
 </head>
 <body>
   <div class="sql-shell">
@@ -982,6 +1428,7 @@ function getSqlPreviewParts() {
         <span id="engine-status" class="sql-hint status-loading">Iniciando motor SQLite...</span>
       </div>
       <div class="sql-actions">
+        <button type="button" id="btn-stop-sql" class="btn btn-danger" title="Detener ejecución SQL en curso" disabled>Detener</button>
         <button type="button" id="btn-export-csv" class="btn" title="Descargar todos los resultados de la consulta en CSV">Exportar CSV</button>
         <button type="button" id="btn-export-json" class="btn" title="Descargar todos los resultados de la consulta en JSON">Exportar JSON</button>
         <button type="button" id="btn-reset-db" class="btn" title="Reiniciar base de datos">Reiniciar DB</button>
@@ -1012,9 +1459,28 @@ function getSqlPreviewParts() {
     `;
       var recentQueries = `,
     `;
+      var scriptTitle = `,
+    `;
+      var SQL_CDN_BASE = "https://cdn.jsdelivr.net/npm/sql.js@1.12.0/dist/";
+      var SQL_WASM_JS_URL = SQL_CDN_BASE + "sql-wasm.js";
+      var SQL_EXEC_TIMEOUT_MS = 15000;
       var db = null;
       var sqlEngine = null;
       var isDisposed = false;
+      var isBusy = false;
+      var useWorkerMode = true;
+      var activeWorker = null;
+      var workerBlobUrl = null;
+      var sawWorkerMessage = false;
+      var workerReqSeq = 0;
+      var pendingWorkerOp = null;
+      var workerReady = false;
+      var workerBootPromise = null;
+      var canReplayInitialOnRespawn = false;
+      var execTimeoutId = 0;
+      var retryTimerId = 0;
+      var mainThreadGen = 0;
+      var opSeq = 0;
       var lastResults = [];
       var lastFullQuery = null;
       var isPaginatedQuery = false;
@@ -1024,9 +1490,85 @@ function getSqlPreviewParts() {
       var historyBar = document.getElementById("sql-history-bar");
       var historyChips = document.getElementById("sql-history-chips");
       var btnRun = document.getElementById("btn-run-query");
+      var btnStop = document.getElementById("btn-stop-sql");
       var btnReset = document.getElementById("btn-reset-db");
       var btnCsv = document.getElementById("btn-export-csv");
       var btnJson = document.getElementById("btn-export-json");
+
+      function safeSetTimeout(fn, ms) {
+        if (typeof setTimeout === "function") return setTimeout(fn, ms);
+        if (typeof window !== "undefined" && typeof window.setTimeout === "function") return window.setTimeout(fn, ms);
+        return 0;
+      }
+
+      function safeClearTimeout(id) {
+        if (!id) return;
+        if (typeof clearTimeout === "function") {
+          clearTimeout(id);
+          return;
+        }
+        if (typeof window !== "undefined" && typeof window.clearTimeout === "function") {
+          window.clearTimeout(id);
+        }
+      }
+
+      function clearExecTimeout() {
+        safeClearTimeout(execTimeoutId);
+        execTimeoutId = 0;
+      }
+
+      function clearRetryTimer() {
+        safeClearTimeout(retryTimerId);
+        retryTimerId = 0;
+      }
+
+      function setBusy(nextBusy) {
+        isBusy = Boolean(nextBusy);
+        if (btnStop) {
+          btnStop.disabled = !isBusy;
+        }
+      }
+
+      function revokeWorkerBlobUrl() {
+        if (workerBlobUrl) {
+          var urlToRevoke = workerBlobUrl;
+          workerBlobUrl = null;
+          try {
+            if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+              URL.revokeObjectURL(urlToRevoke);
+            }
+          } catch (_) {}
+        }
+      }
+
+      function showErrorBanner(text) {
+        if (!resultsArea) return;
+        var errDiv = document.createElement("div");
+        errDiv.className = "status-banner status-err";
+        errDiv.textContent = text;
+        resultsArea.appendChild(errDiv);
+      }
+
+      function terminateWorker(cancelReason) {
+        clearExecTimeout();
+        var pending = pendingWorkerOp;
+        pendingWorkerOp = null;
+        workerReady = false;
+        workerBootPromise = null;
+        if (activeWorker) {
+          var w = activeWorker;
+          activeWorker = null;
+          w.onmessage = null;
+          w.onerror = null;
+          try { w.terminate(); } catch (_) {}
+        }
+        revokeWorkerBlobUrl();
+        if (pending && typeof pending.reject === "function") {
+          var err = new Error(cancelReason || "Worker SQLite detenido.");
+          err.isCancelled = true;
+          pending.reject(err);
+        }
+      }
 
       function renderRecentQueries() {
         if (!historyBar || !historyChips) return;
@@ -1072,6 +1614,11 @@ function getSqlPreviewParts() {
       function disposeDb() {
         if (isDisposed) return;
         isDisposed = true;
+        mainThreadGen += 1;
+        opSeq += 1;
+        clearExecTimeout();
+        clearRetryTimer();
+        terminateWorker("Sesión SQL cerrada.");
         if (db && typeof db.close === "function") {
           try { db.close(); } catch (_) {}
         }
@@ -1081,6 +1628,25 @@ function getSqlPreviewParts() {
         lastResults = [];
         lastFullQuery = null;
         isPaginatedQuery = false;
+        setBusy(false);
+      }
+
+      function suspendWorkerOnHide() {
+        if (isDisposed || !useWorkerMode) return;
+        opSeq += 1;
+        clearExecTimeout();
+        clearRetryTimer();
+        var wasBusy = isBusy;
+        if (activeWorker) {
+          terminateWorker("Ejecución SQL pausada al ocultar la pestaña.");
+        }
+        if (wasBusy) {
+          setBusy(false);
+          if (statusEl) {
+            statusEl.textContent = "Ejecución SQL pausada al ocultar la pestaña.";
+            statusEl.style.color = "var(--warn)";
+          }
+        }
       }
 
       function postToParent(payload) {
@@ -1100,39 +1666,302 @@ function getSqlPreviewParts() {
         });
       }
 
-      function initDatabase(attempt) {
-        var tryNum = attempt || 1;
-        if (!window.initSqlJs) {
-          statusEl.textContent = "Error: no se pudo cargar sql.js desde CDN.";
-          statusEl.style.color = "var(--err)";
+      function loadSqlJsScriptTag(onLoaded, onError) {
+        if (typeof window.initSqlJs === "function") {
+          onLoaded();
           return;
         }
-
-        statusEl.textContent = tryNum > 1 ? "Reintentando carga de SQLite WebAssembly..." : "Cargando WebAssembly...";
-        window.initSqlJs({
-          locateFile: function (file) {
-            return "https://cdn.jsdelivr.net/npm/sql.js@1.12.0/dist/" + file;
+        if (!document || !document.head || typeof document.createElement !== "function") {
+          onError(new Error("No se pudo cargar sql.js desde CDN."));
+          return;
+        }
+        var s = document.createElement("script");
+        s.src = SQL_WASM_JS_URL;
+        s.crossOrigin = "anonymous";
+        s.onload = function () {
+          if (typeof window.initSqlJs === "function") {
+            onLoaded();
+          } else {
+            onError(new Error("No se pudo cargar sql.js desde CDN."));
           }
-        }).then(function (SQL) {
-          if (isDisposed) return;
-          sqlEngine = SQL;
-          window.SQL = SQL;
-          db = new SQL.Database();
-          statusEl.textContent = "Listo para consultas";
-          statusEl.style.color = "var(--ok)";
-          runFullScript(initialScript);
-        }).catch(function (err) {
-          if (isDisposed) return;
+        };
+        s.onerror = function () {
+          try { if (s.parentNode) s.parentNode.removeChild(s); } catch (_) {}
+          onError(new Error("No se pudo cargar sql.js desde CDN."));
+        };
+        document.head.appendChild(s);
+      }
+
+      function initMainThreadDatabase(attempt, afterReady) {
+        var tryNum = attempt || 1;
+        var initGen = mainThreadGen;
+        setBusy(true);
+        statusEl.textContent = tryNum > 1 ? "Reintentando carga de SQLite WebAssembly..." : "Cargando WebAssembly...";
+        statusEl.style.color = "var(--warn)";
+
+        function onInitFail(err) {
+          if (isDisposed || initGen !== mainThreadGen) return;
           if (tryNum < 2) {
-            setTimeout(function () {
-              if (!isDisposed) initDatabase(tryNum + 1);
+            retryTimerId = safeSetTimeout(function () {
+              retryTimerId = 0;
+              if (!isDisposed && initGen === mainThreadGen) {
+                initMainThreadDatabase(tryNum + 1, afterReady);
+              }
             }, 600);
             return;
           }
-          statusEl.textContent = "Error al iniciar SQLite: " + err.message;
+          setBusy(false);
+          var msg = err && err.message ? err.message : String(err || "No se pudo cargar sql.js desde CDN.");
+          statusEl.textContent = "Error al iniciar SQLite: " + msg;
           statusEl.style.color = "var(--err)";
-          sendLog("error", "Error SQLite: " + err.message);
+          sendLog("error", "Error SQLite: " + msg);
+        }
+
+        loadSqlJsScriptTag(function () {
+          if (isDisposed || initGen !== mainThreadGen) return;
+          if (!window.initSqlJs) {
+            setBusy(false);
+            statusEl.textContent = "Error: no se pudo cargar sql.js desde CDN.";
+            statusEl.style.color = "var(--err)";
+            return;
+          }
+          window.initSqlJs({
+            locateFile: function (file) {
+              return SQL_CDN_BASE + file;
+            }
+          }).then(function (SQL) {
+            if (isDisposed || initGen !== mainThreadGen) return;
+            sqlEngine = SQL;
+            window.SQL = SQL;
+            if (db && typeof db.close === "function") {
+              try { db.close(); } catch (_) {}
+            }
+            db = new SQL.Database();
+            try {
+              db.run("PRAGMA max_page_count = 16384;");
+            } catch (_) {}
+            statusEl.textContent = "Listo para consultas";
+            statusEl.style.color = "var(--ok)";
+            if (typeof afterReady === "function") {
+              setBusy(false);
+              afterReady();
+            } else {
+              runFullScriptMainThread(initialScript);
+              setBusy(false);
+            }
+          }).catch(onInitFail);
+        }, onInitFail);
+      }
+
+      function buildSqlWorkerSource() {
+        return [
+          stripSqlCommentsSafe.toString(),
+          hasMultipleStatementsClient.toString(),
+          hasLimitClauseClient.toString(),
+          isWithSelectStatementClient.toString(),
+          splitSqlStatementsWithLinesClient.toString(),
+          sqlWorkerEntryClient.toString(),
+          "sqlWorkerEntry(" + JSON.stringify(SQL_CDN_BASE) + ");"
+        ].join("\\n");
+      }
+
+      function spawnSqlWorker() {
+        if (isDisposed || !useWorkerMode) return null;
+        if (
+          typeof Worker !== "function" ||
+          typeof Blob !== "function" ||
+          typeof URL === "undefined" ||
+          typeof URL.createObjectURL !== "function"
+        ) {
+          useWorkerMode = false;
+          return null;
+        }
+        try {
+          var src = buildSqlWorkerSource();
+          var blob = new Blob([src], { type: "text/javascript" });
+          workerBlobUrl = URL.createObjectURL(blob);
+          var w = new Worker(workerBlobUrl);
+          sawWorkerMessage = false;
+          workerReady = false;
+          activeWorker = w;
+
+          w.onmessage = function (ev) {
+            if (w !== activeWorker || isDisposed) return;
+            sawWorkerMessage = true;
+            revokeWorkerBlobUrl();
+            var msg = ev && ev.data;
+            if (!msg) return;
+            if (msg.type === "status") {
+              if (msg.message && statusEl) {
+                statusEl.textContent = msg.message;
+                statusEl.style.color = "var(--warn)";
+              }
+              return;
+            }
+            if (pendingWorkerOp && msg.id === pendingWorkerOp.id) {
+              clearExecTimeout();
+              var op = pendingWorkerOp;
+              pendingWorkerOp = null;
+              op.resolve(msg);
+            }
+          };
+
+          w.onerror = function (ev) {
+            if (ev && typeof ev.preventDefault === "function") {
+              ev.preventDefault();
+            }
+            if (w !== activeWorker || isDisposed) return;
+            var hadMessage = sawWorkerMessage;
+            var errMsg = ev && ev.message ? String(ev.message) : "Error en el Worker SQLite.";
+            var pending = pendingWorkerOp;
+            pendingWorkerOp = null;
+            terminateWorker(errMsg);
+            if (!hadMessage) {
+              useWorkerMode = false;
+              if (pending && typeof pending.reject === "function") {
+                var fbErr = new Error("WORKER_UNAVAILABLE");
+                fbErr.isFallback = true;
+                pending.reject(fbErr);
+              } else {
+                initMainThreadDatabase(1);
+              }
+              return;
+            }
+            if (pending && typeof pending.reject === "function") {
+              pending.reject(new Error(errMsg));
+            }
+          };
+
+          return w;
+        } catch (_) {
+          revokeWorkerBlobUrl();
+          useWorkerMode = false;
+          return null;
+        }
+      }
+
+      function sendWorkerRequest(payload, options) {
+        var opts = options || {};
+        return new Promise(function (resolve, reject) {
+          if (isDisposed) {
+            var disposedErr = new Error("Sesión SQL cerrada.");
+            disposedErr.isCancelled = true;
+            reject(disposedErr);
+            return;
+          }
+          if (!activeWorker) {
+            if (!spawnSqlWorker()) {
+              var noWorkerErr = new Error("WORKER_UNAVAILABLE");
+              noWorkerErr.isFallback = true;
+              reject(noWorkerErr);
+              return;
+            }
+          }
+          var reqId = ++workerReqSeq;
+          var msg = Object.assign({}, payload, { id: reqId });
+          pendingWorkerOp = {
+            id: reqId,
+            resolve: resolve,
+            reject: reject,
+            onFallback: opts.onFallback || null
+          };
+          clearExecTimeout();
+          if (opts.withTimeout) {
+            execTimeoutId = safeSetTimeout(function () {
+              execTimeoutId = 0;
+              if (isDisposed || !pendingWorkerOp || pendingWorkerOp.id !== reqId) return;
+              opSeq += 1;
+              var timeoutMsg = "Tiempo máximo de ejecución SQL excedido (15s). Consulta detenida.";
+              terminateWorker(timeoutMsg);
+              setBusy(false);
+              if (statusEl) {
+                statusEl.textContent = timeoutMsg;
+                statusEl.style.color = "var(--err)";
+              }
+              sendLog("error", timeoutMsg);
+              showErrorBanner(timeoutMsg);
+            }, SQL_EXEC_TIMEOUT_MS);
+          }
+          try {
+            activeWorker.postMessage(msg);
+          } catch (postErr) {
+            clearExecTimeout();
+            pendingWorkerOp = null;
+            terminateWorker("No se pudo enviar mensaje al Worker SQLite.");
+            reject(postErr);
+          }
         });
+      }
+
+      function ensureWorkerInitialized(replayInitialOnRespawn, expectedOpSeq) {
+        if (isDisposed || (expectedOpSeq !== undefined && expectedOpSeq !== opSeq)) {
+          return Promise.reject(Object.assign(new Error("Operación SQL cancelada."), { isCancelled: true }));
+        }
+        if (!useWorkerMode) return Promise.reject(Object.assign(new Error("WORKER_UNAVAILABLE"), { isFallback: true }));
+        if (activeWorker && workerReady) return Promise.resolve();
+        if (workerBootPromise) return workerBootPromise;
+
+        var shouldReplay = Boolean(replayInitialOnRespawn && canReplayInitialOnRespawn && String(initialScript || "").trim());
+        workerBootPromise = sendWorkerRequest(
+          { type: "init", cdnBase: SQL_CDN_BASE },
+          { withTimeout: false }
+        ).then(function (resp) {
+          if (isDisposed || (expectedOpSeq !== undefined && expectedOpSeq !== opSeq)) {
+            throw Object.assign(new Error("Operación SQL cancelada."), { isCancelled: true });
+          }
+          if (!resp || !resp.ok) {
+            throw new Error((resp && resp.error) || "No se pudo iniciar SQLite.");
+          }
+          workerReady = true;
+          if (!shouldReplay) return;
+          return sendWorkerRequest(
+            { type: "exec", sql: initialScript, applyRecursiveLimit: true },
+            { withTimeout: true }
+          ).then(function (execResp) {
+            if (!execResp || !execResp.ok) {
+              throw new Error((execResp && execResp.error) || "Error al reconstruir esquema inicial.");
+            }
+          });
+        }).finally(function () {
+          workerBootPromise = null;
+        });
+
+        return workerBootPromise;
+      }
+
+      function formatSqlCellDisplay(cell) {
+        if (cell === null || cell === undefined) return "NULL";
+        if (cell instanceof Uint8Array || (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(cell))) {
+          var bytes = cell instanceof Uint8Array ? cell : new Uint8Array(cell.buffer, cell.byteOffset, cell.byteLength);
+          var prevLen = Math.min(bytes.byteLength, 16);
+          var hex = "";
+          for (var b = 0; b < prevLen; b++) {
+            hex += bytes[b].toString(16).padStart(2, "0");
+          }
+          return "<BLOB " + bytes.byteLength + " bytes: 0x" + hex + (bytes.byteLength > 16 ? "…" : "") + ">";
+        }
+        var str = String(cell);
+        if (str.length > 2000) {
+          return str.slice(0, 2000) + "… [" + str.length + " chars]";
+        }
+        return str;
+      }
+
+      function formatSqlCellJson(cell) {
+        if (cell === null || cell === undefined) return null;
+        if (cell instanceof Uint8Array || (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(cell))) {
+          var bytes = cell instanceof Uint8Array ? cell : new Uint8Array(cell.buffer, cell.byteOffset, cell.byteLength);
+          var prevLen = Math.min(bytes.byteLength, 32);
+          var hex = "";
+          for (var b = 0; b < prevLen; b++) {
+            hex += bytes[b].toString(16).padStart(2, "0");
+          }
+          return bytes.byteLength <= 32 ? ("0x" + hex) : ("<BLOB " + bytes.byteLength + " bytes: 0x" + hex + "…>");
+        }
+        if (typeof cell === "string" && cell.length > 32768) {
+          return cell.slice(0, 32768) + "… [truncado]";
+        }
+        return cell;
       }
 
       function renderResults(results, queryContext, meta) {
@@ -1146,9 +1975,13 @@ function getSqlPreviewParts() {
 
         var MAX_SQL_DISPLAY_ROWS = 5000;
         results.forEach(function (res, idx) {
-          var originalRowCount = res.values ? res.values.length : 0;
+          var originalRowCount = typeof res.originalRowCount === "number"
+            ? res.originalRowCount
+            : (res.values ? res.values.length : 0);
           var isTruncated = !meta && originalRowCount > MAX_SQL_DISPLAY_ROWS;
-          var activeValues = isTruncated ? res.values.slice(0, MAX_SQL_DISPLAY_ROWS) : res.values;
+          var activeValues = isTruncated && res.values.length > MAX_SQL_DISPLAY_ROWS
+            ? res.values.slice(0, MAX_SQL_DISPLAY_ROWS)
+            : res.values;
 
           var card = document.createElement("div");
           card.className = "sql-result-card";
@@ -1264,7 +2097,7 @@ function getSqlPreviewParts() {
               var tr = document.createElement("tr");
               row.forEach(function (cell) {
                 var td = document.createElement("td");
-                td.textContent = cell !== null && cell !== undefined ? cell : "NULL";
+                td.textContent = formatSqlCellDisplay(cell);
                 tr.appendChild(td);
               });
               tbody.appendChild(tr);
@@ -1303,7 +2136,7 @@ function getSqlPreviewParts() {
                 var tr = document.createElement("tr");
                 row.forEach(function (cell) {
                   var td = document.createElement("td");
-                  td.textContent = cell !== null && cell !== undefined ? cell : "NULL";
+                  td.textContent = formatSqlCellDisplay(cell);
                   tr.appendChild(td);
                 });
                 tbody.appendChild(tr);
@@ -1328,7 +2161,7 @@ function getSqlPreviewParts() {
               var tr = document.createElement("tr");
               row.forEach(function (cell) {
                 var td = document.createElement("td");
-                td.textContent = cell !== null && cell !== undefined ? cell : "NULL";
+                td.textContent = formatSqlCellDisplay(cell);
                 tr.appendChild(td);
               });
               tbody.appendChild(tr);
@@ -1348,7 +2181,36 @@ function getSqlPreviewParts() {
         return rawMsg;
       }
 
-      function runFullScript(code) {
+      function applyWorkerExecResponse(resp, labelContext) {
+        if (resp && Array.isArray(resp.warnings)) {
+          for (var wi = 0; wi < resp.warnings.length; wi++) {
+            sendLog("warn", resp.warnings[wi]);
+          }
+        }
+        if (resp && resp.ok) {
+          var res = Array.isArray(resp.results) ? resp.results : [];
+          lastResults = res;
+          lastFullQuery = initialScript;
+          isPaginatedQuery = false;
+          canReplayInitialOnRespawn = true;
+          renderResults(res, "Script inicial (" + labelContext + ")");
+          statusEl.textContent = "Listo para consultas";
+          statusEl.style.color = "var(--ok)";
+          sendLog("log", "SQL ejecutado: " + (res.length > 0 ? res.length + " consulta(s) con datos" : "Sentencias DDL/DML exitosas"));
+          return true;
+        }
+        lastResults = [];
+        isPaginatedQuery = false;
+        canReplayInitialOnRespawn = true;
+        var initErrMsg = formatSqlErrorWithLine((resp && resp.error) || "Error SQLite", resp && resp.startLine);
+        showErrorBanner("Error de SQLite: " + initErrMsg);
+        statusEl.textContent = "Listo para consultas";
+        statusEl.style.color = "var(--ok)";
+        sendLog("error", "Error SQLite: " + initErrMsg);
+        return false;
+      }
+
+      function runFullScriptMainThread(code) {
         if (!db) return;
         resultsArea.innerHTML = "";
         var stmts = splitSqlStatementsWithLinesClient(code);
@@ -1357,7 +2219,13 @@ function getSqlPreviewParts() {
           var res = [];
           for (var sIdx = 0; sIdx < stmts.length; sIdx++) {
             currentStartLine = stmts[sIdx].startLine || 1;
-            var stmtRes = db.exec(stmts[sIdx].sql);
+            var stmtSql = stmts[sIdx].sql;
+            var cleanStmt = stripSqlCommentsSafe(stmtSql).trim().replace(/;+\\s*$/, "");
+            if (/^WITH\\s+RECURSIVE\\b/i.test(cleanStmt) && isWithSelectStatementClient(cleanStmt) && !hasLimitClauseClient(cleanStmt, stripSqlCommentsSafe)) {
+              stmtSql = cleanStmt + " LIMIT 5000;";
+              sendLog("warn", "Se aplicó LIMIT 5000 automático a una consulta WITH RECURSIVE sin límite para evitar congelar la pestaña.");
+            }
+            var stmtRes = db.exec(stmtSql);
             if (Array.isArray(stmtRes) && stmtRes.length > 0) {
               for (var rIdx = 0; rIdx < stmtRes.length; rIdx++) {
                 res.push(stmtRes[rIdx]);
@@ -1367,19 +2235,64 @@ function getSqlPreviewParts() {
           lastResults = res;
           lastFullQuery = code;
           isPaginatedQuery = false;
-          renderResults(res, "Script inicial (" + `,
-    ` + ")");
+          renderResults(res, "Script inicial (" + scriptTitle + ")");
           sendLog("log", "SQL ejecutado: " + (res.length > 0 ? res.length + " consulta(s) con datos" : "Sentencias DDL/DML exitosas"));
         } catch (e) {
           lastResults = [];
           isPaginatedQuery = false;
-          var errDiv = document.createElement("div");
-          errDiv.className = "status-banner status-err";
           var initErrMsg = formatSqlErrorWithLine(e, currentStartLine);
-          errDiv.textContent = "Error de SQLite: " + initErrMsg;
-          resultsArea.appendChild(errDiv);
+          showErrorBanner("Error de SQLite: " + initErrMsg);
           sendLog("error", "Error SQLite: " + initErrMsg);
         }
+      }
+
+      function initDatabase() {
+        if (isDisposed) return;
+        if (!useWorkerMode) {
+          initMainThreadDatabase(1);
+          return;
+        }
+        if (!spawnSqlWorker()) {
+          initMainThreadDatabase(1);
+          return;
+        }
+        var myOpSeq = ++opSeq;
+        setBusy(true);
+        statusEl.textContent = "Cargando WebAssembly...";
+        statusEl.style.color = "var(--warn)";
+        ensureWorkerInitialized(false, myOpSeq).then(function () {
+          if (isDisposed || myOpSeq !== opSeq) return;
+          statusEl.textContent = "Ejecutando script inicial...";
+          statusEl.style.color = "var(--warn)";
+          return sendWorkerRequest(
+            { type: "exec", sql: initialScript, applyRecursiveLimit: true },
+            { withTimeout: true }
+          );
+        }).then(function (resp) {
+          if (isDisposed || myOpSeq !== opSeq || !resp) return;
+          setBusy(false);
+          resultsArea.innerHTML = "";
+          applyWorkerExecResponse(resp, scriptTitle);
+        }).catch(function (err) {
+          if (isDisposed || myOpSeq !== opSeq) return;
+          if (err && err.isCancelled) return;
+          if (err && err.isFallback) {
+            useWorkerMode = false;
+            initMainThreadDatabase(1);
+            return;
+          }
+          if (typeof window.initSqlJs === "function") {
+            useWorkerMode = false;
+            terminateWorker("Fallback a hilo principal.");
+            initMainThreadDatabase(1);
+            return;
+          }
+          setBusy(false);
+          var msg = err && err.message ? err.message : String(err);
+          statusEl.textContent = "Error al iniciar SQLite: " + msg;
+          statusEl.style.color = "var(--err)";
+          sendLog("error", "Error SQLite: " + msg);
+        });
       }
 
       var safeCsvCell = ${escapeCsvField.toString()};
@@ -1388,38 +2301,32 @@ function getSqlPreviewParts() {
       var hasLimitClauseClient = ${hasLimitClause.toString()};
       var isWithSelectStatementClient = ${isWithSelectStatement.toString()};
       var splitSqlStatementsWithLinesClient = ${splitSqlStatementsWithLines.toString()};
+      var sqlWorkerEntryClient = ${sqlWorkerEntry.toString()};
 
-      function runCustomQuery() {
-        var rawQueryInput = String(queryInput.value || "");
-        var query = rawQueryInput.trim();
-        if (!query || !db) return;
-
-        var customStmts = splitSqlStatementsWithLinesClient(rawQueryInput);
-        var clean = stripSqlCommentsSafe(query).trim().replace(/;+\\s*$/, "");
-        var isSingle = !hasMultipleStatementsClient(query);
-        var isSelect = isSingle && (/^SELECT\\b/i.test(clean) || (/^WITH\\b/i.test(clean) && isWithSelectStatementClient(clean)));
-        var hasLimit = hasLimitClauseClient(clean, stripSqlCommentsSafe);
-
+      function runCustomQueryMainThread(rawQueryInput, query, customStmts, clean, isSelect, hasLimit) {
+        if (!db) return;
         if (isSelect && !hasLimit) {
           lastFullQuery = clean;
           isPaginatedQuery = true;
-          // Paginación real de memoria en SQLite con LIMIT y OFFSET
           var PAGE_SIZE = 50;
           var totalRows = null;
           var paginatedStartLine = customStmts.length > 0 ? customStmts[0].startLine : 1;
-          try {
-            var countSql = "SELECT COUNT(*) AS total_rows FROM (" + clean + ");";
-            var countRes = db.exec(countSql);
-            if (countRes && countRes[0] && countRes[0].values && countRes[0].values[0]) {
-              totalRows = countRes[0].values[0][0];
+          var isRecursiveCte = /^WITH\\s+RECURSIVE\\b/i.test(clean);
+          if (!isRecursiveCte) {
+            try {
+              var countSql = "SELECT COUNT(*) AS total_rows FROM (" + clean + ");";
+              var countRes = db.exec(countSql);
+              if (countRes && countRes[0] && countRes[0].values && countRes[0].values[0]) {
+                totalRows = countRes[0].values[0][0];
+              }
+            } catch (_) {
+              totalRows = null;
             }
-          } catch (_) {
-            totalRows = null;
           }
 
           var totalPages = totalRows !== null ? Math.max(1, Math.ceil(totalRows / PAGE_SIZE)) : 1;
 
-          function executePage(page) {
+          function executePageMain(page) {
             resultsArea.innerHTML = "";
             var offset = (page - 1) * PAGE_SIZE;
             var paginatedSql = clean + " LIMIT " + PAGE_SIZE + " OFFSET " + offset + ";";
@@ -1432,23 +2339,20 @@ function getSqlPreviewParts() {
                 pageSize: PAGE_SIZE,
                 totalRows: totalRows,
                 totalPages: totalPages,
-                onPageChange: executePage
+                onPageChange: executePageMain
               });
               sendLog("log", "Consulta SQL paginada (pág " + page + "): " + paginatedSql);
               return true;
             } catch (e) {
               lastResults = [];
-              var errDiv = document.createElement("div");
               var pageErrMsg = formatSqlErrorWithLine(e, paginatedStartLine);
-              errDiv.className = "status-banner status-err";
-              errDiv.textContent = "Error en consulta paginada: " + pageErrMsg;
-              resultsArea.appendChild(errDiv);
+              showErrorBanner("Error en consulta paginada: " + pageErrMsg);
               sendLog("error", "Error SQL: " + pageErrMsg);
               return false;
             }
           }
 
-          if (executePage(1)) {
+          if (executePageMain(1)) {
             recordRecentQuery(query);
             queryInput.value = "";
           }
@@ -1479,12 +2383,209 @@ function getSqlPreviewParts() {
         } catch (e) {
           lastResults = [];
           isPaginatedQuery = false;
-          var errDiv = document.createElement("div");
           var queryErrMsg = formatSqlErrorWithLine(e, customErrLine);
-          errDiv.className = "status-banner status-err";
-          errDiv.textContent = "Error en consulta: " + queryErrMsg;
-          resultsArea.appendChild(errDiv);
+          showErrorBanner("Error en consulta: " + queryErrMsg);
           sendLog("error", "Error SQL: " + queryErrMsg);
+        }
+      }
+
+      function runCustomQuery() {
+        var rawQueryInput = String(queryInput.value || "");
+        var query = rawQueryInput.trim();
+        if (!query || isDisposed || isBusy) return;
+
+        var customStmts = splitSqlStatementsWithLinesClient(rawQueryInput);
+        var clean = stripSqlCommentsSafe(query).trim().replace(/;+\\s*$/, "");
+        var isSingle = !hasMultipleStatementsClient(query);
+        var isSelect = isSingle && (/^SELECT\\b/i.test(clean) || (/^WITH\\b/i.test(clean) && isWithSelectStatementClient(clean)));
+        var hasLimit = hasLimitClauseClient(clean, stripSqlCommentsSafe);
+
+        if (!useWorkerMode) {
+          runCustomQueryMainThread(rawQueryInput, query, customStmts, clean, isSelect, hasLimit);
+          return;
+        }
+
+        if (isSelect && !hasLimit) {
+          lastFullQuery = clean;
+          isPaginatedQuery = true;
+          var PAGE_SIZE = 50;
+          var cachedTotalRows = undefined;
+          var recordedHistory = false;
+          var paginatedStartLine = customStmts.length > 0 ? customStmts[0].startLine : 1;
+
+          function executePageWorker(page) {
+            if (isDisposed || isBusy) return;
+            var myOpSeq = ++opSeq;
+            setBusy(true);
+            statusEl.textContent = "Ejecutando consulta...";
+            statusEl.style.color = "var(--warn)";
+            resultsArea.innerHTML = "";
+            var reqOpts = {
+              withTimeout: true,
+              onFallback: function () {
+                initMainThreadDatabase(1, function () {
+                  runCustomQueryMainThread(rawQueryInput, query, customStmts, clean, isSelect, hasLimit);
+                });
+              }
+            };
+            var pageReqPayload = {
+              type: "queryPage",
+              query: clean,
+              page: page,
+              pageSize: PAGE_SIZE,
+              computeCount: cachedTotalRows === undefined,
+              totalRows: cachedTotalRows,
+              startLine: paginatedStartLine
+            };
+            var pagePromise = (activeWorker && workerReady)
+              ? sendWorkerRequest(pageReqPayload, reqOpts)
+              : ensureWorkerInitialized(true, myOpSeq).then(function () {
+                  if (isDisposed || myOpSeq !== opSeq) return null;
+                  return sendWorkerRequest(pageReqPayload, reqOpts);
+                });
+            pagePromise.then(function (resp) {
+              if (isDisposed || myOpSeq !== opSeq || !resp) return;
+              setBusy(false);
+              if (resp.ok) {
+                if (cachedTotalRows === undefined) {
+                  cachedTotalRows = resp.totalRows;
+                }
+                var totalPages = cachedTotalRows !== null && cachedTotalRows !== undefined
+                  ? Math.max(1, Math.ceil(cachedTotalRows / PAGE_SIZE))
+                  : 1;
+                var pageRes = resp.results || [];
+                lastResults = pageRes;
+                renderResults(pageRes, query, {
+                  isRealPagination: true,
+                  currentPage: resp.page,
+                  pageSize: PAGE_SIZE,
+                  totalRows: cachedTotalRows,
+                  totalPages: totalPages,
+                  onPageChange: executePageWorker
+                });
+                statusEl.textContent = "Listo para consultas";
+                statusEl.style.color = "var(--ok)";
+                sendLog("log", "Consulta SQL paginada (pág " + resp.page + "): " + resp.paginatedSql);
+                if (!recordedHistory && resp.page === 1) {
+                  recordedHistory = true;
+                  recordRecentQuery(query);
+                  queryInput.value = "";
+                }
+              } else {
+                lastResults = [];
+                statusEl.textContent = "Listo para consultas";
+                statusEl.style.color = "var(--ok)";
+                var pageErrMsg = formatSqlErrorWithLine(resp.error || "Error SQLite", resp.startLine || paginatedStartLine);
+                showErrorBanner("Error en consulta paginada: " + pageErrMsg);
+                sendLog("error", "Error SQL: " + pageErrMsg);
+              }
+            }).catch(function (err) {
+              if (isDisposed || myOpSeq !== opSeq) return;
+              if (err && err.isCancelled) return;
+              setBusy(false);
+              if (err && err.isFallback) {
+                useWorkerMode = false;
+                initMainThreadDatabase(1, function () {
+                  runCustomQueryMainThread(rawQueryInput, query, customStmts, clean, isSelect, hasLimit);
+                });
+                return;
+              }
+              var msg = formatSqlErrorWithLine(err, paginatedStartLine);
+              statusEl.textContent = "Listo para consultas";
+              statusEl.style.color = "var(--ok)";
+              showErrorBanner("Error en consulta paginada: " + msg);
+              sendLog("error", "Error SQL: " + msg);
+            });
+          }
+
+          executePageWorker(1);
+          return;
+        }
+
+        var myExecOpSeq = ++opSeq;
+        setBusy(true);
+        statusEl.textContent = "Ejecutando consulta...";
+        statusEl.style.color = "var(--warn)";
+        resultsArea.innerHTML = "";
+        var customErrLine = customStmts.length > 0 ? customStmts[0].startLine : 1;
+        var execReqPayload = { type: "exec", sql: rawQueryInput, applyRecursiveLimit: true };
+        var execReqOpts = {
+          withTimeout: true,
+          onFallback: function () {
+            initMainThreadDatabase(1, function () {
+              runCustomQueryMainThread(rawQueryInput, query, customStmts, clean, isSelect, hasLimit);
+            });
+          }
+        };
+        var execPromise = (activeWorker && workerReady)
+          ? sendWorkerRequest(execReqPayload, execReqOpts)
+          : ensureWorkerInitialized(true, myExecOpSeq).then(function () {
+              if (isDisposed || myExecOpSeq !== opSeq) return null;
+              return sendWorkerRequest(execReqPayload, execReqOpts);
+            });
+
+        execPromise.then(function (resp) {
+          if (isDisposed || myExecOpSeq !== opSeq || !resp) return;
+          setBusy(false);
+          if (Array.isArray(resp.warnings)) {
+            for (var wi = 0; wi < resp.warnings.length; wi++) {
+              sendLog("warn", resp.warnings[wi]);
+            }
+          }
+          if (resp.ok) {
+            var res = resp.results || [];
+            lastResults = res;
+            lastFullQuery = query;
+            isPaginatedQuery = false;
+            renderResults(res, query);
+            statusEl.textContent = "Listo para consultas";
+            statusEl.style.color = "var(--ok)";
+            sendLog("log", "Consulta SQL: " + query + " (" + (res && res[0] ? res[0].values.length : 0) + " filas)");
+            recordRecentQuery(query);
+            queryInput.value = "";
+          } else {
+            lastResults = [];
+            isPaginatedQuery = false;
+            statusEl.textContent = "Listo para consultas";
+            statusEl.style.color = "var(--ok)";
+            var queryErrMsg = formatSqlErrorWithLine(resp.error || "Error SQLite", resp.startLine || customErrLine);
+            showErrorBanner("Error en consulta: " + queryErrMsg);
+            sendLog("error", "Error SQL: " + queryErrMsg);
+          }
+        }).catch(function (err) {
+          if (isDisposed || myExecOpSeq !== opSeq) return;
+          if (err && err.isCancelled) return;
+          setBusy(false);
+          if (err && err.isFallback) {
+            useWorkerMode = false;
+            initMainThreadDatabase(1, function () {
+              runCustomQueryMainThread(rawQueryInput, query, customStmts, clean, isSelect, hasLimit);
+            });
+            return;
+          }
+          var msg = formatSqlErrorWithLine(err, customErrLine);
+          statusEl.textContent = "Listo para consultas";
+          statusEl.style.color = "var(--ok)";
+          showErrorBanner("Error en consulta: " + msg);
+          sendLog("error", "Error SQL: " + msg);
+        });
+      }
+
+      function stopSqlExecution() {
+        if (isDisposed || !isBusy) return;
+        mainThreadGen += 1;
+        opSeq += 1;
+        clearExecTimeout();
+        clearRetryTimer();
+        terminateWorker("Ejecución SQL detenida por el usuario.");
+        setBusy(false);
+        if (statusEl) {
+          statusEl.textContent = "Ejecución SQL detenida por el usuario.";
+          statusEl.style.color = "var(--err)";
+        }
+        sendLog("warn", "Ejecución SQL detenida por el usuario.");
+        if (resultsArea && resultsArea.children.length === 0) {
+          showErrorBanner("Ejecución SQL detenida por el usuario.");
         }
       }
 
@@ -1507,9 +2608,13 @@ function getSqlPreviewParts() {
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        window.setTimeout(function () {
+        safeSetTimeout(function () {
           try { URL.revokeObjectURL(url); } catch (_) {}
         }, 30000);
+      }
+
+      if (btnStop) {
+        btnStop.addEventListener("click", stopSqlExecution);
       }
 
       btnRun.addEventListener("click", runCustomQuery);
@@ -1521,14 +2626,64 @@ function getSqlPreviewParts() {
       });
 
       btnReset.addEventListener("click", function () {
-        var Engine = sqlEngine || window.SQL;
-        if (Engine && Engine.Database) {
-          if (db && typeof db.close === "function") {
-            try { db.close(); } catch (_) {}
+        if (isDisposed) return;
+        if (!useWorkerMode) {
+          var Engine = sqlEngine || window.SQL;
+          if (Engine && Engine.Database) {
+            if (db && typeof db.close === "function") {
+              try { db.close(); } catch (_) {}
+            }
+            db = new Engine.Database();
+            try {
+              db.run("PRAGMA max_page_count = 16384;");
+            } catch (_) {}
+            runFullScriptMainThread(initialScript);
           }
-          db = new Engine.Database();
-          runFullScript(initialScript);
+          return;
         }
+
+        if (isBusy) {
+          terminateWorker("Reiniciando base de datos SQLite...");
+        }
+        var myResetOpSeq = ++opSeq;
+        setBusy(true);
+        resultsArea.innerHTML = "";
+        statusEl.textContent = "Reiniciando base de datos...";
+        statusEl.style.color = "var(--warn)";
+
+        var resetPromise = activeWorker && workerReady
+          ? sendWorkerRequest(
+              { type: "reset", sql: initialScript, cdnBase: SQL_CDN_BASE, applyRecursiveLimit: true },
+              { withTimeout: true }
+            )
+          : ensureWorkerInitialized(false, myResetOpSeq).then(function () {
+              if (isDisposed || myResetOpSeq !== opSeq) return null;
+              return sendWorkerRequest(
+                { type: "exec", sql: initialScript, applyRecursiveLimit: true },
+                { withTimeout: true }
+              );
+            });
+
+        resetPromise.then(function (resp) {
+          if (isDisposed || myResetOpSeq !== opSeq || !resp) return;
+          setBusy(false);
+          resultsArea.innerHTML = "";
+          applyWorkerExecResponse(resp, scriptTitle);
+        }).catch(function (err) {
+          if (isDisposed || myResetOpSeq !== opSeq) return;
+          if (err && err.isCancelled) return;
+          setBusy(false);
+          if (err && err.isFallback) {
+            useWorkerMode = false;
+            initMainThreadDatabase(1);
+            return;
+          }
+          var msg = err && err.message ? err.message : String(err);
+          statusEl.textContent = "Error al reiniciar SQLite: " + msg;
+          statusEl.style.color = "var(--err)";
+          showErrorBanner("Error al reiniciar SQLite: " + msg);
+          sendLog("error", "Error SQLite: " + msg);
+        });
       });
 
       var EXPORT_MAX_ROWS = 10000;
@@ -1567,8 +2722,59 @@ function getSqlPreviewParts() {
         };
       }
 
-      btnCsv.addEventListener("click", function () {
-        var dataset = getExportDataset();
+      function requestExportDataset(onReady) {
+        if (isDisposed || isBusy) return;
+        if (!useWorkerMode) {
+          onReady(getExportDataset());
+          return;
+        }
+        if (!isPaginatedQuery && (!activeWorker || !workerReady)) {
+          onReady(applyExportRowCap(lastResults));
+          return;
+        }
+        var baseQuery = isPaginatedQuery && lastFullQuery
+          ? stripSqlCommentsSafe(lastFullQuery).trim().replace(/;+\\s*$/, "")
+          : "";
+        var myExportOpSeq = ++opSeq;
+        setBusy(true);
+        statusEl.textContent = "Exportando resultados...";
+        statusEl.style.color = "var(--warn)";
+        var exportReqPayload = {
+          type: "exportAll",
+          query: baseQuery,
+          isPaginated: Boolean(isPaginatedQuery && baseQuery),
+          maxRows: EXPORT_MAX_ROWS
+        };
+        var exportPromise = (activeWorker && workerReady)
+          ? sendWorkerRequest(exportReqPayload, { withTimeout: true })
+          : ensureWorkerInitialized(true, myExportOpSeq).then(function () {
+              if (isDisposed || myExportOpSeq !== opSeq) return null;
+              return sendWorkerRequest(exportReqPayload, { withTimeout: true });
+            });
+        exportPromise.then(function (resp) {
+          if (isDisposed || myExportOpSeq !== opSeq || !resp) return;
+          setBusy(false);
+          statusEl.textContent = "Listo para consultas";
+          statusEl.style.color = "var(--ok)";
+          if (resp.truncated) {
+            sendLog("warn", "Exportación limitada a " + EXPORT_MAX_ROWS + " filas para proteger la memoria del navegador.");
+          }
+          onReady({
+            results: resp.results || [],
+            isFull: Boolean(resp.isFull),
+            truncated: Boolean(resp.truncated)
+          });
+        }).catch(function (err) {
+          if (isDisposed || myExportOpSeq !== opSeq) return;
+          if (err && err.isCancelled) return;
+          setBusy(false);
+          statusEl.textContent = "Listo para consultas";
+          statusEl.style.color = "var(--ok)";
+          onReady({ results: applyExportRowCap(lastResults).results, isFull: false, truncated: false });
+        });
+      }
+
+      function performCsvExport(dataset) {
         var exportRes = dataset.results;
         if (!exportRes || exportRes.length === 0) {
           sendLog("warn", "No hay resultados de consultas SELECT para exportar.");
@@ -1586,10 +2792,9 @@ function getSqlPreviewParts() {
         var filename = dataset.isFull ? "resultados_sql_completos.csv" : "resultados_sql.csv";
         downloadBlob(filename, lines.join("\\r\\n"), "text/csv;charset=utf-8");
         sendLog("log", "Exportado CSV " + (dataset.isFull ? "completo (" : "(") + totalRows + " filas): " + filename);
-      });
+      }
 
-      btnJson.addEventListener("click", function () {
-        var dataset = getExportDataset();
+      function performJsonExport(dataset) {
         var exportRes = dataset.results;
         if (!exportRes || exportRes.length === 0) {
           sendLog("warn", "No hay resultados de consultas SELECT para exportar.");
@@ -1601,7 +2806,7 @@ function getSqlPreviewParts() {
             var obj = {};
             res.columns.forEach(function (col, i) {
               Object.defineProperty(obj, col, {
-                value: row[i],
+                value: formatSqlCellJson(row[i]),
                 enumerable: true,
                 writable: true,
                 configurable: true
@@ -1613,6 +2818,14 @@ function getSqlPreviewParts() {
         var filename = dataset.isFull ? "resultados_sql_completos.json" : "resultados_sql.json";
         downloadBlob(filename, JSON.stringify(out, null, 2), "application/json;charset=utf-8");
         sendLog("log", "Exportado JSON " + (dataset.isFull ? "completo (" : "(") + out.length + " filas): " + filename);
+      }
+
+      btnCsv.addEventListener("click", function () {
+        requestExportDataset(performCsvExport);
+      });
+
+      btnJson.addEventListener("click", function () {
+        requestExportDataset(performJsonExport);
       });
 
       window.addEventListener("message", function (ev) {
@@ -1624,6 +2837,14 @@ function getSqlPreviewParts() {
           disposeDb();
         }
       });
+
+      if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        document.addEventListener("visibilitychange", function () {
+          if (document.hidden) {
+            suspendWorkerOnHide();
+          }
+        });
+      }
 
       window.addEventListener("pagehide", disposeDb);
 

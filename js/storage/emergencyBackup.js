@@ -11,6 +11,7 @@
  * incluso sobre el mismo proyecto.
  */
 import { isQuotaExceededError } from "../utils/storage.js";
+import { validateUserPath } from "./db/dbCore.js";
 
 export const EMERGENCY_BACKUP_KEY = "ide.emergencyBackup.v1";
 export const EMERGENCY_BACKUP_PREFIX = "studio_ide_emergency_backup_";
@@ -145,10 +146,12 @@ export function writeEmergencyBackup(items, storage = getDefaultStorage(), proje
     }
 
     // Evita serializar respaldos masivos en localStorage (~5 MB por origen); el autoguardado en IDB cubre archivos grandes.
+    // Si supera el límite, limpiar cualquier respaldo viejo para esta clave para no dejar datos obsoletos.
     let estimatedChars = 128;
     for (const it of clean) {
       estimatedChars += it.projectId.length + it.filePath.length + it.content.length + 64;
       if (estimatedChars > MAX_EMERGENCY_BACKUP_CHARS) {
+        try { storage.removeItem(targetKey); } catch (_) {}
         return false;
       }
     }
@@ -160,6 +163,7 @@ export function writeEmergencyBackup(items, storage = getDefaultStorage(), proje
       items: clean.map(({ projectId: p, filePath, content }) => ({ projectId: p, filePath, content }))
     });
     if (payloadStr.length > MAX_EMERGENCY_BACKUP_CHARS) {
+      try { storage.removeItem(targetKey); } catch (_) {}
       return false;
     }
     try {
@@ -392,12 +396,19 @@ function cleanupSnapshotKey(storage, snap, filterProjectId = null) {
 }
 
 async function applyBackupItemToDb(db, item, savedAt, canReadRecord, recordCache, projectEntriesCache) {
+  let cleanPath = "";
+  try {
+    cleanPath = validateUserPath(item?.filePath);
+  } catch {
+    return false;
+  }
+
   if (canReadRecord) {
     // Una única lectura por archivo: evita duplicar viajes a IndexedDB (entryExists + getEntryRecord).
     const record = await readInitialDbRecord(
       db,
       item.projectId,
-      item.filePath,
+      cleanPath,
       recordCache,
       projectEntriesCache
     );
@@ -413,12 +424,12 @@ async function applyBackupItemToDb(db, item, savedAt, canReadRecord, recordCache
       return false;
     }
   } else {
-    if (!(await db.entryExists(item.projectId, item.filePath))) {
+    if (!(await db.entryExists(item.projectId, cleanPath))) {
       return false;
     }
   }
 
-  const updated = await db.updateFileContent(item.projectId, item.filePath, item.content);
+  const updated = await db.updateFileContent(item.projectId, cleanPath, item.content, { skipIfMissing: true });
   if (updated === null || (updated && (updated.deleted || updated.isFolder || updated.isBinary || updated.encoding === "base64"))) {
     return false;
   }
@@ -436,8 +447,15 @@ async function applySnapshotAndCleanup(db, storage, snap, recordCache, projectEn
     : snap.items;
 
   for (const item of itemsToApply) {
-    if (await applyBackupItemToDb(db, item, snap.savedAt, canReadRecord, recordCache, projectEntriesCache)) {
-      restored += 1;
+    try {
+      if (await applyBackupItemToDb(db, item, snap.savedAt, canReadRecord, recordCache, projectEntriesCache)) {
+        restored += 1;
+      }
+    } catch (err) {
+      // Propagar errores de cuota para preservar el respaldo; aislar ítems corruptos/envenenados
+      if (isQuotaExceededError(err)) {
+        throw err;
+      }
     }
   }
 

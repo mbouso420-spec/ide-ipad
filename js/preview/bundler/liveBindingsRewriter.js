@@ -238,15 +238,33 @@ function findAssignRhsEndOffset(tokens, startIdx, sourceLen) {
   let b = 0;
   let p = 0;
   let br = 0;
+  let tplDepth = 0;
   let ternary = 0;
   let prevRhsSig = -1;
   for (let k = startIdx; k < tokens.length; k += 1) {
     const t = tokens[k];
     if (t.type === "ws" || t.type === "comment") continue;
-    if (b === 0 && p === 0 && br === 0) {
-      if (t.type === "template_tail" || t.type === "template_mid") {
+    if (t.type === "template_head") {
+      tplDepth += 1;
+      prevRhsSig = k;
+      continue;
+    }
+    if (t.type === "template_mid") {
+      if (tplDepth === 0 && b === 0 && p === 0 && br === 0) {
         break;
       }
+      prevRhsSig = k;
+      continue;
+    }
+    if (t.type === "template_tail") {
+      if (tplDepth === 0 && b === 0 && p === 0 && br === 0) {
+        break;
+      }
+      if (tplDepth > 0) tplDepth -= 1;
+      prevRhsSig = k;
+      continue;
+    }
+    if (b === 0 && p === 0 && br === 0 && tplDepth === 0) {
       if (t.type === "punct") {
         if (t.value === "?") {
           ternary += 1;
@@ -1260,13 +1278,13 @@ export function rewriteEsModuleToRegistry(jsCode, resolveDep, options = {}) {
             }
           }
 
-          // `export default <expr>`
+          // `export default <expr>` — no saltar la expresión para que se reescriban `import.meta`, `import()` y `await`
           const stmtEnd = findStatementEndOffset(tokens, n2, source.length);
           const exprEnd = stmtEnd.endsWithSemi ? stmtEnd.endOffset - 1 : stmtEnd.endOffset;
           edits.push({ start: t.start, end: tokens[n2].start, text: "exports.default = (" });
           edits.push({ start: exprEnd, end: stmtEnd.endOffset, text: "); __studioNotify(exports);" });
-          i = Math.max(i, stmtEnd.nextTokenIdx - 1);
-          prevSig = i;
+          i = n1;
+          prevSig = n1;
           continue;
         }
 
@@ -1388,7 +1406,7 @@ export function rewriteEsModuleToRegistry(jsCode, resolveDep, options = {}) {
           continue;
         }
 
-        // 6. export const / let / var ...
+        // 6. export const / let / var ... — recorrer el inicializador para `import.meta`, `import()` y `await`
         if (kw1.type === "ident" && (kw1.value === "const" || kw1.value === "let" || kw1.value === "var")) {
           const decl = parseVarDeclBindingsAndEnd(tokens, n1, source.length);
           edits.push({ start: t.start, end: kw1.start, text: "" });
@@ -1397,7 +1415,6 @@ export function rewriteEsModuleToRegistry(jsCode, resolveDep, options = {}) {
             hoistedExports.push({ local: name, exported: name });
             liveExportNames.add(name);
           }
-          i = Math.max(i, decl.nextTokenIdx - 1);
           prevSig = i;
           continue;
         }

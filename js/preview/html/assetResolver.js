@@ -16,7 +16,8 @@ import {
   escapeCloseScript,
   escapeJsonForInlineScript,
   decodeHtmlEntities,
-  normalizeNfc
+  normalizeNfc,
+  scanHtmlCommentEnd
 } from "../previewUtils.js";
 
 export { IMAGE_EXTENSIONS, escapeCloseScript };
@@ -231,6 +232,22 @@ export function readOpenTagAttr(tagSource, targetName, { emptyBoolean = false } 
   return null;
 }
 
+function stripHtmlCommentsSafe(rawHtml) {
+  const input = String(rawHtml || "");
+  const out = [];
+  let i = 0;
+  while (i < input.length) {
+    const start = input.indexOf("<!--", i);
+    if (start === -1) {
+      out.push(input.slice(i));
+      break;
+    }
+    if (start > i) out.push(input.slice(i, start));
+    i = scanHtmlCommentEnd(input, start);
+  }
+  return out.join("");
+}
+
 /**
  * Extrae todas las rutas relativas de hojas CSS, scripts JS, imágenes y recursos referenciados por el HTML.
  */
@@ -238,7 +255,7 @@ export function extractReferencedAssetPaths(entryPath, rawHtml, options = {}) {
   if (!rawHtml || typeof rawHtml !== "string") return [];
   const origDir = getParentFolder(entryPath);
   let dir = origDir;
-  const htmlWithoutComments = rawHtml.replace(/<!--[\s\S]*?-->/g, "");
+  const htmlWithoutComments = stripHtmlCommentsSafe(rawHtml);
   const baseTagMatch = htmlWithoutComments.match(/<base\b([^>]*)>/i);
   if (baseTagMatch) {
     const baseHrefMatch = baseTagMatch[1].match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
@@ -918,27 +935,82 @@ const RUNTIME_MEDIA_EXTENSIONS = new Set([
 const MAX_RUNTIME_ASSET_MAP_CHARS_DESKTOP = 128 * 1024 * 1024;
 const MAX_RUNTIME_ASSET_MAP_CHARS_MOBILE = 64 * 1024 * 1024;
 
+const SENSITIVE_DIR_SEGMENTS = new Set([
+  "secret",
+  "secrets",
+  "credential",
+  "credentials",
+  "token",
+  "tokens",
+  "private",
+  "vault",
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".kube",
+  ".git",
+  ".env"
+]);
+
+const SENSITIVE_BASENAME_RE =
+  /(?:^|[-_./])(?:secrets?|credentials?|tokens?|api[-_]?keys?|passwd|passwords?|private[-_]?keys?|auth[-_]?keys?|access[-_]?keys?|client[-_]?secrets?|id_rsa|id_ed25519)(?:$|[-_./])/i;
+
 function isStrictlySensitiveSecretPath(normPath) {
-  const clean = String(normPath || "").trim().toLowerCase();
+  const clean = String(normPath || "").trim().toLowerCase().replace(/\\/g, "/");
   if (!clean) return false;
-  const segments = clean.split("/");
+  const segments = clean.split("/").filter(Boolean);
+  if (segments.length === 0) return false;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const seg = segments[i];
+    if (SENSITIVE_DIR_SEGMENTS.has(seg) || seg.startsWith(".env.")) {
+      return true;
+    }
+  }
   const base = segments[segments.length - 1] || "";
   if (!base) return false;
-  if (base === ".env" || base.startsWith(".env.")) return true;
-  if (base.endsWith(".vault.json") || base.endsWith(".pem") || base.endsWith(".key")) return true;
+  if (
+    base === ".env" ||
+    base.startsWith(".env.") ||
+    base === ".npmrc" ||
+    base === ".netrc" ||
+    base === ".pypirc" ||
+    base === "id_rsa" ||
+    base.startsWith("id_rsa.") ||
+    base === "id_ed25519" ||
+    base.startsWith("id_ed25519.")
+  ) {
+    return true;
+  }
+  if (
+    base.endsWith(".vault.json") ||
+    base.endsWith(".pem") ||
+    base.endsWith(".key") ||
+    base.endsWith(".p12") ||
+    base.endsWith(".pfx") ||
+    base.endsWith(".jks") ||
+    base.endsWith(".kdbx")
+  ) {
+    return true;
+  }
   return false;
 }
 
-export function isSensitivePreviewAssetPath(normPath) {
+export function isSensitivePreviewAssetPath(normPath, options = {}) {
   if (isStrictlySensitiveSecretPath(normPath)) return true;
-  const clean = String(normPath || "").trim().toLowerCase();
+  const clean = String(normPath || "").trim().toLowerCase().replace(/\\/g, "/");
   if (!clean) return false;
-  const segments = clean.split("/");
+  const segments = clean.split("/").filter(Boolean);
   const base = segments[segments.length - 1] || "";
   if (!base) return false;
-  if (base.includes("secret") || base.includes("credential")) {
+  const isSensitiveBase =
+    base.includes("secret") ||
+    base.includes("credential") ||
+    SENSITIVE_BASENAME_RE.test(base);
+  if (isSensitiveBase) {
     const ext = getFileExtension(base);
-    if (!IMAGE_EXTENSIONS.has(ext)) return true;
+    if (options?.forRuntimeBridge === true) return true;
+    // SVG es XML textual y puede contener credenciales incrustadas: nunca eximirlo
+    if (ext === "svg" || !IMAGE_EXTENSIONS.has(ext)) return true;
   }
   return false;
 }
@@ -998,7 +1070,7 @@ export function buildRuntimeAssetsBridgeScript(
     const normPath = normalizePath(entry.path || rawKey);
     if (!normPath || seenPaths.has(normPath)) continue;
     seenPaths.add(normPath);
-    if (isSensitivePreviewAssetPath(normPath)) continue;
+    if (isSensitivePreviewAssetPath(normPath, { forRuntimeBridge: true })) continue;
     if (!allowParentTraversal && scopeDir && normPath !== scopeDir && !normPath.startsWith(scopePrefix)) {
       continue;
     }

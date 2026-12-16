@@ -20,6 +20,7 @@ export const LEGACY_MIN_PASSPHRASE_LENGTH = 6;
 const MIN_PASSPHRASE_UNIQUE_CHARS = 5;
 export const MAX_PASSPHRASE_LENGTH = 512;
 export const MAX_VAULT_JSON_BYTES = 1024 * 1024; // 1 MB límite seguro antes de JSON.parse
+export const MAX_VAULT_PLAINTEXT_BYTES = Math.floor(((MAX_VAULT_JSON_BYTES - 2048) * 3) / 4); // Reserva expansión Base64 + envoltura JSON para garantizar ida y vuelta <= 1 MB
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
 
@@ -141,13 +142,22 @@ export async function encryptKeysPayload(plainJson, passphrase, options = {}) {
   if (typeof plainJson !== "string" || !plainJson.trim()) {
     throw new Error("No hay credenciales para cifrar.");
   }
-  if (plainJson.length > MAX_VAULT_JSON_BYTES) {
+  const plainBytes = new TextEncoder().encode(plainJson);
+  if (plainBytes.byteLength > MAX_VAULT_PLAINTEXT_BYTES) {
+    plainBytes.fill(0);
     throw new Error("Las credenciales exceden el tamaño máximo permitido para cifrar.");
   }
-  validatePassphrase(passphrase, { isDecrypt: false });
+  try {
+    validatePassphrase(passphrase, { isDecrypt: false });
+  } catch (err) {
+    plainBytes.fill(0);
+    throw err;
+  }
 
-  const requestedIterations = Number(options.iterations ?? DEFAULT_PBKDF2_ITERATIONS);
+  const safeOpts = options && typeof options === "object" ? options : {};
+  const requestedIterations = Number(safeOpts.iterations ?? DEFAULT_PBKDF2_ITERATIONS);
   if (!Number.isFinite(requestedIterations)) {
+    plainBytes.fill(0);
     throw new Error("Parámetros criptográficos inválidos: iteraciones PBKDF2 inválidas.");
   }
   const iterations = Math.min(
@@ -160,10 +170,10 @@ export async function encryptKeysPayload(plainJson, passphrase, options = {}) {
   const iv = cryptoApi.getRandomValues(new Uint8Array(IV_BYTES));
 
   const additionalData = buildVaultAad(iterations, VAULT_KDF, VAULT_CIPHER);
-  const aesKey = await deriveAesGcmKey(cryptoApi, passphrase, salt, iterations, ["encrypt"]);
-  const plainBytes = new TextEncoder().encode(plainJson);
+  let aesKey;
   let cipherBuffer;
   try {
+    aesKey = await deriveAesGcmKey(cryptoApi, passphrase, salt, iterations, ["encrypt"]);
     cipherBuffer = await cryptoApi.subtle.encrypt(
       {
         name: "AES-GCM",
@@ -178,7 +188,7 @@ export async function encryptKeysPayload(plainJson, passphrase, options = {}) {
     plainBytes.fill(0);
   }
 
-  return JSON.stringify(
+  const serialized = JSON.stringify(
     {
       format: VAULT_FORMAT,
       version: VAULT_VERSION,
@@ -194,6 +204,10 @@ export async function encryptKeysPayload(plainJson, passphrase, options = {}) {
     null,
     2
   );
+  if (serialized.length > MAX_VAULT_JSON_BYTES) {
+    throw new Error("Las credenciales exceden el tamaño máximo permitido para cifrar.");
+  }
+  return serialized;
 }
 
 /**

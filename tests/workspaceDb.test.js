@@ -486,8 +486,17 @@ describe("Cálculo de cambios pendientes frente a GitHub", () => {
     );
   });
 
-  test("makeGithubProjectId normaliza caracteres", () => {
-    assert.equal(makeGithubProjectId("Own.er", "Re po", "feat/x"), "gh-own-er-re-po-feat-x");
+  test("makeGithubProjectId normaliza caracteres y desambigua colisiones", () => {
+    const id = makeGithubProjectId("Own.er", "Re po", "feat/x");
+    assert.match(id, /^gh-own-er-re-po-feat-x-[0-9a-f]{8}$/);
+    assert.notEqual(
+      makeGithubProjectId("a-b", "c", "main"),
+      makeGithubProjectId("a", "b-c", "main")
+    );
+    assert.notEqual(
+      makeGithubProjectId("owner", "repo", "feat/α"),
+      makeGithubProjectId("owner", "repo", "feat/β")
+    );
   });
 });
 

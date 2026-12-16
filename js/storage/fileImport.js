@@ -32,44 +32,150 @@ function stripLeadingPrologue(text) {
   return cursor.slice(idx);
 }
 
+function matchesBinaryMagicBytes(view, ext) {
+  const len = view.length;
+  switch (ext) {
+    case "png":
+    case "apng":
+      return (
+        len >= 8 &&
+        view[0] === 0x89 &&
+        view[1] === 0x50 &&
+        view[2] === 0x4e &&
+        view[3] === 0x47 &&
+        view[4] === 0x0d &&
+        view[5] === 0x0a &&
+        view[6] === 0x1a &&
+        view[7] === 0x0a
+      );
+    case "jpg":
+    case "jpeg":
+    case "jfif":
+    case "pjpeg":
+    case "pjp":
+      return len >= 3 && view[0] === 0xff && view[1] === 0xd8 && view[2] === 0xff;
+    case "gif":
+      return (
+        len >= 6 &&
+        view[0] === 0x47 &&
+        view[1] === 0x49 &&
+        view[2] === 0x46 &&
+        view[3] === 0x38 &&
+        (view[4] === 0x37 || view[4] === 0x39) &&
+        view[5] === 0x61
+      );
+    case "webp":
+      return (
+        len >= 12 &&
+        view[0] === 0x52 &&
+        view[1] === 0x49 &&
+        view[2] === 0x46 &&
+        view[3] === 0x46 &&
+        view[8] === 0x57 &&
+        view[9] === 0x45 &&
+        view[10] === 0x42 &&
+        view[11] === 0x50
+      );
+    case "bmp":
+      return len >= 2 && view[0] === 0x42 && view[1] === 0x4d;
+    case "ico":
+      return len >= 4 && view[0] === 0x00 && view[1] === 0x00 && view[2] === 0x01 && view[3] === 0x00;
+    case "cur":
+      return len >= 4 && view[0] === 0x00 && view[1] === 0x00 && view[2] === 0x02 && view[3] === 0x00;
+    case "tif":
+    case "tiff":
+      return (
+        len >= 4 &&
+        ((view[0] === 0x49 && view[1] === 0x49 && view[2] === 0x2a && view[3] === 0x00) ||
+          (view[0] === 0x4d && view[1] === 0x4d && view[2] === 0x00 && view[3] === 0x2a))
+      );
+    case "avif":
+    case "heic":
+    case "heif":
+      return len >= 12 && view[4] === 0x66 && view[5] === 0x74 && view[6] === 0x79 && view[7] === 0x70;
+    case "pdf":
+      return (
+        len >= 5 &&
+        view[0] === 0x25 &&
+        view[1] === 0x50 &&
+        view[2] === 0x44 &&
+        view[3] === 0x46 &&
+        view[4] === 0x2d
+      );
+    default:
+      return true;
+  }
+}
+
 /**
- * Rechaza cargas con extensión de imagen/PDF cuyo encabezado sea claramente marcado activo (HTML/SVG/script)
- * para mitigar spoofing de MIME/extensión sin bloquear binarios sintéticos de prueba.
+ * Rechaza cargas con extensión de imagen/PDF cuyo encabezado o contenido sea marcado activo (HTML/SVG/script)
+ * o políglota (ej. `GIF89a<script>...` o relleno de espacios >1024 bytes).
  * @param {Uint8Array} view
  * @returns {boolean}
  */
 function hasDisguisedActiveMarkup(view) {
-  const probeLen = Math.min(view.length, 1024);
-  if (probeLen === 0) return false;
+  const maxScan = Math.min(view.length, 65536);
+  if (maxScan === 0) return false;
   const activeMarkupRe =
     /^(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<script\b|<svg\b|<iframe\b)|^<\?xml\b[\s\S]{0,512}<(?:svg|script|html|xhtml)\b/i;
 
   // Comprobar UTF-16 LE / BE (con o sin BOM, incluso con espacios iniciales)
+  const utf16ProbeLen = Math.min(maxScan, 4096);
   const looksUtf16Le =
-    (probeLen >= 2 && view[0] === 0xff && view[1] === 0xfe) ||
-    (probeLen >= 4 && view[1] === 0x00 && view[3] === 0x00 && view[0] !== 0x00);
+    (utf16ProbeLen >= 2 && view[0] === 0xff && view[1] === 0xfe) ||
+    (utf16ProbeLen >= 4 && view[1] === 0x00 && view[3] === 0x00 && view[0] !== 0x00);
   const looksUtf16Be =
-    (probeLen >= 2 && view[0] === 0xfe && view[1] === 0xff) ||
-    (probeLen >= 4 && view[0] === 0x00 && view[2] === 0x00 && view[1] !== 0x00);
+    (utf16ProbeLen >= 2 && view[0] === 0xfe && view[1] === 0xff) ||
+    (utf16ProbeLen >= 4 && view[0] === 0x00 && view[2] === 0x00 && view[1] !== 0x00);
   if (looksUtf16Le || looksUtf16Be) {
     try {
       const dec = new TextDecoder(looksUtf16Le ? "utf-16le" : "utf-16be");
-      const text16 = stripLeadingPrologue(dec.decode(view.subarray(0, probeLen - (probeLen % 2))));
+      const text16 = stripLeadingPrologue(dec.decode(view.subarray(0, utf16ProbeLen - (utf16ProbeLen % 2))));
       if (activeMarkupRe.test(text16)) return true;
     } catch {
       /* ignorar fallo de decodificación UTF-16 */
     }
   }
 
+  // Saltar espacios/BOM/NUL iniciales más allá de 1024 bytes antes de sondear encabezado
+  let firstNonWs = 0;
+  while (firstNonWs < maxScan) {
+    const b = view[firstNonWs];
+    if (b === 0 || b <= 32) {
+      firstNonWs += 1;
+      continue;
+    }
+    if (
+      firstNonWs + 2 < maxScan &&
+      view[firstNonWs] === 0xef &&
+      view[firstNonWs + 1] === 0xbb &&
+      view[firstNonWs + 2] === 0xbf
+    ) {
+      firstNonWs += 3;
+      continue;
+    }
+    break;
+  }
+
+  const headEnd = Math.min(view.length, firstNonWs + 2048);
   let head = "";
-  for (let i = 0; i < probeLen; i += 1) {
+  for (let i = firstNonWs; i < headEnd; i += 1) {
     head += String.fromCharCode(view[i]);
   }
   const normalized = stripLeadingPrologue(head);
   if (activeMarkupRe.test(normalized)) return true;
 
-  if (hasNullBytes(view, probeLen)) return false;
-  return /<(?:script|svg|iframe)\b[^>]*>/i.test(head) && /<!doctype\s+html|<html\b/i.test(head);
+  // Detectar políglotas como `GIF89a<script>...</script>` o HTML/SVG/iframe sin requerir `<!doctype>`
+  let polyProbe = head;
+  if (maxScan > headEnd) {
+    const extraEnd = Math.min(maxScan, 16384);
+    for (let i = headEnd; i < extraEnd; i += 1) {
+      polyProbe += String.fromCharCode(view[i]);
+    }
+  }
+  if (/<(?:script|iframe)\b[^>]*>/i.test(polyProbe)) return true;
+  if (/<svg\b[^>]*>/i.test(polyProbe)) return true;
+  return false;
 }
 export const BINARY_EXTENSIONS = new Set([
   "png", "jpg", "jpeg", "jfif", "pjpeg", "pjp", "gif", "webp", "avif", "apng", "ico", "cur", "bmp", "tif", "tiff", "heic", "heif", "psd",
@@ -150,7 +256,6 @@ export function getImageMimeType(fileNameOrPath) {
 
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_GITHUB_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB para fotos de alta resolución en repositorios GitHub
-const SNIFF_BYTES = 8000;
 
 export function uint8ArrayToBase64(bytes) {
   return bytesToBase64(bytes);
@@ -162,8 +267,8 @@ export function uint8ArrayToBase64(bytes) {
  * @param {string} base64
  * @returns {Uint8Array}
  */
-export function base64ToUint8Array(base64) {
-  return base64ToBytes(base64, { strict: false });
+export function base64ToUint8Array(base64, { strict = false } = {}) {
+  return base64ToBytes(base64, { strict });
 }
 
 /**
@@ -198,6 +303,9 @@ export function decodeImportedFile(bytes, fileName, options = {}) {
     if (hasDisguisedActiveMarkup(view)) {
       return { ok: false, reason: "el contenido activo HTML/SVG no coincide con la extensión binaria" };
     }
+    if (!matchesBinaryMagicBytes(view, ext)) {
+      return { ok: false, reason: `la firma binaria del archivo no corresponde al formato .${ext}` };
+    }
     return {
       ok: true,
       isBinary: true,
@@ -210,7 +318,7 @@ export function decodeImportedFile(bytes, fileName, options = {}) {
     return { ok: false, reason: "es un archivo binario: imagen, documento o comprimido" };
   }
 
-  if (hasNullBytes(view, SNIFF_BYTES)) {
+  if (hasNullBytes(view, view.length)) {
     return { ok: false, reason: "parece un archivo binario" };
   }
 

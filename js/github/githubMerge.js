@@ -1,5 +1,6 @@
 import { isBinaryFile } from "../storage/fileImport.js";
 import { normalizePath } from "../storage/workspaceDb.js";
+import { sanitizeRemoteRepoPath } from "../storage/db/dbCore.js";
 
 function normalizeFetchedBlob(fetched) {
   if (fetched && typeof fetched === "object") {
@@ -107,11 +108,11 @@ export function classifyRemotePullChanges({
   for (const file of remoteDiffFiles) {
     if (!file || !file.path) continue;
     const status = String(file.status || "").toLowerCase();
-    const cleanPath = normalizePath(file.path);
+    const cleanPath = sanitizeRemoteRepoPath(file.path);
     if (!cleanPath) continue;
 
     if (status === "renamed") {
-      const prevPath = normalizePath(file.previousPath || "");
+      const prevPath = sanitizeRemoteRepoPath(file.previousPath || "");
       if (prevPath) {
         const localPrev = localPendingByPath.get(prevPath);
         if (localPrev) {
@@ -424,11 +425,25 @@ export async function buildRemotePullPlan({
     await Promise.all(Array.from({ length: workerCount }, () => blobWorker()));
   }
 
+  const finalDeletions = Array.from(new Set(deletions));
+  const finalDeletionSet = new Set(finalDeletions);
+  const updatedPathList = updates.map((u) => u.path).filter(Boolean);
+  const safeKeepLocalRebases = keepLocalRebases.filter((rebase) => {
+    const rp = rebase?.path;
+    if (!rp) return false;
+    if (finalDeletionSet.has(rp)) return false;
+    const prefix = `${rp}/`;
+    if (updatedPathList.some((up) => up.startsWith(prefix))) {
+      return false;
+    }
+    return true;
+  });
+
   return {
     newCommitSha,
     updates,
-    deletions: Array.from(new Set(deletions)),
-    keepLocalRebases
+    deletions: finalDeletions,
+    keepLocalRebases: safeKeepLocalRebases
   };
 }
 

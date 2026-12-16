@@ -1311,6 +1311,8 @@
   position: fixed;
   z-index: 9999;
   max-width: min(260px, calc(100vw - 16px));
+  max-height: min(140px, 35vh);
+  overflow: hidden;
   padding: 5px 9px;
   border-radius: var(--radius-control);
   border: var(--rule-hair) solid var(--color-rule-strong);

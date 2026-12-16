@@ -430,7 +430,9 @@ body[data-symbols-visible="false"] .symbol-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-sm);
+  flex-wrap: wrap;
+  row-gap: var(--space-3xs);
+  column-gap: var(--space-sm);
   padding-block: var(--space-3xs);
   padding-inline: var(--space-sm);
   background: var(--color-paper);
@@ -444,8 +446,9 @@ body[data-symbols-visible="false"] .symbol-bar {
 .status-bar-group {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-xs);
   min-width: 0;
+  flex: 0 1 auto;
 }
 
 .status-bar-path {
@@ -847,7 +850,7 @@ body[data-zen-mode="true"] .btn-exit-zen:focus-visible {
 
 .preview-dock-panel {
   width: var(--preview-dock-w, 440px);
-  min-width: 280px;
+  min-width: 260px;
   max-width: min(760px, 56vw);
   flex-shrink: 0;
   display: flex;
@@ -858,6 +861,31 @@ body[data-zen-mode="true"] .btn-exit-zen:focus-visible {
   border-radius: var(--radius-card);
   background: var(--color-paper-2);
   color: var(--color-ink);
+}
+
+/* Evitar aplastamiento de pestañas y recortes de controles en Slide Over (375px) o con Vista Previa acoplada */
+@media (max-width: 40rem) {
+  .editor-header-bar {
+    flex-wrap: wrap;
+    row-gap: var(--space-2xs);
+  }
+
+  .editor-tabs-scroll {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 85rem) {
+  body[data-preview-docked="true"] .editor-header-bar {
+    flex-wrap: wrap;
+    row-gap: var(--space-2xs);
+  }
+
+  body[data-preview-docked="true"] .editor-tabs-scroll {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
 }
 
 .preview-dock-panel[hidden] {

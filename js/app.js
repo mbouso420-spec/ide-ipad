@@ -911,7 +911,7 @@ async function initApp() {
       if (targetId === activeProject.id) {
         activeProject.chatHistory = history;
       }
-      void saveProjectChatHistory(targetId, history);
+      void saveProjectChatHistory(targetId, history).catch(() => {});
     },
     onKeysImported() {
       void github.syncExplorerReposInBackground();

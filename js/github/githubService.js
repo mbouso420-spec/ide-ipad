@@ -15,7 +15,8 @@ import {
   recordAuthSuccess,
   redactSensitiveTokens,
   sanitizeErrorCause,
-  validateCredentialFormat
+  validateCredentialFormat,
+  withAuthLockoutGuard
 } from "../security/credentialGuard.js";
 import { isBinaryFile, isImageFile, MAX_GITHUB_IMAGE_BYTES, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
 import { base64ToBytes, hasNullBytes, slugifyName, utf8ToBase64 } from "../utils/encoding.js";
@@ -223,8 +224,13 @@ export function parseRepoFullName(fullName) {
 }
 
 function validateGithubRouteParam(key, rawValue) {
-  const val = String(rawValue ?? "");
-  if (!val || CONTROL_CHARS_RE.test(val) || /[?#\\]/.test(val)) {
+  const rawStr = String(rawValue ?? "");
+  if (CONTROL_CHARS_RE.test(rawStr)) {
+    throw new Error(`Parámetro de ruta GitHub inválido (${key}).`);
+  }
+  const val = key === "branch" || key === "ref" ? rawStr.trim() : rawStr;
+  const allowHash = key === "path" || key === "branch" || key === "ref";
+  if (!val || (allowHash ? /[?\\]/.test(val) : /[?#\\]/.test(val))) {
     throw new Error(`Parámetro de ruta GitHub inválido (${key}).`);
   }
   if (key === "owner" || key === "repo") {
@@ -315,8 +321,9 @@ function parseGithubRetryAfterSeconds(headers) {
 function isRemoteRepoEmpty(err, { allowNotFound = false } = {}) {
   const status = Number(err?.status) || 0;
   const msg = String(err?.message || "").toLowerCase();
-  if (status === 409 || msg.includes("empty")) return true;
-  if (allowNotFound && (status === 404 || msg.includes("not found"))) return true;
+  if (status === 409) return true;
+  if (status === 404 && msg.includes("empty")) return true;
+  if (allowNotFound && status === 404) return true;
   return false;
 }
 
@@ -443,80 +450,87 @@ async function createGithubClient(token, { requireToken = true } = {}) {
   const raw = createRawGithubClient(cleanToken);
   return {
     async request(route, params = {}) {
-      if (cleanToken) {
-        assertNotLockedOut(GH_SCOPE);
-        assertTokenNotRejectedInSession(cleanToken);
-      }
-
-      try {
-        const data = await raw.request(route, params);
+      const executeReq = async () => {
         if (cleanToken) {
-          recordAuthSuccess(GH_SCOPE);
-        }
-        return data;
-      } catch (error) {
-        const status = Number(error?.status) || 0;
-        const rawMsg = String(error?.message || "");
-        const lowerMsg = rawMsg.toLowerCase();
-
-        if (status === 401 && cleanToken) {
-          markTokenRejectedInSession(GH_SCOPE, cleanToken);
-          const failure = recordAuthFailure(GH_SCOPE);
-          const lockSuffix = failure.locked
-            ? ` Bloqueo temporal activado (${formatRemainingCooldown(failure.remainingMs)}) tras múltiples intentos fallidos.`
-            : "";
-          const authError = new Error(
-            `GitHub rechazó el token (inválido, vencido o revocado). Conectá uno nuevo desde el botón Repositorio.${lockSuffix}`
-          );
-          authError.status = 401;
-          authError.credentialRejected = true;
-          authError.lockout = failure.locked ? failure : null;
-          authError.cause = sanitizeErrorCause(error, [cleanToken]);
-          throw authError;
+          assertNotLockedOut(GH_SCOPE);
+          assertTokenNotRejectedInSession(cleanToken);
         }
 
-        if (status === 403 && cleanToken && isGithubCredentialRejection403(lowerMsg)) {
-          markTokenRejectedInSession(GH_SCOPE, cleanToken);
-          const failure = recordAuthFailure(GH_SCOPE);
-          if (failure.locked) {
-            throw new AuthLockoutError(GH_SCOPE, failure.remainingMs, failure.failedAttempts);
+        try {
+          const data = await raw.request(route, params);
+          if (cleanToken) {
+            recordAuthSuccess(GH_SCOPE, cleanToken);
           }
-          const scrubbed = sanitizeErrorCause(error, [cleanToken]);
-          const safeMsg =
-            scrubbed instanceof Error && scrubbed.message
-              ? scrubbed.message
-              : redactSensitiveTokens(rawMsg || "GitHub rechazó la credencial.", [cleanToken]);
-          const rejectedErr = new Error(safeMsg);
-          rejectedErr.status = 403;
-          rejectedErr.credentialRejected = true;
-          rejectedErr.cause = scrubbed;
-          throw rejectedErr;
-        }
+          return data;
+        } catch (error) {
+          const status = Number(error?.status) || 0;
+          const rawMsg = String(error?.message || "");
+          const lowerMsg = rawMsg.toLowerCase();
 
-        if (
-          status === 403 &&
-          route.includes("/gists") &&
-          rawMsg.includes("Resource not accessible by personal access token")
-        ) {
-          const gistErr = new Error(`GitHub API: ${GIST_PERMISSION_DENIED_DETAIL}`);
-          gistErr.status = 403;
-          gistErr.cause = sanitizeErrorCause(error, [cleanToken]);
-          throw gistErr;
-        }
-
-        const friendly = toFriendlyNetworkError(error, "GitHub", [cleanToken]);
-        if (friendly !== error && friendly instanceof Error) {
-          if (friendly.message) {
-            friendly.message = redactSensitiveTokens(friendly.message, [cleanToken]);
+          if (status === 401 && cleanToken) {
+            markTokenRejectedInSession(GH_SCOPE, cleanToken);
+            const failure = recordAuthFailure(GH_SCOPE);
+            const lockSuffix = failure.locked
+              ? ` Bloqueo temporal activado (${formatRemainingCooldown(failure.remainingMs)}) tras múltiples intentos fallidos.`
+              : "";
+            const authError = new Error(
+              `GitHub rechazó el token (inválido, vencido o revocado). Conectá uno nuevo desde el botón Repositorio.${lockSuffix}`
+            );
+            authError.status = 401;
+            authError.credentialRejected = true;
+            authError.lockout = failure.locked ? failure : null;
+            authError.cause = sanitizeErrorCause(error, [cleanToken]);
+            throw authError;
           }
-          throw friendly;
+
+          if (status === 403 && cleanToken && isGithubCredentialRejection403(lowerMsg)) {
+            markTokenRejectedInSession(GH_SCOPE, cleanToken);
+            const failure = recordAuthFailure(GH_SCOPE);
+            if (failure.locked) {
+              throw new AuthLockoutError(GH_SCOPE, failure.remainingMs, failure.failedAttempts);
+            }
+            const scrubbed = sanitizeErrorCause(error, [cleanToken]);
+            const safeMsg =
+              scrubbed instanceof Error && scrubbed.message
+                ? scrubbed.message
+                : redactSensitiveTokens(rawMsg || "GitHub rechazó la credencial.", [cleanToken]);
+            const rejectedErr = new Error(safeMsg);
+            rejectedErr.status = 403;
+            rejectedErr.credentialRejected = true;
+            rejectedErr.cause = scrubbed;
+            throw rejectedErr;
+          }
+
+          if (
+            status === 403 &&
+            route.includes("/gists") &&
+            rawMsg.includes("Resource not accessible by personal access token")
+          ) {
+            const gistErr = new Error(`GitHub API: ${GIST_PERMISSION_DENIED_DETAIL}`);
+            gistErr.status = 403;
+            gistErr.cause = sanitizeErrorCause(error, [cleanToken]);
+            throw gistErr;
+          }
+
+          const friendly = toFriendlyNetworkError(error, "GitHub", [cleanToken]);
+          if (friendly !== error && friendly instanceof Error) {
+            if (friendly.message) {
+              friendly.message = redactSensitiveTokens(friendly.message, [cleanToken]);
+            }
+            throw friendly;
+          }
+          const scrubbedErr = sanitizeErrorCause(error, [cleanToken]);
+          if (scrubbedErr instanceof Error) {
+            throw scrubbedErr;
+          }
+          throw new Error(redactSensitiveTokens(rawMsg || "Error al comunicarse con GitHub.", [cleanToken]));
         }
-        const scrubbedErr = sanitizeErrorCause(error, [cleanToken]);
-        if (scrubbedErr instanceof Error) {
-          throw scrubbedErr;
-        }
-        throw new Error(redactSensitiveTokens(rawMsg || "Error al comunicarse con GitHub.", [cleanToken]));
+      };
+
+      if (cleanToken) {
+        return withAuthLockoutGuard(GH_SCOPE, executeReq, { token: cleanToken, signal: params?.signal || null });
       }
+      return executeReq();
     }
   };
 }
@@ -627,7 +641,16 @@ function createRawGithubClient(token) {
           }
           throw err;
         }
-        return await res.json();
+        if (res.status === 204 || res.status === 205) {
+          return null;
+        }
+        try {
+          return await res.json();
+        } catch {
+          const parseErr = new Error(`GitHub devolvió una respuesta inválida (no JSON, HTTP ${res.status}).`);
+          parseErr.status = res.status;
+          throw parseErr;
+        }
       } finally {
         timeout.dispose();
       }
@@ -775,6 +798,7 @@ export async function createRepoBranch({ token, owner, repo, branchName, fromSha
   }
   if (
     !isValidGithubRefParam(cleanBranch) ||
+    cleanBranch.includes("#") ||
     cleanBranch.startsWith("-") ||
     cleanBranch.endsWith(".") ||
     cleanBranch.endsWith(".lock") ||
@@ -1065,12 +1089,16 @@ export async function downloadBatchBlobs({
           } catch (err) {
             lastErr = err;
             if (attempt < 2 && isRetryableBatchBlobError(err) && !signal?.aborted) {
+              // No martillar la API si GitHub exige esperar más de 5 segundos (Retry-After alto)
+              if (Number(err.retryAfterSeconds) > 5 && typeof retryDelayMs !== "number") {
+                throw err;
+              }
               const defaultDelay = attempt === 0 ? 250 : 600;
               const waitMs =
                 typeof retryDelayMs === "number"
                   ? retryDelayMs
                   : err.retryAfterSeconds > 0
-                    ? Math.min(Number(err.retryAfterSeconds) * 1000, 1500)
+                    ? Math.min(Number(err.retryAfterSeconds) * 1000, 5000)
                     : defaultDelay;
               if (waitMs > 0) {
                 await waitRetry(waitMs);
@@ -1422,12 +1450,21 @@ export async function pushAtomicCommit({
       throw new Error("GitHub no devolvió un SHA de commit válido.");
     }
 
-    await client.request("PATCH /repos/{owner}/{repo}/git/refs/{ref}", {
-      owner,
-      repo,
-      ref: `heads/${branch}`,
-      sha: createdCommit.sha
-    });
+    try {
+      await client.request("PATCH /repos/{owner}/{repo}/git/refs/{ref}", {
+        owner,
+        repo,
+        ref: `heads/${branch}`,
+        sha: createdCommit.sha
+      });
+    } catch (patchErr) {
+      const patchStatus = Number(patchErr?.status) || 0;
+      const patchMsg = String(patchErr?.message || "").toLowerCase();
+      if (patchStatus === 422 && (patchMsg.includes("fast forward") || patchMsg.includes("fast-forward"))) {
+        throw new RemoteAheadError(latestCommitSha, expectedBaseSha || latestCommitSha);
+      }
+      throw patchErr;
+    }
 
     return {
       commitSha: createdCommit.sha,
@@ -1447,10 +1484,16 @@ export async function pushAtomicCommit({
 }
 
 function parseGithubBlobPayload(blob, { path = "", isBinary = false } = {}) {
+  if (!blob || typeof blob !== "object" || (blob.content === undefined && blob.encoding === undefined)) {
+    throw new Error("GitHub devolvió un blob inválido o vacío sin contenido ni codificación.");
+  }
   const markedBinary = Boolean(isBinary) || (Boolean(path) && isBinaryFile(path));
 
   if (blob?.encoding !== "base64") {
-    const raw = String(blob?.content || "");
+    if (typeof blob.content !== "string") {
+      throw new Error("GitHub devolvió un blob de texto sin campo content válido.");
+    }
+    const raw = blob.content;
     if (markedBinary) {
       return {
         isBinary: true,
@@ -1751,7 +1794,12 @@ async function fetchTrustedGistRawText(rawUrl, errorLabel = "el contenido del Gi
   }
   const timeout = createRequestTimeoutSignal();
   try {
-    const rawRes = await fetch(safeUrl, { signal: timeout.signal, credentials: "omit" });
+    let rawRes;
+    try {
+      rawRes = await fetch(safeUrl, { signal: timeout.signal, credentials: "omit" });
+    } catch (netErr) {
+      throw toFriendlyNetworkError(netErr, "GitHub");
+    }
     if (!rawRes.ok) {
       throw new Error(`No se pudo descargar ${errorLabel} completo del Gist (HTTP ${rawRes.status}).`);
     }
@@ -1789,14 +1837,19 @@ export async function fetchGistBackupContent(token, gistIdOrUrl) {
   } else {
     const timeout = createRequestTimeoutSignal();
     try {
-      const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
-        headers: {
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": "2022-11-28"
-        },
-        signal: timeout.signal,
-        credentials: "omit"
-      });
+      let res;
+      try {
+        res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+          headers: {
+            Accept: "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+          },
+          signal: timeout.signal,
+          credentials: "omit"
+        });
+      } catch (netErr) {
+        throw toFriendlyNetworkError(netErr, "GitHub");
+      }
       if (!res.ok) {
         const retryAfterSeconds =
           res.status === 403 || res.status === 429 ? parseGithubRetryAfterSeconds(res.headers) : 0;
@@ -1832,7 +1885,13 @@ export async function fetchGistBackupContent(token, gistIdOrUrl) {
         httpErr.status = res.status;
         throw httpErr;
       }
-      gist = await res.json();
+      try {
+        gist = await res.json();
+      } catch {
+        const parseErr = new Error("GitHub devolvió una respuesta inválida al consultar el Gist.");
+        parseErr.status = res.status;
+        throw parseErr;
+      }
     } finally {
       timeout.dispose();
     }
@@ -2101,6 +2160,15 @@ function mapGithubCommitSummary(rawCommit, fallbackSha = "") {
   };
 }
 
+function resolveOptionalRawToken(token) {
+  if (typeof token !== "string") return "";
+  // Conservar caracteres de control (ej. trailing \r\n) para que validateCredentialFormat los rechace con ERR_CONTROL_CHARS
+  if (token.length > 0 && !CONTROL_CHARS_RE.test(token) && !token.trim()) {
+    return "";
+  }
+  return token;
+}
+
 /**
  * Obtiene los commits recientes de un repositorio de GitHub (GET /repos/{owner}/{repo}/commits).
  * @param {{ token?: string, owner: string, repo: string, branch?: string, perPage?: number, signal?: AbortSignal | null }} options
@@ -2110,10 +2178,10 @@ export async function fetchRepoCommits({ token = "", owner, repo, branch = "", p
     throw new Error("Identificador de propietario o repositorio de GitHub inválido.");
   }
   const safePerPage = clampCommitsPerPage(perPage);
-  const normalizedToken = typeof token === "string" ? token.trim() : "";
+  const effectiveToken = resolveOptionalRawToken(token);
   const cleanBranch = typeof branch === "string" ? branch.trim() : "";
 
-  const client = await createGithubClient(normalizedToken, { requireToken: false });
+  const client = await createGithubClient(effectiveToken, { requireToken: false });
   const params = {
     owner,
     repo,
@@ -2147,8 +2215,8 @@ export async function fetchCommitDetail({ token = "", owner, repo, sha, signal =
     throw new Error("SHA de commit de GitHub inválido.");
   }
 
-  const normalizedToken = typeof token === "string" ? token.trim() : "";
-  const client = await createGithubClient(normalizedToken, { requireToken: false });
+  const effectiveToken = resolveOptionalRawToken(token);
+  const client = await createGithubClient(effectiveToken, { requireToken: false });
   const params = { owner, repo, sha };
   if (signal) {
     params.signal = signal;
@@ -2182,7 +2250,7 @@ function isValidGithubRefParam(ref) {
   if (typeof ref !== "string") return false;
   const trimmed = ref.trim();
   if (!trimmed || trimmed.length > 256) return false;
-  if (CONTROL_CHARS_RE.test(trimmed) || /[\s?#\\~^:*[\]]/.test(trimmed) || trimmed.includes("..")) {
+  if (CONTROL_CHARS_RE.test(trimmed) || /[\s?\\~^:*[\]]/.test(trimmed) || trimmed.includes("..")) {
     return false;
   }
   const segments = trimmed.split("/");
@@ -2205,7 +2273,7 @@ export async function fetchFileContentAtRef({ token = "", owner, repo, path, ref
   if (
     !rawPath ||
     CONTROL_CHARS_RE.test(rawPath) ||
-    /[?#\\]/.test(rawPath) ||
+    /[?\\]/.test(rawPath) ||
     rawPath.split("/").some((seg) => !seg || seg === "." || seg === "..")
   ) {
     throw new Error("Ruta de archivo de GitHub inválida.");
@@ -2220,8 +2288,8 @@ export async function fetchFileContentAtRef({ token = "", owner, repo, path, ref
   }
   const cleanRef = ref.trim();
 
-  const normalizedToken = typeof token === "string" ? token.trim() : "";
-  const client = await createGithubClient(normalizedToken, { requireToken: false });
+  const effectiveToken = resolveOptionalRawToken(token);
+  const client = await createGithubClient(effectiveToken, { requireToken: false });
 
   const params = {
     owner,

@@ -16,7 +16,8 @@ import {
   recordAuthSuccess,
   redactSensitiveTokens,
   sanitizeErrorCause,
-  validateCredentialFormat
+  validateCredentialFormat,
+  withAuthLockoutGuard
 } from "../security/credentialGuard.js";
 import { saveCredentialsBackup } from "../storage/workspaceDb.js";
 
@@ -302,13 +303,16 @@ export function setKeyStorageMode(nextMode) {
         local?.removeItem(k);
       }
     }
+    let purgePromise = Promise.resolve();
     if (toSession) {
       liveSyncedByProvider.clear();
-      void saveCredentialsBackup("");
+      purgePromise = Promise.resolve(saveCredentialsBackup("")).catch(() => {});
     }
     notifyCredentialsUpdated();
+    return purgePromise;
   } catch {
     // Entorno restringido
+    return Promise.resolve();
   }
 }
 
@@ -414,9 +418,10 @@ export function getSyncCredentialsBackupPayload() {
  */
 export function syncCredentialsBackup() {
   try {
-    void saveCredentialsBackup(getSyncCredentialsBackupPayload());
+    return Promise.resolve(saveCredentialsBackup(getSyncCredentialsBackupPayload())).catch(() => {});
   } catch {
     // Entorno restringido o sin soporte de IndexedDB
+    return Promise.resolve();
   }
 }
 
@@ -1601,106 +1606,131 @@ export async function validateApiKey(providerId, apiKey, signal, { forceRevalida
     return { status: "unknown", message: `No hay verificación disponible para ${label}.` };
   }
 
-  const headers =
-    check.header === "bearer" ? { Authorization: `Bearer ${cleanKey}` } : { [check.header]: cleanKey };
-
-  const connect = createFetchConnectSignal(signal, 20000);
   try {
-    let res;
-    try {
-      res = await fetch(check.url, { headers, signal: connect.signal });
-    } catch (error) {
-      if (signal?.aborted || (isAbortError(error) && !connect.signal.aborted)) {
-        throw error;
-      }
-      const friendly = toFriendlyNetworkError(error, label, [cleanKey]);
-      if (
-        friendly?.isNetworkFailure ||
-        error?.name === "TimeoutError" ||
-        connect.signal.reason?.name === "TimeoutError"
-      ) {
-        return { status: "offline", message: `Sin conexión: no se pudo verificar la clave de ${label}.` };
-      }
-      return { status: "unknown", message: `No se pudo verificar la clave de ${label} ahora.` };
-    }
-
-    if (res.ok || res.status === 429) {
-      // 429 = la clave fue reconocida pero llegó al límite momentáneo de consultas.
-      let openRouterKeyData = null;
-      if (res.ok && providerId === "openrouter") {
-        try {
-          openRouterKeyData = await res.json();
-        } catch {
-          // Cuerpo no JSON
+    return await withAuthLockoutGuard(
+      scope,
+      async () => {
+        if (isTokenRejectedInSession(scope, cleanKey)) {
+          return {
+            status: "invalid",
+            rejectedInSession: true,
+            message: `Esta clave de ${label} ya fue rechazada en esta sesión. Probá con otra clave o tocá "Verificar" para reintentar.`
+          };
         }
-      } else {
-        res.body?.cancel?.().catch(() => {});
-      }
-      recordProviderRateLimitFromResponse(providerId, res, openRouterKeyData);
-      recordAuthSuccess(scope);
-      const quotaNow = getProviderQuotaStatus(providerId);
-      const suffix = res.status === 429 && quotaNow.resetLabel ? ` (${quotaNow.resetLabel})` : "";
+
+        const headers =
+          check.header === "bearer" ? { Authorization: `Bearer ${cleanKey}` } : { [check.header]: cleanKey };
+
+        const connect = createFetchConnectSignal(signal, 20000);
+        try {
+          let res;
+          try {
+            res = await fetch(check.url, { headers, signal: connect.signal });
+          } catch (error) {
+            if (signal?.aborted || (isAbortError(error) && !connect.signal.aborted)) {
+              throw error;
+            }
+            const friendly = toFriendlyNetworkError(error, label, [cleanKey]);
+            if (
+              friendly?.isNetworkFailure ||
+              error?.name === "TimeoutError" ||
+              connect.signal.reason?.name === "TimeoutError"
+            ) {
+              return { status: "offline", message: `Sin conexión: no se pudo verificar la clave de ${label}.` };
+            }
+            return { status: "unknown", message: `No se pudo verificar la clave de ${label} ahora.` };
+          }
+
+          if (res.ok || res.status === 429) {
+            // 429 = la clave fue reconocida pero llegó al límite momentáneo de consultas.
+            let openRouterKeyData = null;
+            if (res.ok && providerId === "openrouter") {
+              try {
+                openRouterKeyData = await res.json();
+              } catch {
+                // Cuerpo no JSON
+              }
+            } else {
+              res.body?.cancel?.().catch(() => {});
+            }
+            recordProviderRateLimitFromResponse(providerId, res, openRouterKeyData);
+            recordAuthSuccess(scope, cleanKey);
+            const quotaNow = getProviderQuotaStatus(providerId);
+            const suffix = res.status === 429 && quotaNow.resetLabel ? ` (${quotaNow.resetLabel})` : "";
+            return {
+              status: "valid",
+              rateLimited: res.status === 429,
+              quota: quotaNow,
+              message: `Clave de ${label} verificada.${suffix}`
+            };
+          }
+
+          let detail = "";
+          try {
+            const data = await res.json();
+            detail = String(data?.error?.message || data?.detail || data?.message || "");
+          } catch (err) {
+            if (isAbortError(err) || signal?.aborted) {
+              throw err;
+            }
+            // Sin cuerpo JSON
+          }
+
+          const geminiClassification = providerId === "gemini" ? classifyGeminiHttpError(res.status, detail) : null;
+          const isNonKey403 = Boolean(geminiClassification?.isNonKey403);
+          const safeDetail = detail
+            ? redactSensitiveTokens(detail.replace(/\s+/g, " ").trim(), [cleanKey]).slice(0, 160)
+            : "";
+          const detailPart = safeDetail ? ` Motivo del servidor: ${safeDetail}` : "";
+
+          if (isNonKey403) {
+            return {
+              status: "unknown",
+              serverDetail: safeDetail,
+              httpStatus: res.status,
+              nonKeyForbidden: true,
+              message: `${label} respondió 403 sin rechazar tu API key.${detailPart}`
+            };
+          }
+
+          const keyRejected = geminiClassification
+            ? geminiClassification.isKeyRejected
+            : res.status === 401 ||
+              res.status === 403 ||
+              (res.status === 400 && /api key|api_key|apikey/i.test(detail));
+          if (keyRejected) {
+            markTokenRejectedInSession(scope, cleanKey);
+            const failure = recordAuthFailure(scope);
+            if (failure.locked) {
+              return {
+                status: "locked",
+                remainingMs: failure.remainingMs,
+                message: `${label} rechazó la clave. Bloqueo temporal activado (${formatRemainingCooldown(failure.remainingMs)}) tras múltiples intentos fallidos.${detailPart}`
+              };
+            }
+            return {
+              status: "invalid",
+              serverDetail: safeDetail,
+              httpStatus: res.status,
+              message: `${label} rechazó la clave.${detailPart} Revisá que esté activa en tu consola o generá una nueva.`
+            };
+          }
+          return { status: "unknown", message: `No se pudo verificar la clave de ${label} (respuesta ${res.status}).` };
+        } finally {
+          connect.cleanup();
+        }
+      },
+      { token: cleanKey, signal }
+    );
+  } catch (err) {
+    if (err instanceof AuthLockoutError || err?.code === "ERR_AUTH_LOCKOUT") {
       return {
-        status: "valid",
-        rateLimited: res.status === 429,
-        quota: quotaNow,
-        message: `Clave de ${label} verificada.${suffix}`
+        status: "locked",
+        remainingMs: err.remainingMs || 0,
+        message: err.message
       };
     }
-
-    let detail = "";
-    try {
-      const data = await res.json();
-      detail = String(data?.error?.message || data?.detail || data?.message || "");
-    } catch (err) {
-      if (isAbortError(err) || signal?.aborted) {
-        throw err;
-      }
-      // Sin cuerpo JSON
-    }
-
-    const geminiClassification = providerId === "gemini" ? classifyGeminiHttpError(res.status, detail) : null;
-    const isNonKey403 = Boolean(geminiClassification?.isNonKey403);
-    const safeDetail = detail
-      ? redactSensitiveTokens(detail.replace(/\s+/g, " ").trim().slice(0, 160), [cleanKey])
-      : "";
-    const detailPart = safeDetail ? ` Motivo del servidor: ${safeDetail}` : "";
-
-    if (isNonKey403) {
-      return {
-        status: "unknown",
-        serverDetail: safeDetail,
-        httpStatus: res.status,
-        nonKeyForbidden: true,
-        message: `${label} respondió 403 sin rechazar tu API key.${detailPart}`
-      };
-    }
-
-    const keyRejected = geminiClassification
-      ? geminiClassification.isKeyRejected
-      : res.status === 401 ||
-        res.status === 403 ||
-        (res.status === 400 && /api key|api_key|apikey/i.test(detail));
-    if (keyRejected) {
-      markTokenRejectedInSession(scope, cleanKey);
-      const failure = recordAuthFailure(scope);
-      if (failure.locked) {
-        return {
-          status: "locked",
-          remainingMs: failure.remainingMs,
-          message: `${label} rechazó la clave. Bloqueo temporal activado (${formatRemainingCooldown(failure.remainingMs)}) tras múltiples intentos fallidos.${detailPart}`
-        };
-      }
-      return {
-        status: "invalid",
-        serverDetail: safeDetail,
-        httpStatus: res.status,
-        message: `${label} rechazó la clave.${detailPart} Revisá que esté activa en tu consola o generá una nueva.`
-      };
-    }
-    return { status: "unknown", message: `No se pudo verificar la clave de ${label} (respuesta ${res.status}).` };
-  } finally {
-    connect.cleanup();
+    throw err;
   }
 }
 
@@ -1715,26 +1745,35 @@ function sanitizePropagatedError(error, providerId, apiKey = "") {
   const secrets = apiKey ? [apiKey] : [];
   const friendly = toFriendlyNetworkError(error, providerLabel(providerId), secrets);
   if (friendly instanceof Error) {
-    if (friendly.message) {
-      friendly.message = redactSensitiveTokens(friendly.message, secrets);
+    const scrubbed = sanitizeErrorCause(friendly, secrets);
+    if (scrubbed instanceof Error) {
+      if (friendly.nonKeyForbidden !== undefined) scrubbed.nonKeyForbidden = friendly.nonKeyForbidden;
+      if (friendly.rejectedInSession !== undefined) scrubbed.rejectedInSession = friendly.rejectedInSession;
+      if (friendly.quotaExhausted !== undefined) scrubbed.quotaExhausted = friendly.quotaExhausted;
+      return scrubbed;
     }
-    if (friendly.cause) {
-      friendly.cause = sanitizeErrorCause(friendly.cause, secrets);
-    }
-    return friendly;
+    return new Error(redactSensitiveTokens(friendly.message || "Error al conectar con el proveedor de IA.", secrets));
   }
   return new Error(redactSensitiveTokens(String(error || "Error al conectar con el proveedor de IA."), secrets));
 }
 
 export async function fetchLiveFreeModels(providerId, apiKey, signal, options = {}) {
-  try {
-    return await fetchLiveFreeModelsRaw(providerId, apiKey, signal, options);
-  } catch (error) {
-    if (signal?.aborted && !error?.httpStatus) {
-      throw isAbortError(error) ? error : createAbortError();
+  const scope = aiScope(providerId);
+  const trackAuthFailure = options?.trackAuthFailure !== false;
+  const run = async () => {
+    try {
+      return await fetchLiveFreeModelsRaw(providerId, apiKey, signal, options);
+    } catch (error) {
+      if (signal?.aborted && !error?.httpStatus) {
+        throw isAbortError(error) ? error : createAbortError();
+      }
+      throw sanitizePropagatedError(error, providerId, apiKey);
     }
-    throw sanitizePropagatedError(error, providerId, apiKey);
+  };
+  if (providerId !== "openrouter" && trackAuthFailure) {
+    return withAuthLockoutGuard(scope, run, { token: typeof apiKey === "string" ? apiKey : "", signal });
   }
+  return run();
 }
 
 async function fetchModelsJson(url, fetchInit, signal, onNotOk) {
@@ -1809,7 +1848,7 @@ async function fetchLiveFreeModelsRaw(
           recordAuthFailure(scope);
         }
         const safeDetail = detail
-          ? redactSensitiveTokens(detail.replace(/\s+/g, " ").trim().slice(0, 160), [apiKey])
+          ? redactSensitiveTokens(detail.replace(/\s+/g, " ").trim(), [apiKey]).slice(0, 160)
           : "";
         const err = new Error(
           safeDetail ? `Error al consultar Gemini (${res.status}): ${safeDetail}` : `Error al consultar Gemini (${res.status}).`
@@ -2014,40 +2053,46 @@ export async function streamAiCompletion({
   }
   const cleanKey = fmt.clean;
 
-  // 3. Impedir reenvío de clave ya rechazada (401/403) en la sesión actual
-  if (isTokenRejectedInSession(scope, cleanKey)) {
-    const err = new Error(
-      `${providerLabel(provider.id)} rechazó esta clave previamente en esta sesión. Ingresá una nueva API Key.`
-    );
-    err.httpStatus = 401;
-    err.rejectedInSession = true;
-    throw err;
-  }
+  // 3. Impedir reenvío de clave ya rechazada (401/403) en la sesión actual y serializar intentos no verificados
+  return withAuthLockoutGuard(
+    scope,
+    async () => {
+      if (isTokenRejectedInSession(scope, cleanKey)) {
+        const err = new Error(
+          `${providerLabel(provider.id)} rechazó esta clave previamente en esta sesión. Ingresá una nueva API Key.`
+        );
+        err.httpStatus = 401;
+        err.rejectedInSession = true;
+        throw err;
+      }
 
-  if (provider.protocol === "gemini") {
-    return streamGeminiWithFallback({
-      model,
-      apiKey: cleanKey,
-      systemPrompt,
-      history,
-      onChunk,
-      onFallbackNotice,
-      onModelsSynced,
-      signal
-    });
-  }
+      if (provider.protocol === "gemini") {
+        return streamGeminiWithFallback({
+          model,
+          apiKey: cleanKey,
+          systemPrompt,
+          history,
+          onChunk,
+          onFallbackNotice,
+          onModelsSynced,
+          signal
+        });
+      }
 
-  return streamOpenAiWithFallback({
-    provider,
-    model,
-    apiKey: cleanKey,
-    systemPrompt,
-    history,
-    onChunk,
-    onFallbackNotice,
-    onModelsSynced,
-    signal
-  });
+      return streamOpenAiWithFallback({
+        provider,
+        model,
+        apiKey: cleanKey,
+        systemPrompt,
+        history,
+        onChunk,
+        onFallbackNotice,
+        onModelsSynced,
+        signal
+      });
+    },
+    { token: cleanKey, signal }
+  );
 }
 
 async function ensureLiveModelsSynced(providerId, syncToken, apiKey, signal, onModelsSynced) {
@@ -2867,7 +2912,8 @@ async function extractApiErrorDetails(res, label, secret = "") {
   try {
     const data = await res.json();
     const rawDetail = String(data?.error?.message || data?.detail || data?.message || JSON.stringify(data));
-    const detail = rawDetail.length > 500 ? `${rawDetail.slice(0, 500)}…` : rawDetail;
+    const redactedDetail = redactSensitiveTokens(rawDetail, [secret]);
+    const detail = redactedDetail.length > 500 ? `${redactedDetail.slice(0, 500)}…` : redactedDetail;
     return {
       data,
       message: redactSensitiveTokens(`${label} (${res.status}): ${detail}`, [secret])

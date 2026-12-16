@@ -14,11 +14,28 @@ const LOCKOUT_STALE_RESET_MS = 3_600_000; // 1 hora sin incidentes reinicia hist
 const LOCKOUT_STORAGE_PREFIX = "ide.security.lockout.";
 const MAX_REJECTED_HASHES_PER_SCOPE = 500;
 
-/** @type {Map<string, { failedAttempts: number, lockoutUntil: number, updatedAt: number }>} */
+/** @type {Map<string, { failedAttempts: number, lockoutUntil: number, updatedAt: number, monoLockoutUntil?: number, monoUpdatedAt?: number }>} */
 const memoryLockoutFallback = new Map();
 
 /** @type {Map<string, Set<string>>} */
 const rejectedHashesByScope = new Map();
+
+/** @type {Map<string, Set<string>>} */
+const verifiedHashesByScope = new Map();
+
+/** @type {Map<string, Promise<void>>} */
+const authQueueByScope = new Map();
+
+function getMonotonicMs() {
+  try {
+    if (typeof performance !== "undefined" && typeof performance.now === "function") {
+      return performance.now();
+    }
+  } catch {
+    // fallback si performance no está disponible
+  }
+  return Date.now();
+}
 
 /** Error lanzado cuando se supera el umbral de intentos de autenticación fallidos. */
 export class AuthLockoutError extends Error {
@@ -115,7 +132,19 @@ function writePersistedLockoutRecord(scope, record) {
     return;
   }
 
-  memoryLockoutFallback.set(scope, clean);
+  const prevMem = memoryLockoutFallback.get(scope);
+  const memEntry = {
+    ...clean,
+    monoLockoutUntil:
+      typeof record?.monoLockoutUntil === "number"
+        ? record.monoLockoutUntil
+        : (prevMem?.monoLockoutUntil || 0),
+    monoUpdatedAt:
+      typeof record?.monoUpdatedAt === "number"
+        ? record.monoUpdatedAt
+        : (prevMem?.monoUpdatedAt || getMonotonicMs())
+  };
+  memoryLockoutFallback.set(scope, memEntry);
   let serialized = "";
   try {
     serialized = JSON.stringify(clean);
@@ -153,25 +182,59 @@ export function formatRemainingCooldown(ms) {
  * @param {number} [now=Date.now()]
  * @returns {{ locked: boolean, failedAttempts: number, lockoutUntil: number, remainingMs: number }}
  */
-export function checkAuthLockout(scope, now = Date.now()) {
+export function checkAuthLockout(scope, now) {
+  const hasExplicitNow = typeof now === "number" && Number.isFinite(now);
+  const effectiveNow = hasExplicitNow ? now : Date.now();
+  const monoNow = getMonotonicMs();
   const rec = readPersistedLockoutRecord(scope);
+  const memRec = memoryLockoutFallback.get(scope) || null;
   const maxAllowedDuration = LOCKOUT_DURATIONS_MS[LOCKOUT_DURATIONS_MS.length - 1] + 5_000;
-  const clampedUntil =
-    rec.lockoutUntil > now + maxAllowedDuration ? now + maxAllowedDuration : rec.lockoutUntil;
+  let clampedUntil = rec.lockoutUntil;
 
-  if (clampedUntil > now) {
+  // Si storage fue manipulado con un timestamp futuro excesivo, recortar Y persistir el recorte para evitar DoS pegajoso
+  if (rec.lockoutUntil > effectiveNow + maxAllowedDuration) {
+    clampedUntil = effectiveNow + maxAllowedDuration;
+    writePersistedLockoutRecord(scope, {
+      failedAttempts: rec.failedAttempts,
+      lockoutUntil: clampedUntil,
+      updatedAt: Math.min(rec.updatedAt || effectiveNow, effectiveNow),
+      monoLockoutUntil: memRec?.monoLockoutUntil || 0,
+      monoUpdatedAt: memRec?.monoUpdatedAt || monoNow
+    });
+  }
+
+  // Defensa monotónica en sesión ante manipulación del reloj del sistema (Date.now adelantado)
+  const monoRemainingMs =
+    !hasExplicitNow && memRec && typeof memRec.monoLockoutUntil === "number" && memRec.monoLockoutUntil > monoNow
+      ? memRec.monoLockoutUntil - monoNow
+      : 0;
+
+  if (clampedUntil > effectiveNow || monoRemainingMs > 0) {
+    const remainingMs = Math.max(Math.max(0, clampedUntil - effectiveNow), monoRemainingMs);
     return {
       locked: true,
       failedAttempts: rec.failedAttempts,
-      lockoutUntil: clampedUntil,
-      remainingMs: clampedUntil - now
+      lockoutUntil: Math.max(clampedUntil, effectiveNow + Math.ceil(monoRemainingMs)),
+      remainingMs
     };
   }
 
-  // Si expiró hace más de una hora y no hay bloqueo activo, reiniciar el contador
-  if (rec.failedAttempts > 0 && rec.updatedAt > 0 && now - rec.updatedAt > LOCKOUT_STALE_RESET_MS) {
-    writePersistedLockoutRecord(scope, { failedAttempts: 0, lockoutUntil: 0, updatedAt: 0 });
-    return { locked: false, failedAttempts: 0, lockoutUntil: 0, remainingMs: 0 };
+  // Si expiró hace más de una hora y no hay bloqueo activo, reiniciar solo si también pasó >=1h en reloj monotónico
+  if (rec.failedAttempts > 0 && rec.updatedAt > 0 && effectiveNow - rec.updatedAt > LOCKOUT_STALE_RESET_MS) {
+    const monoElapsedOk =
+      !memRec ||
+      typeof memRec.monoUpdatedAt !== "number" ||
+      monoNow - memRec.monoUpdatedAt >= LOCKOUT_STALE_RESET_MS;
+    if (monoElapsedOk) {
+      writePersistedLockoutRecord(scope, { failedAttempts: 0, lockoutUntil: 0, updatedAt: 0 });
+      return { locked: false, failedAttempts: 0, lockoutUntil: 0, remainingMs: 0 };
+    }
+    return {
+      locked: false,
+      failedAttempts: rec.failedAttempts,
+      lockoutUntil: 0,
+      remainingMs: 0
+    };
   }
 
   return {
@@ -185,9 +248,9 @@ export function checkAuthLockout(scope, now = Date.now()) {
 /**
  * Lanza AuthLockoutError si el alcance se encuentra bloqueado temporalmente.
  * @param {string} scope
- * @param {number} [now=Date.now()]
+ * @param {number} [now]
  */
-export function assertNotLockedOut(scope, now = Date.now()) {
+export function assertNotLockedOut(scope, now) {
   const state = checkAuthLockout(scope, now);
   if (state.locked) {
     throw new AuthLockoutError(scope, state.remainingMs, state.failedAttempts);
@@ -198,29 +261,37 @@ export function assertNotLockedOut(scope, now = Date.now()) {
 /**
  * Registra un intento de autenticación fallido y activa bloqueo exponencial si supera el umbral.
  * @param {string} scope
- * @param {number} [now=Date.now()]
+ * @param {number} [now]
  * @returns {{ locked: boolean, failedAttempts: number, lockoutUntil: number, cooldownMs: number, remainingMs: number }}
  */
-export function recordAuthFailure(scope, now = Date.now()) {
-  const prev = checkAuthLockout(scope, now);
+export function recordAuthFailure(scope, now) {
+  const hasExplicitNow = typeof now === "number" && Number.isFinite(now);
+  const effectiveNow = hasExplicitNow ? now : Date.now();
+  const monoNow = getMonotonicMs();
+  const prev = checkAuthLockout(scope, hasExplicitNow ? effectiveNow : undefined);
+  const prevMem = memoryLockoutFallback.get(scope);
   const nextAttempts = prev.failedAttempts + 1;
 
   let cooldownMs = 0;
   let lockoutUntil = prev.lockoutUntil || 0;
+  let monoLockoutUntil = prevMem?.monoLockoutUntil || 0;
 
   if (nextAttempts >= LOCKOUT_THRESHOLD) {
     const tierIndex = Math.min(nextAttempts - LOCKOUT_THRESHOLD, LOCKOUT_DURATIONS_MS.length - 1);
     cooldownMs = LOCKOUT_DURATIONS_MS[tierIndex];
-    lockoutUntil = Math.max(lockoutUntil, now + cooldownMs);
+    lockoutUntil = Math.max(lockoutUntil, effectiveNow + cooldownMs);
+    monoLockoutUntil = Math.max(monoLockoutUntil, monoNow + cooldownMs);
   }
 
   writePersistedLockoutRecord(scope, {
     failedAttempts: nextAttempts,
     lockoutUntil,
-    updatedAt: now
+    updatedAt: effectiveNow,
+    monoLockoutUntil,
+    monoUpdatedAt: monoNow
   });
 
-  const remainingMs = Math.max(0, lockoutUntil - now);
+  const remainingMs = Math.max(0, lockoutUntil - effectiveNow);
   return {
     locked: remainingMs > 0,
     failedAttempts: nextAttempts,
@@ -233,9 +304,66 @@ export function recordAuthFailure(scope, now = Date.now()) {
 /**
  * Reinicia los contadores de fallos tras una autenticación exitosa (HTTP 200).
  * @param {string} scope
+ * @param {string} [verifiedToken=""]
  */
-export function recordAuthSuccess(scope) {
+export function recordAuthSuccess(scope, verifiedToken = "") {
   writePersistedLockoutRecord(scope, { failedAttempts: 0, lockoutUntil: 0, updatedAt: 0 });
+  if (typeof verifiedToken === "string" && verifiedToken.trim()) {
+    let set = verifiedHashesByScope.get(scope);
+    if (!set) {
+      set = new Set();
+      verifiedHashesByScope.set(scope, set);
+    }
+    if (set.size >= MAX_REJECTED_HASHES_PER_SCOPE) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+    set.add(computeTokenFingerprint(scope, verifiedToken));
+  }
+}
+
+/**
+ * Serializa intentos de autenticación por alcance para impedir carreras concurrentes
+ * que eludan `LOCKOUT_THRESHOLD` mediante ráfagas paralelas.
+ * Los tokens ya verificados con éxito en esta sesión ejecutan sin serialización para no penalizar descargas paralelas.
+ * @template T
+ * @param {string} scope
+ * @param {() => Promise<T>} fn
+ * @param {{ token?: string, signal?: AbortSignal | null }} [options]
+ * @returns {Promise<T>}
+ */
+export async function withAuthLockoutGuard(scope, fn, { token = "", signal = null } = {}) {
+  const cleanToken = typeof token === "string" ? token.trim() : "";
+  if (cleanToken) {
+    const verifiedSet = verifiedHashesByScope.get(scope);
+    if (verifiedSet?.has(computeTokenFingerprint(scope, cleanToken)) && !checkAuthLockout(scope).locked) {
+      return await fn();
+    }
+  }
+
+  const prevTail = authQueueByScope.get(scope) || Promise.resolve();
+  let releaseCurrent;
+  const currentDone = new Promise((resolve) => {
+    releaseCurrent = resolve;
+  });
+  const nextTail = prevTail.catch(() => {}).then(() => currentDone);
+  authQueueByScope.set(scope, nextTail);
+
+  try {
+    await prevTail.catch(() => {});
+    if (signal?.aborted) {
+      const abortErr = new Error("Operación cancelada.");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+    assertNotLockedOut(scope);
+    return await fn();
+  } finally {
+    releaseCurrent();
+    if (authQueueByScope.get(scope) === nextTail) {
+      authQueueByScope.delete(scope);
+    }
+  }
 }
 
 const SESSION_FINGERPRINT_SALT = (() => {
@@ -293,7 +421,9 @@ export function markTokenRejectedInSession(scope, rawToken) {
     const oldest = set.values().next().value;
     if (oldest) set.delete(oldest);
   }
-  set.add(computeTokenFingerprint(scope, clean));
+  const fp = computeTokenFingerprint(scope, clean);
+  set.add(fp);
+  verifiedHashesByScope.get(scope)?.delete(fp);
 }
 
 /**
@@ -518,8 +648,10 @@ export function redactSensitiveTokens(input, extraKnownSecrets = []) {
     .replace(/((?:["']?(?:x-goog-api-key|x-api-key|x-auth-token|proxy-authorization)["']?\s*[:=]\s*["']?))([^\s"',<>}]+)/gi, "$1[REDACTED]")
     .replace(/((?:["']?(?:set-cookie|cookie)["']?\s*[:=]\s*["']?))([^\r\n"'<>}]+)/gi, "$1[REDACTED]")
     .replace(/((?:["']?authorization["']?\s*[:=]\s*["']?))(?:(?:Bearer|token|Basic)\s+)?[A-Za-z0-9._~+/=-]{6,}/gi, "$1[REDACTED]")
-    .replace(/((?:["']?(?:github_?pat|github_?token|pat|auth_?token|access_?token|api_?key|token)["']?\s*[:=]\s*["']?))(?:[a-f0-9]{40})(?![A-Za-z0-9_])/gi, "$1[REDACTED_GH_TOKEN]")
+    .replace(/((?:["']?(?:github_?pat|github_?token|gh_?token|pat|auth_?token|access_?token|api_?key|token)["']?\s*[:=]\s*["']?))(?:[a-f0-9]{40})(?![A-Za-z0-9_])/gi, "$1[REDACTED_GH_TOKEN]")
+    .replace(/((?:["']?(?:mistral_?(?:api_?)?key|groq_?(?:api_?)?key|gemini_?(?:api_?)?key|openrouter_?(?:api_?)?key|openai_?(?:api_?)?key|api_?key|api_?secret|secret_?key|client_?secret|private_?key|access_?token|auth_?token|bearer_?token|gh_?token|github_?token)["']?\s*[:=]\s*["']?))([A-Za-z0-9._~+/=-]{16,})/gi, "$1[REDACTED_SECRET]")
     .replace(/(https?:\/\/[^:/\s@]+:)([^@\s/]+)(@)/gi, "$1[REDACTED]$3")
+    .replace(/(https?:\/\/)([^:/\s@]+)(@)/gi, "$1[REDACTED]$3")
     .replace(/([?&#](?:key|token|api_key|apikey|access_token|auth_token|github_token|pat|password|passphrase|x-goog-api-key|secret|client_secret|private_token)=)[^&#\s"'<>]+/gi, "$1[REDACTED]");
 
   if (Array.isArray(extraKnownSecrets) && extraKnownSecrets.length > 0) {
@@ -724,12 +856,49 @@ export function formatSafeErrorMessage(err, extraKnownSecrets = [], fallback = "
 }
 
 /**
+ * Recolecta las credenciales activas en el dispositivo (IA + GitHub) para redacción defensiva
+ * en prompts salientes, consola de vista previa y reportes de error.
+ * @returns {string[]}
+ */
+export function collectActiveKnownSecrets() {
+  const secrets = [];
+  if (typeof window === "undefined") return secrets;
+  const keyNames = [
+    GITHUB_TOKEN_STORAGE_KEY,
+    "ide.ai.key.gemini",
+    "ide.ai.key.groq",
+    "ide.ai.key.openrouter",
+    "ide.ai.key.mistral"
+  ];
+  const seen = new Set();
+  for (const storeName of ["localStorage", "sessionStorage"]) {
+    try {
+      const store = window[storeName];
+      if (!store || typeof store.getItem !== "function") continue;
+      for (const k of keyNames) {
+        const val = store.getItem(k);
+        const trimmed = typeof val === "string" ? val.trim() : "";
+        if (trimmed.length >= 8 && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          secrets.push(trimmed);
+        }
+      }
+    } catch {
+      // storage no disponible
+    }
+  }
+  return secrets;
+}
+
+/**
  * Reinicia todo el estado de bloqueo y huellas rechazadas en memoria y almacenamiento
  * (útil para aislamiento entre suites de pruebas unitarias o cierre explícito).
  */
 export function resetAuthSecurityState() {
   memoryLockoutFallback.clear();
   rejectedHashesByScope.clear();
+  verifiedHashesByScope.clear();
+  authQueueByScope.clear();
   for (const getStore of getBrowserStorageGetters()) {
     try {
       const store = getStore();

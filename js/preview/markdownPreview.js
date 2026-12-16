@@ -14,16 +14,32 @@ import {
   normalizePath
 } from "./previewUtils.js";
 
-export function buildMarkdownPreview(mdFile, assetMap = null) {
+export function buildMarkdownPreview(mdFile, assetMap = null, options = {}) {
+  const isAssetMapInstance = assetMap instanceof Map;
+  const resolvedOptions =
+    options && typeof options === "object" && Object.keys(options).length > 0
+      ? options
+      : (!isAssetMapInstance && assetMap && typeof assetMap === "object" ? assetMap : {});
+  const resolvedAssetMap = isAssetMapInstance
+    ? assetMap
+    : (resolvedOptions.assetMap instanceof Map ? resolvedOptions.assetMap : null);
+  const strictOffline = resolvedOptions?.strictOffline === true;
   const baseDir = mdFile?.path ? mdFile.path.split("/").slice(0, -1).join("/") : "";
-  const renderedBody = renderMarkdownDocumentHtml(mdFile?.content || "", { assetMap, baseDir });
+  const renderedBody = renderMarkdownDocumentHtml(mdFile?.content || "", {
+    assetMap: resolvedAssetMap,
+    baseDir,
+    strictOffline
+  });
   const safeTitle = escapeHtml(mdFile?.shortName || mdFile?.path || "Documento");
+  const cspContent = strictOffline
+    ? "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';"
+    : "default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; base-uri 'none'; form-action 'none';";
 
   return `<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; base-uri 'none'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="${cspContent}">
   <title>${safeTitle}</title>
   <style>
     :root {
@@ -234,6 +250,16 @@ export function buildMarkdownPreview(mdFile, assetMap = null) {
       border: 1px solid var(--border);
       background: repeating-conic-gradient(var(--card) 0% 25%, transparent 0% 50%) 50% / 12px 12px;
       display: block;
+    }
+    .md-blocked-img {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 5px;
+      border: 1px dashed var(--border);
+      background: var(--card);
+      color: var(--muted);
+      font-size: 0.88em;
+      font-style: italic;
     }
   </style>
 </head>
@@ -663,6 +689,11 @@ export function formatMdInline(str, options = {}) {
         } else if (/^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon);base64,[a-z0-9+/=]+$/i.test(normCandidate)) {
           isAllowedImg = true;
         } else if (/^https?:\/\//i.test(normCandidate)) {
+          if (options?.strictOffline === true) {
+            const i = images.length;
+            images.push('<span class="md-blocked-img">[Imagen externa bloqueada — Modo offline estricto]</span>');
+            return `\u0000I${i}\u0000`;
+          }
           isAllowedImg = true;
         } else if (
           !isBlockedPreviewUrlScheme(normCandidate) &&

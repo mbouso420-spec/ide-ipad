@@ -473,6 +473,8 @@ describe("Ronda 2 — Parte 1: Core, GitHub, Storage, Seguridad y Búsqueda", ()
       const firstSync = nextSyncPromise;
       releaseFlush();
       await firstSync;
+      // Esperar a que finalice refreshSyncPanel() y libere isPushing en finally
+      await new Promise((r) => setTimeout(r, 25));
       assert.equal(commitRequests, 1);
       assert.equal(activeProj.github.commitSha, "NEW_COMMIT_SHA");
 
@@ -1185,8 +1187,10 @@ describe("Ronda 2 — Parte 2: AI y Preview", () => {
     assert.ok(sqlHtml.includes("EXPORT_MAX_ROWS = 10000"));
     assert.ok(sqlHtml.includes("getExportDataset"));
 
-    const cpp = "std::scanf(\"%d\", &x);";
-    assert.equal(injectInteractiveInputGuard(cpp, "main.cpp", false), cpp);
+    const cpp = 'std::scanf("%d", &x);';
+    const guardedCpp = injectInteractiveInputGuard(cpp, "main.cpp", false);
+    assert.ok(guardedCpp.includes("__studio_scanf"), "C++ también debe proteger std::scanf");
+    assert.equal(guardedCpp.includes("std::__studio_scanf"), false, "no debe corromper calificador std::");
 
     const diags = parseGccErrors(
       "src/app.ts(12,5): error TS2322: Type 'string' is not assignable\nProgram.cs(8,3): error CS0103: Name does not exist"
@@ -1459,7 +1463,7 @@ describe("Ronda 2 — Parte 3: Editor, UI, CSS, A11y y PWA", () => {
     assert.ok(/role="tabpanel"[^>]*aria-labelledby="settings-tab-appearance"/i.test(html));
 
     const sw = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-    assert.ok(sw.includes('SHELL_CACHE = "studio-ide-shell-v53"'));
+    assert.ok(sw.includes('SHELL_CACHE = "studio-ide-shell-v54"'));
     assert.ok(sw.includes('RUNTIME_CACHE = "studio-ide-runtime-v2"'));
     assert.ok(sw.includes('response.type !== "opaque"'));
     assert.ok(sw.includes("ignoreSearch: true"));

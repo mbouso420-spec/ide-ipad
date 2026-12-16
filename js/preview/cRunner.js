@@ -211,89 +211,409 @@ export const WAIT_INPUT_MARKER = "\x1e__STUDIO_WAIT_INPUT__";
  * @param {boolean} [isC=true]
  * @returns {string}
  */
+const C_GUARDED_INPUT_FNS = new Set([
+  "scanf",
+  "getchar",
+  "fgets",
+  "getc",
+  "fgetc",
+  "fscanf",
+  "gets"
+]);
+
+/**
+ * Reescribe llamadas a funciones de entrada C/C++ (y `std::cin` / `getline`) a nivel léxico
+ * sin usar `#define`, evitando corromper campos de `struct` (ej. `r.getchar`), literales o comentarios.
+ */
+function rewriteCInteractiveInputTokens(src, isC) {
+  const len = src.length;
+  const out = [];
+  const usedFns = new Set();
+  let usesCin = false;
+  let usesCppGetline = false;
+  let i = 0;
+  let lineStart = true;
+  let lastSig = "";
+  let prevSig = "";
+
+  const skipWsAndComments = (pos) => {
+    let k = pos;
+    while (k < len) {
+      const ch = src[k];
+      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+        k += 1;
+        continue;
+      }
+      if (ch === "/" && src[k + 1] === "/") {
+        const nl = src.indexOf("\n", k + 2);
+        k = nl === -1 ? len : nl + 1;
+        continue;
+      }
+      if (ch === "/" && src[k + 1] === "*") {
+        const ec = src.indexOf("*/", k + 2);
+        k = ec === -1 ? len : ec + 2;
+        continue;
+      }
+      break;
+    }
+    return k;
+  };
+
+  while (i < len) {
+    const ch = src[i];
+
+    // Preservar directivas de preprocesador (#include, #define, etc.)
+    if (lineStart && (ch === " " || ch === "\t")) {
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+    if (lineStart && ch === "#") {
+      const start = i;
+      while (i < len) {
+        if (src[i] === "\\" && (src[i + 1] === "\n" || (src[i + 1] === "\r" && src[i + 2] === "\n"))) {
+          i += src[i + 1] === "\r" ? 3 : 2;
+          continue;
+        }
+        if (src[i] === "\n") {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      out.push(src.slice(start, i));
+      lineStart = true;
+      continue;
+    }
+
+    if (ch === "\n") {
+      out.push(ch);
+      i += 1;
+      lineStart = true;
+      continue;
+    }
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
+    // Comentarios // y /* ... */
+    if (ch === "/" && src[i + 1] === "/") {
+      const nl = src.indexOf("\n", i + 2);
+      const end = nl === -1 ? len : nl;
+      out.push(src.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      const ec = src.indexOf("*/", i + 2);
+      const end = ec === -1 ? len : ec + 2;
+      out.push(src.slice(i, end));
+      i = end;
+      continue;
+    }
+
+    // Literales de cadena y carácter
+    if (ch === '"' || ch === "'") {
+      const start = i;
+      i += 1;
+      while (i < len) {
+        if (src[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === ch) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      out.push(src.slice(start, i));
+      prevSig = lastSig;
+      lastSig = ch;
+      lineStart = false;
+      continue;
+    }
+
+    // Identificadores y llamadas calificadas con `std::`
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i;
+      i += 1;
+      while (i < len && /[A-Za-z0-9_]/.test(src[i])) i += 1;
+      const ident = src.slice(start, i);
+      lineStart = false;
+
+      const isMemberAccess = lastSig === "." || lastSig === "->" || (lastSig === "::" && prevSig !== "std");
+
+      // En C++, manejar `std::scanf(`, `std::getchar(`, `std::cin >>`, `std::getline(`
+      if (!isC && ident === "std" && !isMemberAccess) {
+        const afterStd = skipWsAndComments(i);
+        if (src[afterStd] === ":" && src[afterStd + 1] === ":") {
+          const memberStart = skipWsAndComments(afterStd + 2);
+          if (memberStart < len && /[A-Za-z_]/.test(src[memberStart])) {
+            let memberEnd = memberStart + 1;
+            while (memberEnd < len && /[A-Za-z0-9_]/.test(src[memberEnd])) memberEnd += 1;
+            const memberName = src.slice(memberStart, memberEnd);
+            const afterMember = skipWsAndComments(memberEnd);
+            if (C_GUARDED_INPUT_FNS.has(memberName) && src[afterMember] === "(") {
+              usedFns.add(memberName);
+              out.push(`__studio_${memberName}`);
+              prevSig = "::";
+              lastSig = memberName;
+              i = memberEnd;
+              continue;
+            }
+            if (memberName === "getline" && src[afterMember] === "(") {
+              usesCppGetline = true;
+              out.push("__studio_cpp_getline");
+              prevSig = "::";
+              lastSig = "getline";
+              i = memberEnd;
+              continue;
+            }
+            if (
+              memberName === "cin" &&
+              ((src[afterMember] === ">" && src[afterMember + 1] === ">") || src[afterMember] === ".")
+            ) {
+              usesCin = true;
+              out.push("(__studio_check_cin_eof(), std::cin)");
+              prevSig = "::";
+              lastSig = "cin";
+              i = memberEnd;
+              continue;
+            }
+          }
+        }
+      }
+
+      if (!isMemberAccess) {
+        const afterIdent = skipWsAndComments(i);
+        const isFnPtrDecl = lastSig === "*" && prevSig === "(";
+        const isStructFieldOrDef =
+          lastSig === "int" ||
+          lastSig === "char" ||
+          lastSig === "void" ||
+          lastSig === "auto" ||
+          lastSig === "ssize_t" ||
+          lastSig === "size_t" ||
+          lastSig === "inline" ||
+          lastSig === "static";
+        if (C_GUARDED_INPUT_FNS.has(ident) && src[afterIdent] === "(" && !isFnPtrDecl && !isStructFieldOrDef) {
+          usedFns.add(ident);
+          out.push(`__studio_${ident}`);
+          prevSig = lastSig;
+          lastSig = ident;
+          continue;
+        }
+        if (ident === "getline" && src[afterIdent] === "(" && !isFnPtrDecl && !isStructFieldOrDef) {
+          if (isC) {
+            usedFns.add("getline");
+            out.push("__studio_getline");
+          } else {
+            usesCppGetline = true;
+            out.push("__studio_cpp_getline");
+          }
+          prevSig = lastSig;
+          lastSig = ident;
+          continue;
+        }
+        if (
+          !isC &&
+          ident === "cin" &&
+          ((src[afterIdent] === ">" && src[afterIdent + 1] === ">") || src[afterIdent] === ".")
+        ) {
+          usesCin = true;
+          out.push("(__studio_check_cin_eof(), std::cin)");
+          prevSig = lastSig;
+          lastSig = ident;
+          continue;
+        }
+      }
+
+      out.push(ident);
+      prevSig = lastSig;
+      lastSig = ident;
+      continue;
+    }
+
+    // Operadores de 2 caracteres relevantes (::, ->, >>)
+    if (
+      (ch === ":" && src[i + 1] === ":") ||
+      (ch === "-" && src[i + 1] === ">") ||
+      (ch === ">" && src[i + 1] === ">")
+    ) {
+      const op = src.slice(i, i + 2);
+      out.push(op);
+      prevSig = lastSig;
+      lastSig = op;
+      i += 2;
+      lineStart = false;
+      continue;
+    }
+
+    out.push(ch);
+    prevSig = lastSig;
+    lastSig = ch;
+    i += 1;
+    lineStart = false;
+  }
+
+  return {
+    code: out.join(""),
+    usedFns,
+    usesCin,
+    usesCppGetline
+  };
+}
+
 export function injectInteractiveInputGuard(code, filePath = "main.c", isC = true) {
   const src = String(code || "");
-  if (!isC) {
-    return src;
-  }
-  const hasScanf = /(?:^|[^.\w>])\bscanf\s*\(/.test(src);
-  const hasGetchar = /(?:^|[^.\w>])\bgetchar\s*\(/.test(src);
-  const hasFgets = /(?:^|[^.\w>])\bfgets\s*\(/.test(src);
+  const rewritten = rewriteCInteractiveInputTokens(src, isC);
+  const { usedFns, usesCin, usesCppGetline } = rewritten;
 
-  if (!hasScanf && !hasGetchar && !hasFgets) {
+  if (usedFns.size === 0 && !usesCin && !usesCppGetline) {
     return src;
   }
 
-  const safeFile = String(filePath || "main.c")
+  const safeFile = String(filePath || (isC ? "main.c" : "main.cpp"))
     .replace(CONTROL_CHARS_GLOBAL_RE, "")
     .replace(/\\/g, "/")
     .replace(/"/g, "");
   const lines = [
-    '#pragma GCC diagnostic push',
+    "#pragma GCC diagnostic push",
     '#pragma GCC diagnostic ignored "-Wunused-function"',
     '#pragma GCC diagnostic ignored "-Wunused-macros"',
-    '#include <stdio.h>',
-    '#include <stdlib.h>'
+    isC ? "#include <stdio.h>" : "#include <cstdio>",
+    isC ? "#include <stdlib.h>" : "#include <cstdlib>",
+    'static inline void __attribute__((unused)) __studio_wait_for_input(void) {',
+    "  fflush(stdout);",
+    '  fputs("\\x1e__STUDIO_WAIT_INPUT__", stdout);',
+    "  fflush(stdout);",
+    "  _Exit(0);",
+    "}"
   ];
 
-  if (hasScanf) {
+  if (usedFns.has("scanf") || usedFns.has("fscanf")) {
+    lines.push(isC ? "#include <stdarg.h>" : "#include <cstdarg>");
+  }
+
+  if (usedFns.has("scanf")) {
     lines.push(
-      '#include <stdarg.h>',
-      'static inline int __attribute__((unused)) __studio_scanf(const char *fmt, ...) {',
-      '  va_list args;',
-      '  va_start(args, fmt);',
-      '  int r = vscanf(fmt, args);',
-      '  va_end(args);',
-      '  if (r == EOF) {',
-      '    fflush(stdout);',
-      '    fputs("\\x1e__STUDIO_WAIT_INPUT__", stdout);',
-      '    fflush(stdout);',
-      '    _Exit(0);',
-      '  }',
-      '  return r;',
-      '}',
-      '#define scanf __studio_scanf'
+      "static inline int __attribute__((unused)) __studio_scanf(const char *fmt, ...) {",
+      "  va_list args;",
+      "  va_start(args, fmt);",
+      "  int r = vscanf(fmt, args);",
+      "  va_end(args);",
+      "  if (r == EOF) __studio_wait_for_input();",
+      "  return r;",
+      "}"
     );
   }
 
-  if (hasGetchar) {
+  if (usedFns.has("fscanf")) {
     lines.push(
-      'static inline int __attribute__((unused)) __studio_getchar(void) {',
-      '  int r = getchar();',
-      '  if (r == EOF) {',
-      '    fflush(stdout);',
-      '    fputs("\\x1e__STUDIO_WAIT_INPUT__", stdout);',
-      '    fflush(stdout);',
-      '    _Exit(0);',
-      '  }',
-      '  return r;',
-      '}',
-      '#define getchar __studio_getchar'
+      "static inline int __attribute__((unused)) __studio_fscanf(FILE *stream, const char *fmt, ...) {",
+      "  va_list args;",
+      "  va_start(args, fmt);",
+      "  int r = vfscanf(stream, fmt, args);",
+      "  va_end(args);",
+      "  if (r == EOF && stream == stdin) __studio_wait_for_input();",
+      "  return r;",
+      "}"
     );
   }
 
-  if (hasFgets) {
+  if (usedFns.has("getchar")) {
     lines.push(
-      'static inline char* __attribute__((unused)) __studio_fgets(char *s, int n, FILE *stream) {',
-      '  char *r = fgets(s, n, stream);',
-      '  if (!r && stream == stdin) {',
-      '    fflush(stdout);',
-      '    fputs("\\x1e__STUDIO_WAIT_INPUT__", stdout);',
-      '    fflush(stdout);',
-      '    _Exit(0);',
-      '  }',
-      '  return r;',
-      '}',
-      '#define fgets __studio_fgets'
+      "static inline int __attribute__((unused)) __studio_getchar(void) {",
+      "  int r = getchar();",
+      "  if (r == EOF) __studio_wait_for_input();",
+      "  return r;",
+      "}"
     );
   }
 
-  lines.push(
-    '#pragma GCC diagnostic pop',
-    `#line 1 "${safeFile}"`
-  );
+  if (usedFns.has("getc")) {
+    lines.push(
+      "static inline int __attribute__((unused)) __studio_getc(FILE *stream) {",
+      "  int r = getc(stream);",
+      "  if (r == EOF && stream == stdin) __studio_wait_for_input();",
+      "  return r;",
+      "}"
+    );
+  }
 
-  return `${lines.join("\n")}\n${src}`;
+  if (usedFns.has("fgetc")) {
+    lines.push(
+      "static inline int __attribute__((unused)) __studio_fgetc(FILE *stream) {",
+      "  int r = fgetc(stream);",
+      "  if (r == EOF && stream == stdin) __studio_wait_for_input();",
+      "  return r;",
+      "}"
+    );
+  }
+
+  if (usedFns.has("fgets")) {
+    lines.push(
+      "static inline char* __attribute__((unused)) __studio_fgets(char *s, int n, FILE *stream) {",
+      "  char *r = fgets(s, n, stream);",
+      "  if (!r && stream == stdin) __studio_wait_for_input();",
+      "  return r;",
+      "}"
+    );
+  }
+
+  if (usedFns.has("gets")) {
+    lines.push(
+      "static inline char* __attribute__((unused)) __studio_gets(char *s) {",
+      "  char *r = fgets(s, 4096, stdin);",
+      "  if (!r) __studio_wait_for_input();",
+      "  size_t k = 0; while (s[k] && s[k] != '\\n') k++; if (s[k] == '\\n') s[k] = '\\0';",
+      "  return r;",
+      "}"
+    );
+  }
+
+  if (usedFns.has("getline") && isC) {
+    lines.push(
+      "static inline ssize_t __attribute__((unused)) __studio_getline(char **lineptr, size_t *n, FILE *stream) {",
+      "  ssize_t r = getline(lineptr, n, stream);",
+      "  if (r == -1 && stream == stdin && feof(stdin)) __studio_wait_for_input();",
+      "  return r;",
+      "}"
+    );
+  }
+
+  if (!isC && (usesCin || usesCppGetline)) {
+    lines.push(
+      "#include <iostream>",
+      "#include <string>",
+      "static inline void __attribute__((unused)) __studio_check_cin_eof(void) {",
+      "  std::cout.flush();",
+      "  if (std::cin.peek() == std::char_traits<char>::eof()) __studio_wait_for_input();",
+      "}"
+    );
+  }
+
+  if (!isC && usesCppGetline) {
+    lines.push(
+      "template <typename TStream, typename TStr>",
+      "static inline TStream& __studio_cpp_getline(TStream& is, TStr& str) {",
+      "  if (static_cast<const void*>(&is) == static_cast<const void*>(&std::cin)) __studio_check_cin_eof();",
+      "  return std::getline(is, str);",
+      "}",
+      "template <typename TStream, typename TStr, typename TDelim>",
+      "static inline TStream& __studio_cpp_getline(TStream& is, TStr& str, TDelim delim) {",
+      "  if (static_cast<const void*>(&is) == static_cast<const void*>(&std::cin)) __studio_check_cin_eof();",
+      "  return std::getline(is, str, delim);",
+      "}"
+    );
+  }
+
+  lines.push("#pragma GCC diagnostic pop", `#line 1 "${safeFile}"`);
+
+  return `${lines.join("\n")}\n${rewritten.code}`;
 }
 
 /**
@@ -1472,7 +1792,14 @@ export function mountCRunnerView(containerEl, {
   btnCompile.className = "btn btn-primary btn-sm btn-c-compile";
   btnCompile.innerHTML = '<span data-icon="play"></span><span>Compilar y Ejecutar</span> <span class="c-key-hint" style="opacity:0.75;font-size:11px;">(Ctrl+Enter)</span>';
 
-  headerActions.appendChild(btnCompile);
+  const btnStop = document.createElement("button");
+  btnStop.type = "button";
+  btnStop.className = "btn btn-subtle btn-sm btn-c-stop";
+  btnStop.title = "Detener la compilación o ejecución actual";
+  btnStop.textContent = "Detener";
+  btnStop.hidden = true;
+
+  headerActions.append(btnStop, btnCompile);
   header.append(meta, headerActions);
 
   // 2. Modo avanzado: Tarjeta stdin colapsable para lote
@@ -1683,8 +2010,11 @@ export function mountCRunnerView(containerEl, {
     }
 
     isCompiling = true;
+    stoppedByUser = false;
     activeRequestController = typeof AbortController !== "undefined" ? new AbortController() : null;
     btnCompile.disabled = true;
+    btnStop.hidden = false;
+    btnStop.disabled = false;
     btnSendStdin.disabled = true;
     btnSendStep.disabled = true;
     termInput.disabled = true;
@@ -1713,6 +2043,17 @@ export function mountCRunnerView(containerEl, {
         activeFile.shortName || activeFile.path,
         isC
       );
+      if (Array.isArray(payload.codes)) {
+        for (const comp of payload.codes) {
+          if (!comp || typeof comp.code !== "string") continue;
+          const compExt = getFileExtension(comp.file || "");
+          if (C_EXTENSIONS.has(compExt) && compExt === "c") {
+            comp.code = injectInteractiveInputGuard(comp.code, comp.file, true);
+          } else if (CPP_EXTENSIONS.has(compExt) && (compExt === "cpp" || compExt === "cxx" || compExt === "cc")) {
+            comp.code = injectInteractiveInputGuard(comp.code, comp.file, false);
+          }
+        }
+      }
     }
 
     let cachedWasmPayload = null;
@@ -1725,6 +2066,17 @@ export function mountCRunnerView(containerEl, {
           stdin: effectiveStdin
         });
         cachedWasmPayload.files[cachedWasmPayload.mainFileName] = String(payload.code || "");
+        if (!batchValue && cachedWasmPayload.files && typeof cachedWasmPayload.files === "object") {
+          for (const [fname, fsrc] of Object.entries(cachedWasmPayload.files)) {
+            if (fname === cachedWasmPayload.mainFileName || typeof fsrc !== "string") continue;
+            const fext = getFileExtension(fname);
+            if (fext === "c") {
+              cachedWasmPayload.files[fname] = injectInteractiveInputGuard(fsrc, fname, true);
+            } else if (fext === "cpp" || fext === "cxx" || fext === "cc") {
+              cachedWasmPayload.files[fname] = injectInteractiveInputGuard(fsrc, fname, false);
+            }
+          }
+        }
       }
       return cachedWasmPayload;
     };
@@ -2050,6 +2402,15 @@ export function mountCRunnerView(containerEl, {
       if (pendingResetAfterAbort && err?.name === "AbortError") {
         return;
       }
+      if (stoppedByUser && err?.name === "AbortError") {
+        termStatus.className = "c-term-status is-idle";
+        termStatus.textContent = "Detenido por el usuario";
+        const stopDiv = document.createElement("div");
+        stopDiv.className = "c-term-hint";
+        stopDiv.textContent = "Ejecución detenida manualmente.";
+        appendTermNode(stopDiv);
+        return;
+      }
       termStatus.className = "c-term-status is-err";
       termStatus.textContent = "Error de red / API";
       const errDiv = document.createElement("div");
@@ -2061,6 +2422,8 @@ export function mountCRunnerView(containerEl, {
       activeRequestController = null;
       isCompiling = false;
       btnCompile.disabled = false;
+      btnStop.hidden = true;
+      btnStop.disabled = true;
       btnSendStdin.disabled = false;
       btnSendStep.disabled = false;
       termInput.disabled = false;
@@ -2072,6 +2435,16 @@ export function mountCRunnerView(containerEl, {
   }
 
   let pendingResetAfterAbort = false;
+  let stoppedByUser = false;
+
+  btnStop.addEventListener("click", () => {
+    if (!isCompiling) return;
+    stoppedByUser = true;
+    pendingResetAfterAbort = false;
+    btnStop.disabled = true;
+    try { activeRequestController?.abort(); } catch (_) {}
+    terminateWasmWorkerRef(wasmWorkerRef);
+  }, listenerOpts);
 
   function triggerFreshRun(resetTerminal = false) {
     if (isCompiling) {

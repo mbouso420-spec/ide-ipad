@@ -363,7 +363,7 @@ export function createExplorerActions({
         if (f.isBinary && (f.base64 || f.content)) {
           return {
             path: f.path,
-            content: base64ToUint8Array(f.base64 || f.content)
+            content: base64ToUint8Array(f.base64 || f.content, { strict: true })
           };
         }
         return {

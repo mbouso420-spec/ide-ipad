@@ -206,8 +206,10 @@ export function createProjectLifecycle({
     const filesOnly = getFilesOnly();
     const validPaths = new Set(filesOnly.map((f) => f.id));
     const fallbackTabs = readSessionTabsFallback(nextProj.id);
-    const idbOpenTabs = (nextProj.openTabIds || []).filter((id) => validPaths.has(id));
-    const fallbackOpenTabs = (fallbackTabs?.openTabIds || []).filter((id) => validPaths.has(id));
+    const rawOpenTabIds = Array.isArray(nextProj.openTabIds) ? nextProj.openTabIds : [];
+    const idbOpenTabs = rawOpenTabIds.filter((id) => typeof id === "string" && validPaths.has(id));
+    const rawFallbackTabs = Array.isArray(fallbackTabs?.openTabIds) ? fallbackTabs.openTabIds : [];
+    const fallbackOpenTabs = rawFallbackTabs.filter((id) => typeof id === "string" && validPaths.has(id));
     let nextOpenTabs = idbOpenTabs.length > 0 ? idbOpenTabs : fallbackOpenTabs;
     const shouldAutoOpenFirst =
       nextOpenTabs.length === 0 &&
@@ -242,7 +244,7 @@ export function createProjectLifecycle({
     setActiveFileId(nextActiveId);
 
     explorer.renderProjects(nextProjects, nextProj.id);
-    chat.setConversation(nextProj.chatHistory || [], nextProj.id);
+    chat.setConversation(Array.isArray(nextProj.chatHistory) ? nextProj.chatHistory : [], nextProj.id);
     renderWorkspaceView();
     await github.refreshTopbarBadge();
   }
@@ -255,7 +257,9 @@ export function createProjectLifecycle({
       setFilesOnly([]);
       return;
     }
-    const rawEntries = await getProjectEntries(targetProjectId);
+    const rawEntries = (await getProjectEntries(targetProjectId)).filter(
+      (e) => e && typeof e.path === "string" && e.path.length > 0
+    );
     if (seq !== reloadEntriesSeq || getActiveProject()?.id !== targetProjectId) {
       return;
     }

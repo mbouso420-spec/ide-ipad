@@ -108,7 +108,9 @@ export function initBroadcastSync({
 
       if (safeEventPath === getActiveFileId()) {
         editor.dropFileState(safeEventPath);
-        if (isBinaryFile(updated)) {
+        if (updated.contentLoaded === false && typeof openOrFocusFile === "function") {
+          await openOrFocusFile(safeEventPath);
+        } else if (isBinaryFile(updated)) {
           if (editorMountEl) editorMountEl.hidden = true;
           binaryPreview.render(updated);
           statusBar.setEditorToolbarDisabled(false, true);

@@ -14,6 +14,10 @@ import {
 } from "../workspace/pwaBootstrap.js";
 import { AUTOSAVE_STORAGE_KEY } from "../workspace/autosaveManager.js";
 import {
+  getStrictOfflinePreviewMode,
+  setStrictOfflinePreviewMode
+} from "../preview/previewUtils.js";
+import {
   LEGACY_MIN_PASSPHRASE_LENGTH,
   MIN_PASSPHRASE_LENGTH,
   encryptKeysPayload,
@@ -26,7 +30,8 @@ import {
   assertNotLockedOut,
   formatSafeErrorMessage,
   recordAuthFailure,
-  recordAuthSuccess
+  recordAuthSuccess,
+  withAuthLockoutGuard
 } from "../security/credentialGuard.js";
 import {
   AI_PROVIDERS,
@@ -50,7 +55,7 @@ import {
   fetchLiveFreeModels
 } from "../ai/providers.js";
 
-export const APP_VERSION = "1.6.0";
+export const APP_VERSION = "1.6.1";
 const SW_SHELL_CACHE_PREFIX = "studio-ide-shell-";
 const MAX_VAULT_FILE_BYTES = 1024 * 1024;
 const QUOTA_TICK_INTERVAL_MS = 1000;
@@ -338,6 +343,7 @@ export function initSettingsModal({
   const chkHardwareKeyboard = document.getElementById("setting-hardware-keyboard");
   const selectKeyStorage = document.getElementById("setting-key-storage");
   const selectAutosave = document.getElementById("setting-autosave-delay");
+  const chkStrictOfflinePreview = document.getElementById("settings-strict-offline-preview");
   const modelsListEl = document.getElementById("settings-active-models-list");
   const simToggleBtn = document.getElementById("btn-models-sim-toggle");
   const simBarEl = document.getElementById("models-sim-bar");
@@ -1157,6 +1163,10 @@ export function initSettingsModal({
       selectAutosave.value = readStoredValue(AUTOSAVE_STORAGE_KEY, "240") || "240";
     }
 
+    if (chkStrictOfflinePreview) {
+      chkStrictOfflinePreview.checked = getStrictOfflinePreviewMode();
+    }
+
     refreshTokensMeter();
   }
 
@@ -1310,6 +1320,7 @@ export function initSettingsModal({
   }, listenOpts);
 
   dialog?.addEventListener("close", () => {
+    if (dialog.open) return;
     resetSessionUiState();
     keyboardRouter.popModal("settings-dialog");
   }, listenOpts);
@@ -1400,11 +1411,11 @@ export function initSettingsModal({
         : "Modo almacenamiento local activo: credenciales sincronizadas localmente entre pestañas (usá Exportar bóveda AES-GCM para respaldo cifrado).";
   }
 
-  selectKeyStorage?.addEventListener("change", (e) => {
+  selectKeyStorage?.addEventListener("change", async (e) => {
     const mode = e.target.value;
     if (mode === "session" || mode === "local") {
-      setKeyStorageMode(mode);
-      syncCredentialsBackup();
+      await setKeyStorageMode(mode);
+      await syncCredentialsBackup();
       broadcastWorkspaceChange({ type: "KEY_STORAGE_MODE_CHANGED", mode });
       if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
         window.dispatchEvent(new CustomEvent(CREDENTIALS_UPDATED_EVENT));
@@ -1417,6 +1428,14 @@ export function initSettingsModal({
   selectAutosave?.addEventListener("change", (e) => {
     const val = (e?.target ? e.target.value : selectAutosave?.value) || "240";
     saveStoredValue(AUTOSAVE_STORAGE_KEY, val);
+  }, listenOpts);
+
+  chkStrictOfflinePreview?.addEventListener("change", () => {
+    const strictOffline = setStrictOfflinePreviewMode(Boolean(chkStrictOfflinePreview.checked));
+    chkStrictOfflinePreview.checked = strictOffline;
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent("studio:preview-settings-changed", { detail: { strictOffline } }));
+    }
   }, listenOpts);
 
   function syncPwaUpdateControls({ forceMessage = false } = {}) {
@@ -1541,24 +1560,24 @@ export function initSettingsModal({
     }
     assertNotLockedOut(VAULT_LOCKOUT_SCOPE);
 
-    let payloadJson = rawText;
-    let legacyNoAad = false;
-    if (isEncryptedKeyVault(rawText)) {
-      try {
-        const res = await decryptKeysPayload(rawText, passphrase, { withMetadata: true });
-        payloadJson = typeof res === "string" ? res : res.plainJson;
-        legacyNoAad = Boolean(typeof res === "object" && res?.legacyNoAad);
-        recordAuthSuccess(VAULT_LOCKOUT_SCOPE);
-      } catch (err) {
-        const failure = recordAuthFailure(VAULT_LOCKOUT_SCOPE);
-        if (failure.locked) {
-          throw new AuthLockoutError(VAULT_LOCKOUT_SCOPE, failure.remainingMs, failure.failedAttempts);
+    const { payloadJson, legacyNoAad } = await withAuthLockoutGuard(VAULT_LOCKOUT_SCOPE, async () => {
+      if (isEncryptedKeyVault(rawText)) {
+        try {
+          const res = await decryptKeysPayload(rawText, passphrase, { withMetadata: true });
+          const plain = typeof res === "string" ? res : res.plainJson;
+          const legacy = Boolean(typeof res === "object" && res?.legacyNoAad);
+          recordAuthSuccess(VAULT_LOCKOUT_SCOPE);
+          return { payloadJson: plain, legacyNoAad: legacy };
+        } catch (err) {
+          const failure = recordAuthFailure(VAULT_LOCKOUT_SCOPE);
+          if (failure.locked) {
+            throw new AuthLockoutError(VAULT_LOCKOUT_SCOPE, failure.remainingMs, failure.failedAttempts);
+          }
+          throw err;
         }
-        throw err;
       }
-    } else {
       throw new Error("Solo se admite importar archivos cifrados de bóveda Studio IDE (.vault.json).");
-    }
+    });
     const count = importKeysBundle(payloadJson);
     syncCredentialsBackup();
     refreshTokensMeter();

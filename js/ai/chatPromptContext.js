@@ -7,10 +7,17 @@
 import { icon } from "../ui/icons.js";
 import { escapeHtml } from "../utils/dom.js";
 import {
+  AI_PROVIDERS,
+  getApiKey,
   getAiContextBudget,
   getAiThinkingSpeed,
   getModelContextWindow
 } from "./providers.js";
+import {
+  collectActiveKnownSecrets,
+  redactSensitiveTokens
+} from "../security/credentialGuard.js";
+import { isSensitivePreviewAssetPath } from "../preview/html/assetResolver.js";
 import { estimateTokens, truncateCodeContent } from "./markdownRenderer.js";
 import { MAX_AI_ATTACHMENTS, createMentionPopover } from "./mentionPopover.js";
 import {
@@ -446,8 +453,18 @@ export function createChatPromptContext({
       parts.push(projectSummary);
     }
 
+    const activeSecretsSet = new Set(collectActiveKnownSecrets());
+    for (const providerId of Object.keys(AI_PROVIDERS)) {
+      const k = getApiKey(providerId);
+      if (typeof k === "string" && k.trim().length >= 8) {
+        activeSecretsSet.add(k.trim());
+      }
+    }
+    const activeSecrets = Array.from(activeSecretsSet);
+    const scrubPromptCode = (raw) => redactSensitiveTokens(String(raw ?? ""), activeSecrets);
+
     if (snapshot?.activeFile) {
-      const safeActiveContent = truncateCodeContent(snapshot.activeFile.content, budget);
+      const safeActiveContent = truncateCodeContent(scrubPromptCode(snapshot.activeFile.content), budget);
       const cursorLine = snapshot.selection?.cursorLine || 1;
       const activeFence = getSafeBacktickFence(safeActiveContent);
       const activeLang = sanitizePromptLabel(snapshot.activeFile.lang);
@@ -460,7 +477,7 @@ export function createChatPromptContext({
     }
 
     if (snapshot?.selection && snapshot.selection.text) {
-      const safeSelection = truncateCodeContent(snapshot.selection.text, 10000);
+      const safeSelection = truncateCodeContent(scrubPromptCode(snapshot.selection.text), 10000);
       const selFence = getSafeBacktickFence(safeSelection);
       parts.push(
         `\n--- FRAGMENTO SELECCIONADO POR EL USUARIO (${snapshot.selection.lineCount} líneas) ---\n${selFence}\n${safeSelection}\n${selFence}`
@@ -468,7 +485,7 @@ export function createChatPromptContext({
     }
 
     for (const { file: extra, source } of attachedFiles) {
-      const safeExtraContent = truncateCodeContent(extra.content, 6000);
+      const safeExtraContent = truncateCodeContent(scrubPromptCode(extra.content), 6000);
       const extraFence = getSafeBacktickFence(safeExtraContent);
       const extraLang = sanitizePromptLabel(extra.lang);
       const extraName = sanitizePromptLabel(extra.path || extra.name);
@@ -483,12 +500,14 @@ export function createChatPromptContext({
       let remainingRelatedBudget = Math.max(2000, Math.min(6000, Math.floor(budget * 0.5)));
       for (const { file: rel, relation } of analysis.relatedTextFiles) {
         if (remainingRelatedBudget < 200) break;
+        const relPathRaw = String(rel.path || rel.name || "");
+        if (isSensitivePreviewAssetPath(relPathRaw)) continue;
         const sliceLimit = Math.min(perFileMax, remainingRelatedBudget);
-        const safeRelContent = truncateCodeContent(rel.content, sliceLimit);
+        const safeRelContent = truncateCodeContent(scrubPromptCode(rel.content), sliceLimit);
         remainingRelatedBudget -= safeRelContent.length;
         const relFence = getSafeBacktickFence(safeRelContent);
         const relLang = sanitizePromptLabel(rel.lang);
-        const relName = sanitizePromptLabel(rel.path || rel.name);
+        const relName = sanitizePromptLabel(relPathRaw);
         const relLabel = sanitizePromptLabel(relation);
         parts.push(
           `\n--- ARCHIVO RELACIONADO (${relLabel}): ${relName} (${relLang}) ---\n${relFence}${relLang}\n${safeRelContent}\n${relFence}`

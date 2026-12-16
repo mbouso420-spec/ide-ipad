@@ -25,7 +25,8 @@ import {
   getParentFolder,
   resolveRelativePath,
   escapeAttr,
-  decodeHtmlEntities
+  decodeHtmlEntities,
+  scanHtmlCommentEnd
 } from "./previewUtils.js";
 import {
   buildExactModuleMap,
@@ -170,7 +171,7 @@ function scanScriptOpenTagEnd(src, fromIdx) {
 function scanScriptCloseTag(src, bodyStart, isJsLike) {
   if (!isJsLike) {
     const rest = src.slice(bodyStart);
-    const m = /<\/script(?:\s[^>]*)?>/i.exec(rest);
+    const m = /<\/script(?:[\s/][^>]*)?>/i.exec(rest);
     if (!m) return null;
     return { bodyEnd: bodyStart + m.index, tagEnd: bodyStart + m.index + m[0].length };
   }
@@ -247,7 +248,7 @@ function scanScriptCloseTag(src, bodyStart, isJsLike) {
 
     const ch = src[p];
     if (ch === "<" && src[p + 1] === "/" && tplDepthStack.length === 0) {
-      const closeMatch = /^<\/script(?:\s[^>]*)?>/i.exec(src.slice(p, Math.min(src.length, p + 256)));
+      const closeMatch = /^<\/script(?:[\s/][^>]*)?>/i.exec(src.slice(p, Math.min(src.length, p + 256)));
       if (closeMatch) {
         return { bodyEnd: p, tagEnd: p + closeMatch[0].length };
       }
@@ -334,19 +335,84 @@ function readHtmlAttr(attrs, attrName) {
 }
 
 function maskHtmlComments(html, seedPrefix) {
+  const input = String(html || "");
   const comments = [];
   const prefix = `${seedPrefix}CMT_`;
-  const masked = String(html || "").replace(/<!--[\s\S]*?-->/g, (comment) => {
-    const idx = comments.length;
-    comments.push(comment);
-    return `${prefix}${idx}__`;
-  });
-  return { maskedHtml: masked, comments, prefix };
+  const chunks = [];
+  let cursor = 0;
+  const len = input.length;
+
+  while (cursor < len) {
+    const lt = input.indexOf("<", cursor);
+    if (lt === -1) break;
+
+    if (input.startsWith("<!--", lt)) {
+      const endPos = scanHtmlCommentEnd(input, lt);
+      const idx = comments.length;
+      comments.push(input.slice(lt, endPos));
+      chunks.push(input.slice(cursor, lt), `${prefix}${idx}__`);
+      cursor = endPos;
+      continue;
+    }
+
+    const rawTagMatch = /^<(style|textarea|title|xmp|script)(?=[\s/>])/i.exec(input.slice(lt, lt + 12));
+    if (rawTagMatch) {
+      const tagName = rawTagMatch[1].toLowerCase();
+      const openEnd = scanScriptOpenTagEnd(input, lt + 1 + tagName.length);
+      if (openEnd === -1) {
+        chunks.push(input.slice(cursor, lt + 1));
+        cursor = lt + 1;
+        continue;
+      }
+      const closeRe = new RegExp(`<\\/${tagName}(?:[\\s/][^>]*)?>`, "i");
+      const closeMatch = closeRe.exec(input.slice(openEnd + 1));
+      const nextPos = closeMatch ? openEnd + 1 + closeMatch.index + closeMatch[0].length : len;
+      chunks.push(input.slice(cursor, nextPos));
+      cursor = nextPos;
+      continue;
+    }
+
+    if (/^<[a-zA-Z!/]/.test(input.slice(lt, lt + 2))) {
+      const tagEnd = scanScriptOpenTagEnd(input, lt + 1);
+      const nextPos = tagEnd === -1 ? lt + 1 : tagEnd + 1;
+      chunks.push(input.slice(cursor, nextPos));
+      cursor = nextPos;
+      continue;
+    }
+
+    chunks.push(input.slice(cursor, lt + 1));
+    cursor = lt + 1;
+  }
+
+  chunks.push(input.slice(cursor));
+  return { maskedHtml: chunks.join(""), comments, prefix };
 }
 
-function maskHtmlScripts(src) {
-  let prefix = "__STUDIO_SCRIPT_MASK_";
-  while (src.includes(prefix)) prefix += "X";
+function generateMaskPrefixSeed() {
+  try {
+    if (typeof globalThis.crypto !== "undefined" && typeof globalThis.crypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(12);
+      globalThis.crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+  } catch {
+    /* fallback sin WebCrypto */
+  }
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function maskHtmlScripts(src, extraContents = []) {
+  const collides = (candidate) => {
+    if (src.includes(candidate)) return true;
+    for (const extra of extraContents) {
+      if (typeof extra === "string" && extra.includes(candidate)) return true;
+    }
+    return false;
+  };
+  let prefix = `__STUDIO_SCRIPT_MASK_${generateMaskPrefixSeed()}_`;
+  while (collides(prefix)) {
+    prefix = `__STUDIO_SCRIPT_MASK_${generateMaskPrefixSeed()}_X_`;
+  }
 
   const entries = [];
   const chunks = [];
@@ -357,8 +423,7 @@ function maskHtmlScripts(src) {
     if (ltIdx === -1) break;
 
     if (src.startsWith("<!--", ltIdx)) {
-      const endComment = src.indexOf("-->", ltIdx + 4);
-      const nextPos = endComment === -1 ? src.length : endComment + 3;
+      const nextPos = scanHtmlCommentEnd(src, ltIdx);
       chunks.push(src.slice(cursor, nextPos));
       cursor = nextPos;
       continue;
@@ -469,7 +534,15 @@ function replaceTagAttrsQuoteAware(tagSource, targetAttrSet, transformFn) {
     const attrEnd = hasValue ? i : attrEndBeforeVal;
     if (hasValue && targetAttrSet.has(nameLower)) {
       const replacement = transformFn(nameLower, val, quote, rawName);
-      if (replacement !== null && replacement !== undefined) {
+      if (replacement === REMOVE_HTML_ATTR) {
+        let sliceStart = nameStart;
+        if (sliceStart > lastCopied && /\s/.test(tagSource[sliceStart - 1])) {
+          sliceStart -= 1;
+        }
+        chunks.push(tagSource.slice(lastCopied, sliceStart));
+        lastCopied = attrEnd;
+        changed = true;
+      } else if (replacement !== null && replacement !== undefined) {
         const outName = typeof replacement === "object" && replacement.name ? replacement.name : rawName;
         const outVal = typeof replacement === "object" ? replacement.value : replacement;
         const outQuote = typeof replacement === "object" && replacement.quote ? replacement.quote : (quote || '"');
@@ -530,33 +603,181 @@ function replaceHtmlOpenTags(src, tagNamesSet, replacer) {
   return out.join("");
 }
 
-function injectAfterHeadOpen(src, snippet) {
+const REMOVE_HTML_ATTR = Symbol("REMOVE_HTML_ATTR");
+
+function removeTagAttrQuoteAware(attrs, attrName) {
+  const fakeTag = `<script ${String(attrs || "")}>`;
+  const target = new Set([String(attrName || "").toLowerCase()]);
+  const cleanedTag = replaceTagAttrsQuoteAware(fakeTag, target, () => REMOVE_HTML_ATTR);
+  return cleanedTag.slice(7, -1).trim();
+}
+
+/**
+ * Inserta un fragmento HTML al inicio del `<head>` siguiendo las reglas HTML5
+ * `initial` -> `before html` -> `before head` (respetuoso con comillas en atributos,
+ * sin inyectar nunca dentro de atributos, `<template>`, `<style>` ni tras etiquetas que fuerzan `<body>`).
+ */
+function injectAfterHeadOpen(src, snippet, commentMaskPrefix = "") {
   const input = String(src || "");
   const len = input.length;
   let cursor = 0;
+  let insertPos = 0;
+  let seenHtml = false;
 
   while (cursor < len) {
-    const lt = input.indexOf("<", cursor);
-    if (lt === -1) break;
-    const sliceLower = input.slice(lt, lt + 9).toLowerCase();
-    if (/^<style(?=[\s/>])/.test(sliceLower)) {
-      const styleOpenEnd = scanScriptOpenTagEnd(input, lt + 6);
-      if (styleOpenEnd === -1) break;
-      const closeMatch = /<\/style(?:\s[^>]*)?>/i.exec(input.slice(styleOpenEnd + 1));
-      cursor = closeMatch ? styleOpenEnd + 1 + closeMatch.index + closeMatch[0].length : len;
+    // Saltar espacios en blanco
+    while (cursor < len && /\s/.test(input[cursor])) cursor += 1;
+    if (cursor >= len) break;
+
+    // Saltar placeholders de comentarios enmascarados
+    if (commentMaskPrefix && input.startsWith(commentMaskPrefix, cursor)) {
+      const endMask = input.indexOf("__", cursor + commentMaskPrefix.length);
+      if (endMask !== -1) {
+        cursor = endMask + 2;
+        continue;
+      }
+    }
+
+    if (input[cursor] !== "<") {
+      // Texto no blanco en estado `before head` fuerza `<body>` en HTML5: insertar antes del texto
+      break;
+    }
+
+    if (input.startsWith("<!--", cursor)) {
+      cursor = scanHtmlCommentEnd(input, cursor);
       continue;
     }
-    if (/^<head(?=[\s/>])/.test(sliceLower)) {
-      const headOpenEnd = scanScriptOpenTagEnd(input, lt + 5);
+
+    if (/^<!doctype(?=[\s>])/i.test(input.slice(cursor, cursor + 12))) {
+      const endDoc = scanScriptOpenTagEnd(input, cursor + 9);
+      if (endDoc === -1) break;
+      cursor = endDoc + 1;
+      if (!seenHtml) insertPos = cursor;
+      continue;
+    }
+
+    if (input.startsWith("<?", cursor)) {
+      // En HTML5 §13.2.5.41, `<?...` entra en bogus comment state y termina en el primer `>`
+      const endBogus = input.indexOf(">", cursor + 2);
+      cursor = endBogus === -1 ? len : endBogus + 1;
+      continue;
+    }
+
+    const headSlice = input.slice(cursor, cursor + 9).toLowerCase();
+    if (!seenHtml && /^<html(?=[\s/>])/.test(headSlice)) {
+      const htmlEnd = scanScriptOpenTagEnd(input, cursor + 5);
+      if (htmlEnd === -1) break;
+      seenHtml = true;
+      cursor = htmlEnd + 1;
+      insertPos = cursor;
+      continue;
+    }
+
+    if (/^<head(?=[\s/>])/.test(headSlice)) {
+      const headOpenEnd = scanScriptOpenTagEnd(input, cursor + 5);
       if (headOpenEnd !== -1) {
         return `${input.slice(0, headOpenEnd + 1)}\n${snippet}${input.slice(headOpenEnd + 1)}`;
       }
       break;
     }
+
+    // Elementos válidos en `<head>` que no fuerzan `<body>` ni `<template>`:
+    // saltar `<style>...</style>` y `<title>...</title>` completos sin coincidir con `<head>` en su contenido
+    const headRawMatch = /^<(style|title)(?=[\s/>])/i.exec(headSlice);
+    if (headRawMatch) {
+      const tagName = headRawMatch[1].toLowerCase();
+      const openEnd = scanScriptOpenTagEnd(input, cursor + 1 + tagName.length);
+      if (openEnd === -1) break;
+      const closeRe = new RegExp(`<\\/${tagName}(?:[\\s/][^>]*)?>`, "i");
+      const closeMatch = closeRe.exec(input.slice(openEnd + 1));
+      cursor = closeMatch ? openEnd + 1 + closeMatch.index + closeMatch[0].length : len;
+      continue;
+    }
+    if (/^<(?:meta|link)(?=[\s/>])/.test(headSlice)) {
+      const voidEnd = scanScriptOpenTagEnd(input, cursor + 5);
+      if (voidEnd === -1) break;
+      cursor = voidEnd + 1;
+      continue;
+    }
+
+    // Cualquier otra etiqueta (`<div title="<head>">`, `<p>`, `<template>`, `<script>`, `<body>`, etc.)
+    // cierra `before head`: inyectar en `insertPos` (tras `<html>` o `<!DOCTYPE>` o al inicio)
+    // para que HTML5 ubique `<meta http-equiv="Content-Security-Policy">` dentro del `<head>` real.
+    break;
+  }
+
+  if (insertPos > 0) {
+    return `${input.slice(0, insertPos)}\n${snippet}\n${input.slice(insertPos)}`;
+  }
+  return `${snippet}\n${input}`;
+}
+
+/**
+ * Localiza el índice del cierre `</body>` real (fuera de comentarios, atributos con comillas,
+ * bloques rawtext `<style>`/`<textarea>`/`<title>`/`<script>` y `<template>`).
+ */
+function findClosingBodyTagIndex(src) {
+  const input = String(src || "");
+  const len = input.length;
+  let cursor = 0;
+  let templateDepth = 0;
+
+  while (cursor < len) {
+    const lt = input.indexOf("<", cursor);
+    if (lt === -1) return -1;
+
+    if (input.startsWith("<!--", lt)) {
+      cursor = scanHtmlCommentEnd(input, lt);
+      continue;
+    }
+
+    const sliceLower = input.slice(lt, lt + 14).toLowerCase();
+    if (/^<\/body(?=[\s>])/.test(sliceLower)) {
+      const closeEnd = scanScriptOpenTagEnd(input, lt + 6);
+      if (closeEnd === -1) return -1;
+      if (templateDepth === 0) {
+        return lt;
+      }
+      cursor = closeEnd + 1;
+      continue;
+    }
+
+    if (/^<template(?=[\s/>])/.test(sliceLower)) {
+      const openEnd = scanScriptOpenTagEnd(input, lt + 9);
+      if (openEnd === -1) return -1;
+      if (input[openEnd - 1] !== "/") templateDepth += 1;
+      cursor = openEnd + 1;
+      continue;
+    }
+    if (/^<\/template(?=[\s>])/.test(sliceLower)) {
+      const closeEnd = scanScriptOpenTagEnd(input, lt + 10);
+      if (closeEnd === -1) return -1;
+      if (templateDepth > 0) templateDepth -= 1;
+      cursor = closeEnd + 1;
+      continue;
+    }
+
+    const rawTagMatch = /^<(style|textarea|title|xmp|script)(?=[\s/>])/i.exec(sliceLower);
+    if (rawTagMatch) {
+      const tagName = rawTagMatch[1].toLowerCase();
+      const openEnd = scanScriptOpenTagEnd(input, lt + 1 + tagName.length);
+      if (openEnd === -1) return -1;
+      const closeRe = new RegExp(`<\\/${tagName}(?:[\\s/][^>]*)?>`, "i");
+      const closeMatch = closeRe.exec(input.slice(openEnd + 1));
+      cursor = closeMatch ? openEnd + 1 + closeMatch.index + closeMatch[0].length : len;
+      continue;
+    }
+
+    if (/^<[a-zA-Z!/]/.test(input.slice(lt, lt + 2))) {
+      const tagEnd = scanScriptOpenTagEnd(input, lt + 1);
+      cursor = tagEnd === -1 ? lt + 1 : tagEnd + 1;
+      continue;
+    }
+
     cursor = lt + 1;
   }
 
-  return `${snippet}\n${input}`;
+  return -1;
 }
 
 /**
@@ -613,6 +834,9 @@ function stripDangerousMetaAndBaseTags(src) {
 const HTML_PREVIEW_CSP_META =
   '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\' \'wasm-unsafe-eval\' https: blob:; style-src \'unsafe-inline\' https: data: blob:; img-src data: blob: https:; media-src data: blob: https:; font-src data: blob: https:; connect-src https: data: blob:; worker-src blob:; base-uri \'none\'; object-src \'none\'; form-action \'none\';">';
 
+export const HTML_PREVIEW_STRICT_OFFLINE_CSP_META =
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' blob:; style-src \'unsafe-inline\' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src \'none\'; frame-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\';">';
+
 export function bundleHtmlWithFolderAssets(
   entryPath,
   rawHtml,
@@ -623,11 +847,49 @@ export function bundleHtmlWithFolderAssets(
   allowParentTraversal = false,
   options = {}
 ) {
+  let resolvedEnsureJsFile = ensureJsFile;
+  let resolvedOptions = options && typeof options === "object" ? options : {};
+  if (
+    ensureJsFile &&
+    typeof ensureJsFile === "object" &&
+    !("path" in ensureJsFile) &&
+    !("content" in ensureJsFile) &&
+    ("strictOffline" in ensureJsFile ||
+      "bridgeNonce" in ensureJsFile ||
+      "maxRuntimeAssetChars" in ensureJsFile)
+  ) {
+    resolvedOptions = { ...ensureJsFile, ...resolvedOptions };
+    resolvedEnsureJsFile = null;
+  }
+  ensureJsFile = resolvedEnsureJsFile;
+  options = resolvedOptions;
+  const selectedCspMeta = options?.strictOffline === true
+    ? HTML_PREVIEW_STRICT_OFFLINE_CSP_META
+    : HTML_PREVIEW_CSP_META;
   const baseTransformJs = typeof transformJs === "function" ? transformJs : (code) => code;
   const safeTransformJs = (code, isModule) => baseTransformJs(rewriteProgrammaticNavigation(code), isModule);
 
+  // Recopilar textos de CSS/assets para garantizar que el prefijo de máscara no colisione con ningún recurso inlineado
+  const maskExtraContents = [];
+  if (fileMap instanceof Map) {
+    for (const entry of fileMap.values()) {
+      if (entry && typeof entry.content === "string" && entry.content.includes("__STUDIO_SCRIPT_MASK_")) {
+        maskExtraContents.push(entry.content);
+      }
+    }
+  }
+  if (ensureCssFile && typeof ensureCssFile.content === "string") {
+    maskExtraContents.push(ensureCssFile.content);
+  }
+  if (ensureJsFile && typeof ensureJsFile.content === "string") {
+    maskExtraContents.push(ensureJsFile.content);
+  }
+
   // Enmascarar <script>...</script> y <!-- ... --> antes de leer <base> o transformar etiquetas HTML
-  const { maskedHtml: scriptMaskedHtml, entries: scriptEntries, prefix: scriptMaskPrefix } = maskHtmlScripts(rawHtml);
+  const { maskedHtml: scriptMaskedHtml, entries: scriptEntries, prefix: scriptMaskPrefix } = maskHtmlScripts(
+    rawHtml,
+    maskExtraContents
+  );
   const { maskedHtml, comments: htmlComments, prefix: commentMaskPrefix } = maskHtmlComments(scriptMaskedHtml, scriptMaskPrefix);
 
   const scopeDir = getParentFolder(entryPath);
@@ -738,15 +1000,15 @@ export function bundleHtmlWithFolderAssets(
     const cssContent = typeof ensureCssFile.content === "string" ? ensureCssFile.content : "";
     if (cssContent.length > MAX_PREVIEW_ASSET_BYTES) {
       const warnTag = `<!-- [Studio IDE]: stylesheet "${escapeAttr(cssPath)}" omitido: excede el límite de tamaño individual (${cssContent.length} bytes > ${MAX_PREVIEW_ASSET_BYTES} bytes) -->`;
-      html = injectAfterHeadOpen(html, warnTag);
+      html = injectAfterHeadOpen(html, warnTag, commentMaskPrefix);
     } else if (getTotalInlinedCssBytes() + cssContent.length > MAX_TOTAL_INLINED_CSS) {
       const warnTag = `<!-- [Studio IDE]: stylesheet "${escapeAttr(cssPath)}" omitido: presupuesto total de CSS superado -->`;
-      html = injectAfterHeadOpen(html, warnTag);
+      html = injectAfterHeadOpen(html, warnTag, commentMaskPrefix);
     } else {
       addInlinedCssBytes(cssContent.length);
       const safeExtraCss = escapeCloseStyle(inlineCssImports(cssContent, cssPath));
       const styleTag = `<style data-source="${escapeAttr(cssPath)}">\n${safeExtraCss}\n</style>`;
-      html = injectAfterHeadOpen(html, styleTag);
+      html = injectAfterHeadOpen(html, styleTag, commentMaskPrefix);
     }
   }
 
@@ -979,7 +1241,7 @@ export function bundleHtmlWithFolderAssets(
         return scriptDesc;
       }
       const safeInline = compileScriptContent(inlineCode, virtualPath, type, isMod, precompiled);
-      const outAttrs = type && type !== "module" ? attrs.replace(/(?:^|\s)type\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/i, "").trim() : attrs.trim();
+      const outAttrs = type && type !== "module" ? removeTagAttrQuoteAware(attrs, "type") : attrs.trim();
       return makeScriptDesc(`<script${outAttrs ? " " + outAttrs : ""}>`, safeInline, "</script>", {
         filePath: entryPath,
         origStartLine: bodyStartLine || 1,
@@ -1102,8 +1364,9 @@ export function bundleHtmlWithFolderAssets(
   const deferredMaskPrefix = `${scriptMaskPrefix}DEF_`;
   if (deferredScripts.length > 0) {
     const deferredBlock = deferredScripts.map((_, idx) => `${deferredMaskPrefix}${idx}__`).join("\n");
-    if (/<\/body>/i.test(html)) {
-      html = html.replace(/<\/body>/i, () => `${deferredBlock}\n</body>`);
+    const bodyCloseIdx = findClosingBodyTagIndex(html);
+    if (bodyCloseIdx !== -1) {
+      html = `${html.slice(0, bodyCloseIdx)}${deferredBlock}\n${html.slice(bodyCloseIdx)}`;
     } else {
       html = `${html}\n${deferredBlock}`;
     }
@@ -1201,9 +1464,9 @@ export function bundleHtmlWithFolderAssets(
       )
     : "";
   const combinedHeadBridge = runtimeAssetsBridge
-    ? `${HTML_PREVIEW_CSP_META}\n${bridge}\n${runtimeAssetsBridge}`
-    : `${HTML_PREVIEW_CSP_META}\n${bridge}`;
-  html = injectAfterHeadOpen(html, combinedHeadBridge);
+    ? `${selectedCspMeta}\n${bridge}\n${runtimeAssetsBridge}`
+    : `${selectedCspMeta}\n${bridge}`;
+  html = injectAfterHeadOpen(html, combinedHeadBridge, commentMaskPrefix);
 
   if (htmlComments.length > 0) {
     const cmtRe = new RegExp(`${commentMaskPrefix}(\\d+)__`, "g");

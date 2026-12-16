@@ -521,6 +521,10 @@ ${buildLoopGuardRuntime()}
 (function () {
   var mirror = ${mirrorOnScreen ? "true" : "false"};
   var bridgeNonce = ${serializedNonce};
+  var channelPort = null;
+  var earlyBuffer = [];
+  var MAX_EARLY_BUFFER = 200;
+  var supportsMessageChannel = typeof MessageChannel === "function";
   var MAX_LOG_CHARS = 16384;
   var SCRIPT_LINE_MAP = ${SRCDOC_LINE_MAP_MARKER};
   function cleanBridgeFilename(raw) {
@@ -560,10 +564,24 @@ ${buildLoopGuardRuntime()}
     });
   }
   function postToParent(payload) {
+    if (channelPort) {
+      try {
+        channelPort.postMessage(payload);
+      } catch (_) {}
+      return;
+    }
+    if (supportsMessageChannel && bridgeNonce && payload && !payload.action && payload.level !== "error" && payload.level !== "warn") {
+      if (earlyBuffer.length < MAX_EARLY_BUFFER) {
+        earlyBuffer.push(payload);
+      }
+      return;
+    }
     if (bridgeNonce) {
       payload.nonce = bridgeNonce;
     }
-    parent.postMessage(payload, "*");
+    if (typeof parent !== "undefined" && parent && typeof parent.postMessage === "function") {
+      parent.postMessage(payload, "*");
+    }
   }
   function formatArgs(args) {
     var out = Array.prototype.slice.call(args).map(function (item) {
@@ -901,19 +919,121 @@ ${buildLoopGuardRuntime()}
         .replace(/(^|[;{}]\\s*)location\\s*=(?![=>])\\s*([^;\\n]+)/g, "$1window.__ideNavigate($2)");
     }
     if (/\\b(?:while|for|do)\\b/.test(src) && src.indexOf("__studioLoopGuard") === -1) {
-      src = src
-        .replace(/(\\b(?:while|for)\\s*\\([^)]*\\)\\s*)\\{/g, "$1{__studioLoopGuard(0);")
-        .replace(/(\\bdo\\s*)\\{/g, "$1{__studioLoopGuard(0);")
-        .replace(/(\\b(?:while|for)\\s*\\([^)]*\\)\\s*)(;)/g, "$1{__studioLoopGuard(0);}");
+      var replOut = "";
+      var ri = 0;
+      var rlen = src.length;
+      var skipReplStr = function (pos, q) {
+        var j = pos + 1;
+        while (j < rlen) {
+          if (src[j] === "\\\\") { j += 2; continue; }
+          if (src[j] === q) return j + 1;
+          j += 1;
+        }
+        return rlen;
+      };
+      var skipReplWs = function (pos) {
+        var j = pos;
+        while (j < rlen) {
+          if (/\\s/.test(src[j])) { j += 1; continue; }
+          if (src[j] === "/" && src[j + 1] === "/") { var nl = src.indexOf("\\n", j + 2); j = nl === -1 ? rlen : nl + 1; continue; }
+          if (src[j] === "/" && src[j + 1] === "*") { var ec = src.indexOf("*/", j + 2); j = ec === -1 ? rlen : ec + 2; continue; }
+          break;
+        }
+        return j;
+      };
+      var skipReplParen = function (pos) {
+        var d = 0;
+        var j = pos;
+        while (j < rlen) {
+          var ch = src[j];
+          if (ch === "'" || ch === '"' || ch === "\`") { j = skipReplStr(j, ch); continue; }
+          if (ch === "(") d += 1;
+          else if (ch === ")") { d -= 1; if (d === 0) return j + 1; }
+          j += 1;
+        }
+        return -1;
+      };
+      var findSimpleStmtEnd = function (pos) {
+        var dP = 0, dB = 0, dBr = 0;
+        var j = pos;
+        while (j < rlen) {
+          var ch = src[j];
+          if (ch === "'" || ch === '"' || ch === "\`") { j = skipReplStr(j, ch); continue; }
+          if (ch === "(") dP += 1;
+          else if (ch === ")") dP = Math.max(0, dP - 1);
+          else if (ch === "[") dBr += 1;
+          else if (ch === "]") dBr = Math.max(0, dBr - 1);
+          else if (ch === "{") dB += 1;
+          else if (ch === "}") {
+            if (dB === 0 && dP === 0 && dBr === 0) return j;
+            dB = Math.max(0, dB - 1);
+          } else if ((ch === ";" || ch === "\\n") && dP === 0 && dB === 0 && dBr === 0) {
+            return ch === ";" ? j + 1 : j;
+          }
+          j += 1;
+        }
+        return rlen;
+      };
+      while (ri < rlen) {
+        var rc = src[ri];
+        if (rc === "'" || rc === '"' || rc === "\`") { var es = skipReplStr(ri, rc); replOut += src.slice(ri, es); ri = es; continue; }
+        if (rc === "/" && src[ri + 1] === "/") { var nl2 = src.indexOf("\\n", ri + 2); var el = nl2 === -1 ? rlen : nl2 + 1; replOut += src.slice(ri, el); ri = el; continue; }
+        if (rc === "/" && src[ri + 1] === "*") { var ec2 = src.indexOf("*/", ri + 2); var eb = ec2 === -1 ? rlen : ec2 + 2; replOut += src.slice(ri, eb); ri = eb; continue; }
+        if (/[A-Za-z_$]/.test(rc)) {
+          var st = ri;
+          while (ri < rlen && /[A-Za-z0-9_$]/.test(src[ri])) ri += 1;
+          var w = src.slice(st, ri);
+          replOut += w;
+          if (w === "while" || w === "for") {
+            var ps = skipReplWs(ri);
+            if (ps < rlen && src[ps] === "(") {
+              var pe = skipReplParen(ps);
+              if (pe !== -1) {
+                var bs = skipReplWs(pe);
+                if (bs < rlen && src[bs] === "{") {
+                  replOut += src.slice(ri, bs + 1) + "__studioLoopGuard(0);";
+                  ri = bs + 1;
+                  continue;
+                }
+                if (bs < rlen && src[bs] === ";") {
+                  replOut += src.slice(ri, bs) + "{__studioLoopGuard(0);}";
+                  ri = bs + 1;
+                  continue;
+                }
+                if (bs < rlen) {
+                  var se = findSimpleStmtEnd(bs);
+                  replOut += src.slice(ri, bs) + "{__studioLoopGuard(0);" + src.slice(bs, se) + "}";
+                  ri = se;
+                  continue;
+                }
+              }
+            }
+          } else if (w === "do") {
+            var ds = skipReplWs(ri);
+            if (ds < rlen && src[ds] === "{") {
+              replOut += src.slice(ri, ds + 1) + "__studioLoopGuard(0);";
+              ri = ds + 1;
+              continue;
+            }
+            if (ds < rlen) {
+              var dse = findSimpleStmtEnd(ds);
+              replOut += src.slice(ri, ds) + "{__studioLoopGuard(0);" + src.slice(ds, dse) + "}";
+              ri = dse;
+              continue;
+            }
+          }
+          continue;
+        }
+        replOut += rc;
+        ri += 1;
+      }
+      src = replOut;
     }
     return src;
   }
   // Mini-REPL interactivo conectado al panel Consola JS de Studio IDE
-  window.addEventListener("message", function (ev) {
-    var d = ev.data;
+  function handleReplCommand(d) {
     if (!d || d.source !== "studio-ide-repl") return;
-    if (ev.source !== window.parent) return;
-    if (!bridgeNonce || typeof d.nonce !== "string" || d.nonce !== bridgeNonce) return;
     if (d.action === "dispose") return;
     if (d.action !== "eval") return;
     var rawCode = String(d.code || "").trim();
@@ -928,15 +1048,56 @@ ${buildLoopGuardRuntime()}
     } catch (err) {
       send("error", [err && err.message ? err.message : String(err)]);
     }
+  }
+  window.addEventListener("message", function (ev) {
+    var d = ev && ev.data;
+    if (!d || typeof d !== "object") return;
+    if (ev.source !== window.parent) return;
+    if (d.source === "studio-ide-host" && d.action === "init-channel") {
+      if (!bridgeNonce || typeof d.nonce !== "string" || d.nonce !== bridgeNonce) return;
+      if (!ev.ports || !ev.ports[0]) return;
+      channelPort = ev.ports[0];
+      bridgeNonce = "";
+      channelPort.onmessage = function (portEv) {
+        var pd = portEv && portEv.data;
+        if (!pd || typeof pd !== "object") return;
+        if (pd.source === "studio-ide-repl" && (pd.action === "asset-resolved" || pd.action === "resolve-asset-result")) {
+          try {
+            if (typeof MessageEvent === "function" && typeof window.dispatchEvent === "function") {
+              window.dispatchEvent(new MessageEvent("message", { data: pd, source: window.parent }));
+            }
+          } catch (_) {}
+          return;
+        }
+        handleReplCommand(pd);
+      };
+      if (typeof channelPort.start === "function") {
+        try { channelPort.start(); } catch (_) {}
+      }
+      while (earlyBuffer.length > 0) {
+        var buffered = earlyBuffer.shift();
+        try {
+          channelPort.postMessage(buffered);
+        } catch (_) {}
+      }
+      try {
+        channelPort.postMessage({ source: "studio-ide-preview", action: "channel-ready" });
+      } catch (_) {}
+      return;
+    }
+    if (channelPort) return;
+    if (d.source !== "studio-ide-repl") return;
+    if (!bridgeNonce || typeof d.nonce !== "string" || d.nonce !== bridgeNonce) return;
+    handleReplCommand(d);
   });
   function normalizeNavRef(ref) {
     return String(ref == null ? "" : ref).replace(/[\\u0000-\\u001f\\u007f]+/g, "").trim().toLowerCase();
   }
   function isBlockedNavScheme(normRef) {
-    return /^(javascript:|vbscript:|data:|file:|filesystem:)/.test(normRef);
+    return /^(javascript:|vbscript:|data:|file:|filesystem:|blob:)/.test(normRef);
   }
   function isExternalNavRef(normRef) {
-    return normRef.indexOf("//") === 0 || /^(https?:|mailto:|tel:|blob:)/.test(normRef);
+    return normRef.indexOf("//") === 0 || /^(https?:|mailto:|tel:)/.test(normRef);
   }
   function findClickedAnchor(e) {
     if (typeof e.composedPath === "function") {

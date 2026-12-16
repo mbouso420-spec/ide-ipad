@@ -9,6 +9,7 @@ import {
   SEED_PROJECT_ID,
   MAX_STORED_CHAT_TURNS,
   MAX_GIST_RESTORE_ENTRY_BYTES,
+  UNSAFE_UNICODE_CONTROL_CHARS_RE,
   openDbTransaction,
   resolveTxError,
   validateUserPath,
@@ -108,10 +109,15 @@ export async function getProject(projectId) {
   return getRecord(STORE_PROJECTS, projectId);
 }
 
+const MAX_PROJECT_NAME_LENGTH = 80;
+
 export async function createLocalProject(name, templateId = null) {
   const cleanName = String(name ?? "").trim();
-  if (!cleanName || /[\x00-\x1f\x7f]/.test(cleanName)) {
-    throw new Error("El nombre del proyecto no puede estar vacío ni contener caracteres de control.");
+  if (!cleanName || /[\x00-\x1f\x7f]/.test(cleanName) || UNSAFE_UNICODE_CONTROL_CHARS_RE.test(cleanName)) {
+    throw new Error("El nombre del proyecto no puede estar vacío ni contener caracteres de control o direccionales ocultos.");
+  }
+  if (cleanName.length > MAX_PROJECT_NAME_LENGTH) {
+    throw new Error(`El nombre del proyecto no puede superar los ${MAX_PROJECT_NAME_LENGTH} caracteres.`);
   }
   const slug = slugifyName(cleanName, { allowDots: false, collapse: true, fallback: "proyecto" });
   const id = `${slug}-${makeUniqueIdSuffix()}`;
@@ -400,7 +406,8 @@ export async function migrateProjectWithEntries(sourceProjectId, transformFn) {
 
           const entriesReq = fileStore.index("byProject").getAll(sourceProjectId);
           entriesReq.onsuccess = () => {
-            const entries = Array.isArray(entriesReq.result) ? entriesReq.result : [];
+            const rawEntries = Array.isArray(entriesReq.result) ? entriesReq.result : [];
+            const entries = rawEntries.filter((e) => e && typeof e.path === "string" && e.path.length > 0);
             let transformed;
             try {
               transformed = transformFn(project, entries);
@@ -414,8 +421,8 @@ export async function migrateProjectWithEntries(sourceProjectId, transformFn) {
             const applyWrites = () => {
               if (nextProject.id !== sourceProjectId) {
                 projectStore.delete(sourceProjectId);
-                for (const old of entries) {
-                  fileStore.delete(old.key);
+                for (const old of rawEntries) {
+                  if (old?.key !== undefined) fileStore.delete(old.key);
                 }
               }
               projectStore.put(nextProject);

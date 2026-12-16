@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v53";
+const SHELL_CACHE = "studio-ide-shell-v54";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -412,6 +412,34 @@ function hasSafeRedirectOrigin(response, originalUrl) {
   }
 }
 
+function isSafeSameOriginNavigateShellResponse(response, requestUrl) {
+  if (!isCacheableResponse(response)) return false;
+  if (response.type === "opaqueredirect" || response.type === "error") return false;
+  let effectiveUrl = requestUrl;
+  if (response.url) {
+    try {
+      const parsedFinal = new URL(response.url, self.location.href);
+      if (parsedFinal.origin !== self.location.origin) {
+        return false;
+      }
+      effectiveUrl = parsedFinal;
+    } catch {
+      return false;
+    }
+  }
+  const pathname = effectiveUrl?.pathname || "";
+  const isIndexPath = pathname === "/" || pathname.endsWith("/") || pathname.endsWith("/index.html");
+  if (!isIndexPath) return false;
+  const contentType =
+    response.headers && typeof response.headers.get === "function"
+      ? String(response.headers.get("content-type") || "").toLowerCase()
+      : "";
+  if (contentType && !contentType.includes("text/html")) {
+    return false;
+  }
+  return true;
+}
+
 async function precacheShellUrl(cache, url, limitFetch = (fn) => fn()) {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -628,6 +656,16 @@ self.addEventListener("fetch", (event) => {
 
         const networkPromise = fetchCdnWithRetry()
           .then(async (response) => {
+            if (response && !hasSafeRedirectOrigin(response, request.url)) {
+              return (
+                cached ||
+                new Response("Redirección CDN bloqueada por origen no confiable.", {
+                  status: 502,
+                  statusText: "Bad Gateway",
+                  headers: { "Content-Type": "text/plain; charset=utf-8" }
+                })
+              );
+            }
             if (isCacheableResponse(response) && hasSafeRedirectOrigin(response, request.url)) {
               await safeCachePut(cache, request, response);
               touchRuntimeLru(request, response);
@@ -694,10 +732,12 @@ self.addEventListener("fetch", (event) => {
             : await fetchWithTimeout(request, APP_SHELL_FETCH_TIMEOUT_MS, { cache: "no-cache" });
           if (isCacheableResponse(fresh)) {
             if (isNavigate) {
-              await Promise.all([
-                safeCachePut(cache, "./", fresh),
-                safeCachePut(cache, "./index.html", fresh)
-              ]);
+              if (isSafeSameOriginNavigateShellResponse(fresh, url)) {
+                await Promise.all([
+                  safeCachePut(cache, "./", fresh),
+                  safeCachePut(cache, "./index.html", fresh)
+                ]);
+              }
             } else {
               await safeCachePut(cache, request, fresh);
             }

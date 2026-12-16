@@ -7,6 +7,9 @@ let activeShowUpdateBanner = null;
 let activeApplyUpdate = null;
 let activeSwRegistration = null;
 let activeWaitingWorkerRef = null;
+let activeSwListenersController = null;
+let activeControllerChangeBinding = null;
+let activeVisibilityChangeBinding = null;
 const updateAvailableListeners = new Set();
 
 function notifyUpdateAvailableListeners() {
@@ -234,6 +237,30 @@ export function registerPwaServiceWorker() {
       activeSwRegistration = null;
       activeWaitingWorkerRef = null;
       activeApplyUpdate = null;
+      if (activeSwListenersController) {
+        try { activeSwListenersController.abort(); } catch {}
+        activeSwListenersController = null;
+      }
+      if (activeControllerChangeBinding) {
+        try {
+          activeControllerChangeBinding.target?.removeEventListener?.(
+            "controllerchange",
+            activeControllerChangeBinding.handler
+          );
+        } catch {}
+        activeControllerChangeBinding = null;
+      }
+      if (activeVisibilityChangeBinding) {
+        try {
+          activeVisibilityChangeBinding.target?.removeEventListener?.(
+            "visibilitychange",
+            activeVisibilityChangeBinding.handler
+          );
+        } catch {}
+        activeVisibilityChangeBinding = null;
+      }
+      activeSwListenersController = typeof AbortController === "function" ? new AbortController() : null;
+      const swListenOpts = activeSwListenersController ? { signal: activeSwListenersController.signal } : undefined;
       const swContainer = navigator.serviceWorker;
       if (!swContainer || typeof swContainer.register !== "function") return;
 
@@ -254,7 +281,11 @@ export function registerPwaServiceWorker() {
           target.postMessage?.({ type: "SKIP_WAITING" });
           return true;
         } catch {
-          // Ignorar si el worker ya no está disponible
+          // Revertir bloqueo si postMessage falla para permitir reintento
+          updateRequested = false;
+          if (activeUpdateBtn) {
+            activeUpdateBtn.disabled = false;
+          }
           return false;
         }
       };
@@ -327,11 +358,13 @@ export function registerPwaServiceWorker() {
       activeShowUpdateBanner = showUpdateBanner;
 
       if (typeof swContainer.addEventListener === "function") {
-        swContainer.addEventListener("controllerchange", () => {
+        const onControllerChange = () => {
           if ((!hadController && !updateRequested) || swReloading) return;
           swReloading = true;
           reloadPwaApp();
-        });
+        };
+        swContainer.addEventListener("controllerchange", onControllerChange, swListenOpts);
+        activeControllerChangeBinding = { target: swContainer, handler: onControllerChange };
       }
 
       swContainer
@@ -359,7 +392,7 @@ export function registerPwaServiceWorker() {
             reg.update().catch(() => {});
           }
           if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-            document.addEventListener("visibilitychange", () => {
+            const onVisibilityChange = () => {
               if (document.hidden) return;
               const now = Date.now();
               if (now - lastUpdateCheckAt < SW_UPDATE_THROTTLE_MS) return;
@@ -367,7 +400,9 @@ export function registerPwaServiceWorker() {
               if (typeof reg.update === "function") {
                 reg.update().catch(() => {});
               }
-            });
+            };
+            document.addEventListener("visibilitychange", onVisibilityChange, swListenOpts);
+            activeVisibilityChangeBinding = { target: document, handler: onVisibilityChange };
           }
         })
         .catch(() => {

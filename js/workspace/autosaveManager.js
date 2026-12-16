@@ -47,7 +47,10 @@ export function createAutosaveManager({
       }
     }
     if (items.length > 0) {
-      writeEmergencyBackup(items, storage, projectId, tabInstanceId);
+      const ok = writeEmergencyBackup(items, storage, projectId, tabInstanceId);
+      if (!ok) {
+        setAutosaveStatus?.("Respaldo rápido omitido (supera 2 MB): guardado en IndexedDB");
+      }
     }
   }
   const setTimer = typeof window !== "undefined" && typeof window.setTimeout === "function"
@@ -87,12 +90,21 @@ export function createAutosaveManager({
   }
 
   function clearTimersForProject(projectId, predicate) {
+    let removedAny = false;
     for (const [key, item] of [...saveTimers.entries()]) {
       if (item && item.projectId === projectId && predicate(item.filePath)) {
         if (item.timerId) {
           clearTimer(item.timerId);
         }
         saveTimers.delete(key);
+        removedAny = true;
+      }
+    }
+    if (removedAny && projectId) {
+      if (hasPendingSavesForProject(projectId)) {
+        snapshotProjectToEmergencyBackup(projectId);
+      } else {
+        clearProjectEmergencyBackupIfIdle(projectId);
       }
     }
   }

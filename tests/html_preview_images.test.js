@@ -286,9 +286,13 @@ describe("HTML Live Preview Images & AppSec Hardening", () => {
     assert.ok(out.includes('src="data:image/png;base64,'));
   });
 
-  test("7. isSensitivePreviewAssetPath allows secret/credential images while blocking .env/.key/.vault in BOTH runtime and static resolveEntryFromDir", () => {
+  test("7. isSensitivePreviewAssetPath blocks secret/credential SVGs, sensitive dirs, and .env/.key/.vault while allowing static raster game images in img/", () => {
     assert.equal(isSensitivePreviewAssetPath("img/secret-level.png"), false);
-    assert.equal(isSensitivePreviewAssetPath("icons/credentials-badge.svg"), false);
+    assert.equal(isSensitivePreviewAssetPath("img/secret-level.png", { forRuntimeBridge: true }), true);
+    assert.equal(isSensitivePreviewAssetPath("icons/credentials-badge.svg"), true);
+    assert.equal(isSensitivePreviewAssetPath("secrets/logo.png"), true);
+    assert.equal(isSensitivePreviewAssetPath("secrets/api-keys.json"), true);
+    assert.equal(isSensitivePreviewAssetPath("tokens.json"), true);
     assert.equal(isSensitivePreviewAssetPath(".env"), true);
     assert.equal(isSensitivePreviewAssetPath("studio-ide-claves.vault.json"), true);
     assert.equal(isSensitivePreviewAssetPath("data/my_secret_config.json"), true);
@@ -308,7 +312,6 @@ describe("HTML Live Preview Images & AppSec Hardening", () => {
 </html>`;
     const out = bundleHtmlWithFolderAssets("sub/index.html", html, fileMap, null, (c) => c, null, true);
     assert.ok(out.includes('src="data:image/png;base64,'));
-    assert.ok(out.includes("img/secret-level.png"));
     assert.ok(!out.includes("SUPER_SECRET=12345"));
     assert.ok(!out.includes('"secret":"vault"'));
   });

@@ -23,7 +23,10 @@ export async function getAllRawProjectEntries(projectId) {
       new Promise((resolve, reject) => {
         const idx = tx.objectStore(STORE_FILES).index("byProject");
         const req = idx.getAll(projectId);
-        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onsuccess = () => {
+          const raw = Array.isArray(req.result) ? req.result : [];
+          resolve(raw.filter((e) => e && typeof e.path === "string" && e.path.length > 0));
+        };
         req.onerror = (ev) => reject(resolveTxError(ev, tx, "Error leyendo archivos del proyecto."));
         tx.onerror = (ev) => reject(resolveTxError(ev, tx, "La transacción getAllRawProjectEntries falló."));
         tx.onabort = (ev) => reject(resolveTxError(ev, tx, "La transacción getAllRawProjectEntries se canceló."));
@@ -33,7 +36,7 @@ export async function getAllRawProjectEntries(projectId) {
 
 export async function getProjectEntries(projectId) {
   const all = await getAllRawProjectEntries(projectId);
-  return all.filter((e) => !e.deleted);
+  return all.filter((e) => e && !e.deleted && typeof e.path === "string" && e.path.length > 0);
 }
 
 export async function entryExists(projectId, rawPath) {
@@ -257,6 +260,11 @@ export async function updateFileContent(projectId, path, newContent, options = n
         req.onsuccess = () => {
           const existing = req.result;
           if (!existing) {
+            // No resucitar archivos eliminados/renombrados cuando es una edición sobre un archivo ya existente
+            if (hasExplicitEditedAt || options?.skipIfMissing === true) {
+              updatedRecord = null;
+              return;
+            }
             if (!cleanPath.includes("/")) {
               updatedRecord = {
                 key,
@@ -354,7 +362,9 @@ export async function renameProjectEntry(projectId, oldPath, newPath, isFolder) 
 
         const req = store.index("byProject").getAll(projectId);
         req.onsuccess = () => {
-          const all = Array.isArray(req.result) ? req.result : [];
+          const all = (Array.isArray(req.result) ? req.result : []).filter(
+            (e) => e && typeof e.path === "string" && e.path.length > 0
+          );
           const targetEntry = all.find((e) => !e.deleted && e.path === fromPath);
           if (!targetEntry) {
             return;
@@ -482,7 +492,8 @@ export async function renameProjectEntry(projectId, oldPath, newPath, isFolder) 
               updatedAt: now
             });
 
-            if (item.trackedInGithub && !item.isFolder) {
+            if (!item.isFolder) {
+              // Dejar tombstone para todo archivo renombrado (local o GitHub) y evitar resurrección concurrente
               item.deleted = true;
               item.content = "";
               item.base64 = null;

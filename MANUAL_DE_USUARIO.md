@@ -1,6 +1,6 @@
 # Manual de Usuario — Studio IDE
 
-> **Versión:** `1.6.0`
+> **Versión:** `1.6.1`
 
 Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad o PC, dominar todos los atajos de teclado y gestos táctiles, diagnosticar errores al escribir, crear proyectos desde plantillas, gestionar ramas y commits selectivos en GitHub, previsualizar sitios web multi-página y compilar C/C++ incluso sin conexión, además de programar asistido por inteligencia artificial gratuita.
 
@@ -36,7 +36,7 @@ Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad
 
 ### Paso C: Actualizar la app en el iPad (sin barra de navegador)
 - **Aviso automático en 1 toque:** cuando haya una versión nueva publicada, aparecerá un cartel flotante abajo en el centro (**"Nueva versión disponible · Actualizar"**). Al tocar **Actualizar**, el IDE guarda tus cambios pendientes y recarga a la nueva versión automáticamente.
-- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.6.0 · Caché SW v53`), junto a los botones **Aplicar actualización ahora** (aparece en cuanto hay una versión lista para instalar en 1 toque), **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
+- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.6.1 · Caché SW v54`), junto a los botones **Aplicar actualización ahora** (aparece en cuanto hay una versión lista para instalar en 1 toque), **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
 
 ---
 
@@ -193,15 +193,15 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
   - Estilos inline y hojas CSS con imágenes de fondo (`style="background: url('...');"`, `image-set()` / `-webkit-image-set()`, `el.style.backgroundImage = ...` dinámico desde JS e imágenes hasta 5 MB sin afectar las hojas de estilo) e importaciones ES Modules (`import logo from "./logo.png"`).
 - **Repositorios grandes con muchas fotos (ej. fotolibros en GitHub):** soporta imágenes remotas de GitHub de **hasta 25 MB por archivo** (incluidos formatos habituales de iPad como `.heic`, `.jfif`, `.avif`, `.webp`, `.png`, `.jpg`) con presupuestos ampliados de memoria (`64 MB` en iPad / `128 MB` en PC) y descarga automática bajo demanda (`resolve-asset`) también para `srcset` (`<img>`/`<source>`), `<video poster>` y SVG `<image>`.
 - **Vista previa contextual o directa de imágenes:** Si abrís la Vista Previa teniendo un archivo de imagen seleccionado, el visor te permite alternar entre ver la imagen aplicada en el HTML del proyecto o abrir el visor dedicado de imágenes (con controles de zoom *Ajustar*, *100%* y *200%* sobre cuadrícula de transparencia y dimensiones exactas en px).
-- **Vista Previa Markdown enriquecida e imágenes:** Los documentos `.md` previsualizan imágenes locales (`![Alt](./foto.png "Título")`) o externas (`https://...`), generan anclas en encabezados con índice desplegable clicable (TOC), muestran checkboxes de listas de tareas (`- [x]` / `- [ ]`) y cabecera de lenguaje en bloques de código, manteniendo estricto aislamiento (`sandbox=""` y CSP `default-src 'none'`).
+- **Vista Previa Markdown enriquecida, imágenes y Modo Offline Estricto:** Los documentos `.md` previsualizan imágenes locales (`![Alt](./foto.png "Título")`) o externas (`https://...`), generan anclas en encabezados con índice desplegable clicable (TOC), muestran checkboxes de listas de tareas (`- [x]` / `- [ ]`) y cabecera de lenguaje en bloques de código, manteniendo estricto aislamiento (`sandbox=""` y CSP `default-src 'none'`). Desde **Configuración (`Cmd/Ctrl + ,`) → Editor** podés activar **Modo offline estricto en Vista Previa** para bloquear peticiones e imágenes externas (`https:`) tanto en HTML como en Markdown (mostrando el aviso `[Imagen externa bloqueada — Modo offline estricto]`) y refrescar al instante la vista previa activa.
 
 ### Base de Datos SQLite Interactiva en Vivo (`.sql`)
 
 <p align="center">
   <img src="./docs/screenshots/10-sql-runner-interactive.png" alt="Motor SQLite 3 WASM en Vivo con Consola de Consultas y Exportación CSV/JSON" width="100%">
 </p>
-- Al abrir una pestaña con un archivo `.sql` y tocar **Vista previa**, se inicia una base de datos SQLite completa en memoria vía WebAssembly (`sql.js`).
-- Ejecuta tus sentencias DDL y DML (`CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`) mostrando el conteo de filas afectadas y los tiempos de ejecución.
+- Al abrir una pestaña con un archivo `.sql` y tocar **Vista previa**, se inicia una base de datos SQLite completa en memoria vía WebAssembly (`sql.js`) dentro de un **Web Worker dedicado** (con respaldo automático al hilo principal si el entorno no admite Workers y liberación automática de memoria al ocultar la pestaña o cerrar el visor).
+- Ejecuta tus sentencias DDL y DML (`CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`) mostrando el conteo de filas afectadas y los tiempos de ejecución, junto a un botón **Detener** inmediato y un **tiempo límite automático de 15 segundos** por consulta para evitar que consultas recursivas pesadas congelen el iPad.
 - Si tu script contiene consultas `SELECT`, las presenta en **tablas HTML formateadas y responsivas** con scroll horizontal cómodo al tacto.
 - **Paginación cliente fluida (50 filas por página):** para bases de datos con cientos o miles de registros, la tabla se divide en páginas de 50 filas con botones de navegación accesibles (**Anterior** / **Siguiente**) e indicador de registros totales, evitando congelamientos del navegador en tablets.
 - **Consola interactiva de consultas e historial por proyecto:** podés escribir sentencias SQL adicionales en la caja inferior y ejecutarlas con el botón **Ejecutar Consulta** o el atajo `Ctrl + Enter`. Las últimas 10 consultas del proyecto se guardan automáticamente como chips **Consultas recientes** para reutilizarlas en 1 toque.
@@ -227,8 +227,8 @@ En la barra superior del modal de vista previa podés alternar el tamaño de pan
 - **Compilación en un toque (`Ctrl + Enter`):** botón **Compilar y Ejecutar** con atajo de teclado rápido.
 - **Optimización en repositorios gigantes:** filtrado automático de directorios pesados y descarte de archivos masivos (>512 KB) para garantizar una experiencia fluida sin cuelgues.
 
-### Protección contra bucles infinitos (Loop Guard)
-- **JavaScript / HTML / Mini-REPL:** si un script o expresión del REPL contiene un `while(true)` o bucle bloqueante, el sistema de protección analiza el código vía AST y corta la ejecución a los 2,5 segundos avisando en la consola el número exacto de línea donde se originó el bucle, evitando que Safari se cuelgue.
+### Protección contra bucles infinitos (Loop Guard) y puente aislado
+- **JavaScript / HTML / Mini-REPL:** si un script, promesa encadenada o expresión del REPL contiene un `while(true)`, una **tormenta de microtasks** (`async`/`Promise.then` > 2500 saltos), un **iterable infinito** en `Array.from(...)` o una **expresión regular catastrófica (ReDoS)** sobre entradas extensas, el sistema de protección (`LoopGuard`) corta la ejecución al instante avisando en consola (incluyendo la línea exacta en bucles) sin que Safari se congele, resistiendo incluso sobrescrituras de `Function.prototype.constructor` o bloques `with(...)`. La comunicación entre el visor y el IDE corre además sobre un **puente `MessageChannel` efímero por carga** autenticado con un `nonce` de un solo uso.
 - **Python 3 multi-archivo (Pyodide WebAssembly):** la ejecución de Python corre en un **Web Worker aislado en segundo plano** (liberando memoria automáticamente tras 120 segundos de inactividad o al minimizar la pestaña) y monta automáticamente en el sistema de archivos virtual de Pyodide los archivos `.py`, `.txt`, `.csv` y `.json` del proyecto (excluyendo rutas sensibles) para usar `import` y `open(...)` sin configuración. Si un script entra en un bucle prolongado, a los 5 segundos aparece un aviso preventivo y contás con un botón **Detener** que cancela el hilo al instante.
 - La consola de Python admite entrada interactiva sin bloqueos mediante la función `input()`.
 
@@ -272,7 +272,9 @@ Para resguardar y trasladar tus API keys de IA y tu token de GitHub entre dispos
 2. **Importar bóveda cifrada:**
    - En tu otro dispositivo (PC o iPad), abrí **Configuración** -> **Almacenamiento**, ingresá la misma contraseña maestra y tocá **Importar bóveda** seleccionando el archivo `.vault.json`.
    - El IDE limpia automáticamente el campo de contraseña tras completar la operación y cuenta con **bloqueo progresivo anti-fuerza bruta** (`30s -> 2m -> 5m`) ante intentos fallidos repetidos. Las bóvedas exportadas con versiones anteriores siguen pudiendo importarse con un aviso informativo para que puedas re-exportarlas con el formato endurecido.
-3. **Importar pack JSON validado:**
+3. **Respaldo cifrado automático en el dispositivo (IndexedDB v2):**
+   - Si no elegís el modo *solo en esta sesión*, el respaldo de emergencia de tus claves en el almacenamiento interno (`IndexedDB` v2) se cifra automáticamente con `AES-GCM 256` usando una clave no exportable administrada por la Web Crypto API del navegador.
+4. **Importar pack JSON validado:**
    - Desde el engranaje del chat también podés usar **Importar pack**: el sistema valida el formato y entropía de cada credencial antes de guardarla, rechazando automáticamente valores malformados o inválidos sin interrumpir las claves válidas.
 
 ---

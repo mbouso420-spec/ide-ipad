@@ -45,6 +45,7 @@ export {
 
 export {
   makeGithubProjectId,
+  makeLegacyGithubProjectId,
   hydrateLazyGithubProject,
   cacheSingleGithubFileContent,
   cacheBatchGithubFileContents,

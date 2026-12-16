@@ -613,11 +613,11 @@ export function createChatSettingsPanel({
     onSettingsChanged?.();
   }, listenOpts);
 
-  function switchKeyStorageMode(mode) {
-    setKeyStorageMode(mode);
+  async function switchKeyStorageMode(mode) {
+    await setKeyStorageMode(mode);
     refreshKeyPresenceCache();
     syncStorageModeButtons();
-    syncCredentialsBackup();
+    await syncCredentialsBackup();
     broadcastWorkspaceChange({ type: "KEY_STORAGE_MODE_CHANGED", mode });
     onSettingsChanged?.();
   }

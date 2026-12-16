@@ -172,10 +172,13 @@ export function createGithubLazySync({
         path: fileObj.path,
         isBinary: Boolean(fileObj.isBinary)
       });
+      if (blobPayload === null || blobPayload === undefined) {
+        throw new Error(`No se recibió contenido válido al descargar "${fileObj.path}" desde GitHub.`);
+      }
       const { deleted } = await cacheAndSyncGithubFileFn({
         projectId: sourceProjectId,
         fileObj,
-        remotePayload: blobPayload ?? "",
+        remotePayload: blobPayload,
         blobSha: fileObj.blobSha
       });
       if (getActiveProject()?.id !== sourceProjectId) {

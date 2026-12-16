@@ -1,6 +1,6 @@
 import { keyboardRouter } from "./keyboardRouter.js";
 
-let activeConfirmCleanup = null;
+let activeConfirmDismiss = null;
 
 /**
  * Muestra un diálogo de confirmación accesible (#confirm-dialog) sin popups nativos bloqueantes,
@@ -30,7 +30,7 @@ export function showConfirmDialog({
     return;
   }
 
-  activeConfirmCleanup?.();
+  activeConfirmDismiss?.();
   if (dialog.open) {
     dialog.close();
   }
@@ -49,8 +49,8 @@ export function showConfirmDialog({
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    if (activeConfirmCleanup === cleanup) {
-      activeConfirmCleanup = null;
+    if (activeConfirmDismiss === onCancel) {
+      activeConfirmDismiss = null;
     }
     keyboardRouter.popModal("confirm-dialog");
     if (listenerController) {
@@ -62,7 +62,6 @@ export function showConfirmDialog({
       dialog.removeEventListener("close", onDialogClose);
     }
   };
-  activeConfirmCleanup = cleanup;
 
   let settled = false;
 
@@ -74,6 +73,7 @@ export function showConfirmDialog({
       onCancelCb?.();
     }
   };
+  activeConfirmDismiss = onCancel;
 
   const onProceed = () => {
     cleanup();

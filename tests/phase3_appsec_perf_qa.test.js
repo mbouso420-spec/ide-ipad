@@ -911,7 +911,7 @@ describe("Fase 3 QA: AppSec, Integridad, Concurrencia y Estrés", () => {
         respondWith(p) { evilRedirectPromise = p; }
       });
       const evilRedirectRes = await evilRedirectPromise;
-      assert.equal(evilRedirectRes.url, "https://evil.example/pkg.js");
+      assert.equal(evilRedirectRes.status, 502, "Debe bloquear redirección CDN hacia origen externo no permitido con 502");
       assert.equal(cachePuts.length, 0, "No debe cachear redirección CDN hacia origen externo no permitido");
 
       let validCdnPromise;
