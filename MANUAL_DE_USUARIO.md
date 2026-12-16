@@ -1,6 +1,6 @@
 # Manual de Usuario — Studio IDE
 
-> **Versión:** `1.6.1`
+> **Versión:** `1.7.0`
 
 Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad o PC, dominar todos los atajos de teclado y gestos táctiles, diagnosticar errores al escribir, crear proyectos desde plantillas, gestionar ramas y commits selectivos en GitHub, previsualizar sitios web multi-página y compilar C/C++ incluso sin conexión, además de programar asistido por inteligencia artificial gratuita.
 
@@ -36,7 +36,7 @@ Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad
 
 ### Paso C: Actualizar la app en el iPad (sin barra de navegador)
 - **Aviso automático en 1 toque:** cuando haya una versión nueva publicada, aparecerá un cartel flotante abajo en el centro (**"Nueva versión disponible · Actualizar"**). Al tocar **Actualizar**, el IDE guarda tus cambios pendientes y recarga a la nueva versión automáticamente.
-- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.6.1 · Caché SW v55`), junto a los botones **Aplicar actualización ahora** (aparece en cuanto hay una versión lista para instalar en 1 toque), **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
+- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.7.0 · Caché SW v56`), junto a los botones **Aplicar actualización ahora** (aparece en cuanto hay una versión lista para instalar en 1 toque), **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
 
 ---
 
@@ -176,11 +176,12 @@ Al presionar el botón **Vista previa** en la barra superior:
 - **Auto-recarga inteligente (`Auto`):** estando acoplada, activá **Auto** para que archivos web (HTML/CSS/JS/TS) y Markdown se recarguen automáticamente tras `650 ms` de pausa al editar (se desactiva automáticamente en Python, SQL, C/C++ y cuando la pestaña pasa a segundo plano).
 - **Salto directo a línea y «Corregir con IA» desde consola multi-lenguaje:** cuando aparece un error en la consola de JS/TS/JSX/HTML, Python/Pyodide, SQL o compiladores C/C++/Rust/Go/Java/C#, cada entrada incluye botones táctiles **Ir a archivo:L#** (abre el archivo y salta directo a la línea exacta) y **Corregir con IA** (abre el Asistente IA con el error y `±25` líneas de contexto sin exponer claves ni tokens).
 
-### Emulador de medidas responsivas
-En la barra superior del modal de vista previa podés alternar el tamaño de pantalla:
-- **390px (Móvil):** simula la visualización en teléfonos modernos.
-- **820px (Tablet / iPad):** ajusta el contenedor al ancho clásico de tablets.
-- **100% (Escritorio):** aprovecha todo el ancho disponible del diálogo.
+### Simulador Realista de Dispositivos (iPhone / iPad)
+En la barra superior de la vista previa (en modos web/HTML y Markdown) contás con un simulador realista de hardware Apple en CSS puro:
+- **Botones rápidos (`iPhone` / `iPad` / `100%`) y selector de modelos:** alterná entre **iPhone SE (375×667 · Touch ID)**, **iPhone X (375×812 · Notch)**, **iPhone 16 Pro (402×874 · Dynamic Island)**, **iPhone Pro Max (440×956 · Dynamic Island)**, **iPad Air (820×1180)** y **Escritorio (100%)** (recordando tu último modelo de iPhone elegido).
+- **Rotación vertical / horizontal (`↻`):** girá cualquier dispositivo entre *Portrait* y *Landscape*, ajustando biseles, botones físicos, recorte lateral y barra de estado iOS al instante.
+- **Barra de Safari iOS (`Safari`):** simulá la barra superior o inferior de Safari mostrando el nombre del archivo activo y descontando su altura real del viewport interno.
+- **Autoajuste inteligente (*Auto-fit*):** el marco escala proporcionalmente (`20%–100%`) para caber íntegro tanto en el modal como en el Live Preview Dock acoplado sin recortes ni desbordes, mostrando las dimensiones y escala en tiempo real (ej. `375×812 · 72%`). En modos sin visor web (C/C++, SQL, Python), los controles de dispositivo se ocultan limpiamente sin perder tu modelo guardado.
 
 ### Soporte Integral de Imágenes en Vista Previa y HTML
 - **Incrustación automática en HTML:** Cuando visualizás un archivo HTML, el bundler incrusta automáticamente como Data URLs (Base64/SVG) todas las imágenes locales referenciadas en:

@@ -233,19 +233,32 @@ try {
     await page.screenshot({ path: path.join(OUT_DIR, "01-studio-ide-overview.png") });
   }
 
-  // 2. CAPTURE LIVE PREVIEW (WEB)
+  // 2. CAPTURE LIVE PREVIEW (WEB + SIMULADOR REALISTA DE DISPOSITIVOS)
   if (shouldCapture("02")) {
-    console.log("Opening web preview...");
+    console.log("Opening web preview with realistic iPhone Pro Max frame...");
     await clickEntryByExtension([".html"]);
     await new Promise((r) => setTimeout(r, 800));
 
     await page.click("#btn-live-preview");
     await page.waitForSelector("#preview-dialog[open]", { timeout: 8000 });
-    await new Promise((r) => setTimeout(r, 2500));
+    await page.waitForSelector("#preview-device-model", { timeout: 5000 });
+    await page.select("#preview-device-model", "iphone-pro-max");
+    await new Promise((r) => setTimeout(r, 300));
+    const safariPressed = await page.$eval(
+      "#btn-preview-safari-bar",
+      (el) => el.getAttribute("aria-pressed") === "true"
+    );
+    if (!safariPressed) {
+      await page.click("#btn-preview-safari-bar");
+    }
+    await new Promise((r) => setTimeout(r, 2200));
 
     console.log("Capturing 02-live-preview-responsive.png...");
     await page.screenshot({ path: path.join(OUT_DIR, "02-live-preview-responsive.png") });
 
+    // Restaurar modo escritorio (100%) y ocultar barra Safari para no alterar capturas posteriores
+    await page.click("#btn-preview-safari-bar").catch(() => undefined);
+    await page.click('.preview-device-btn[data-device="desktop"]').catch(() => undefined);
     await page.click("#btn-close-preview");
     await new Promise((r) => setTimeout(r, 800));
   }

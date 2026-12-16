@@ -12,6 +12,7 @@ import { PYTHON_FS_SAFE_EXTENSIONS, MAX_PYTHON_FS_FILES } from "../preview/pytho
 import { downloadBlob, isTouchOrMobileDevice } from "../utils/dom.js";
 import { readStoredValue, saveStoredValue } from "../utils/storage.js";
 import { createPreviewConsolePanel } from "./preview/previewConsolePanel.js";
+import { createDeviceFrameController } from "./preview/deviceFrameController.js";
 
 const PREVIEW_DOCK_MODE_KEY = "ide.preview.dockMode";
 const PREVIEW_AUTORELOAD_KEY = "ide.preview.autoReload";
@@ -182,8 +183,8 @@ export function initLivePreviewModal({
   const pageSelect = document.getElementById("preview-page-select");
   const backBtn = document.getElementById("btn-preview-back");
   const forwardBtn = document.getElementById("btn-preview-forward");
-  const navControls = dialog?.querySelector(".preview-nav-controls");
-  const deviceSwitcher = dialog?.querySelector(".preview-device-switcher");
+  const navControls = dialog?.querySelector?.(".preview-nav-controls") || null;
+  const deviceSwitcher = dialog?.querySelector?.(".preview-device-switcher") || null;
 
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = controller ? { signal: controller.signal } : undefined;
@@ -660,21 +661,38 @@ export function initLivePreviewModal({
     });
   }
 
-  const deviceButtons = dialog?.querySelectorAll(".preview-device-btn") || [];
-  deviceButtons.forEach((btn) => {
-    btn.setAttribute("aria-checked", String(btn.classList.contains("is-active")));
-    btn.addEventListener("click", () => {
-      const device = btn.getAttribute("data-device") || "desktop";
-      deviceButtons.forEach((b) => {
-        const isSelected = b === btn;
-        b.classList.toggle("is-active", isSelected);
-        b.setAttribute("aria-checked", String(isSelected));
-      });
-      if (iframe) {
-        iframe.className = `preview-iframe device-${device}`;
-      }
-    }, listenOpts);
+  const deviceButtons = dialog?.querySelectorAll?.(".preview-device-btn") || [];
+  const deviceFrameCtrl = createDeviceFrameController({
+    wrapperEl: iframeWrapper,
+    stageEl: document.getElementById("preview-device-stage"),
+    shellEl: document.getElementById("preview-device-shell"),
+    screenEl: document.getElementById("preview-device-screen"),
+    viewportEl: document.getElementById("preview-device-viewport"),
+    statusBarEl: document.getElementById("preview-device-statusbar"),
+    safariTopEl: document.getElementById("preview-safari-bar-top"),
+    safariBottomEl: document.getElementById("preview-safari-bar-bottom"),
+    safariUrlEls: dialog?.querySelectorAll?.(".preview-safari-url") || [],
+    homeIndicatorEl: document.getElementById("preview-device-home-indicator"),
+    homeBtnEl: document.getElementById("preview-device-home-btn"),
+    switcherEl: deviceSwitcher,
+    deviceButtons,
+    modelSelectEl: document.getElementById("preview-device-model"),
+    rotateBtnEl: document.getElementById("btn-preview-rotate"),
+    safariBarBtnEl: document.getElementById("btn-preview-safari-bar"),
+    metricsEl: document.getElementById("preview-device-metrics"),
+    getIframe: () => iframe,
+    listenOpts
   });
+
+  toggleConsoleBtn?.addEventListener?.(
+    "click",
+    () => {
+      if (!destroyed) {
+        deviceFrameCtrl.updateScale();
+      }
+    },
+    listenOpts
+  );
 
   if (bindOpenButton) {
     openBtn?.addEventListener("click", async () => {
@@ -740,6 +758,9 @@ export function initLivePreviewModal({
     }
     if (persist) {
       saveStoredValue(PREVIEW_DOCK_WIDTH_KEY, String(clamped));
+    }
+    if (isDockedActive && dockPanel && !dockPanel.hidden) {
+      deviceFrameCtrl.updateScale();
     }
     return clamped;
   }
@@ -888,6 +909,7 @@ export function initLivePreviewModal({
       }
     }
     syncDockControls();
+    deviceFrameCtrl.updateScale();
     if (wasDockedBefore !== isDockedActive && shouldRefreshReparentedIframe) {
       reloadCurrentPreview();
     }
@@ -1478,6 +1500,7 @@ export function initLivePreviewModal({
       }
     }
     syncDockControls();
+    deviceFrameCtrl.updateScale();
     await renderActiveTabPreview();
   }
 
@@ -1485,7 +1508,7 @@ export function initLivePreviewModal({
     stopIframe();
     clearConsoleOutput();
     hideWebNavigationControls();
-    if (deviceSwitcher) deviceSwitcher.hidden = true;
+    deviceFrameCtrl.setFrameEnabled(false);
 
     if (titleEl) titleEl.textContent = headerTitle;
     if (fileBadgeEl) {
@@ -1523,7 +1546,9 @@ export function initLivePreviewModal({
     if (cRunnerContainer) cRunnerContainer.hidden = true;
     const wasWrapperHidden = Boolean(iframeWrapper?.hidden);
     if (iframeWrapper) iframeWrapper.hidden = false;
-    if (deviceSwitcher) deviceSwitcher.hidden = false;
+    const frameEnabled = sandboxMode === "web" || sandboxMode === "markdown";
+    deviceFrameCtrl.setFrameEnabled(frameEnabled);
+    deviceFrameCtrl.setActiveUrlLabel(currentPreviewPath || headerTitle);
 
     if (titleEl) titleEl.textContent = headerTitle;
     if (fileBadgeEl) {
@@ -1562,12 +1587,14 @@ export function initLivePreviewModal({
         iframe = freshIframe;
         iframeNeedsReplacement = false;
         bindIframeLoad(iframe);
+        deviceFrameCtrl.syncIframeClass(freshIframe);
       } else {
         if (typeof iframe.setAttribute === "function") {
           iframe.setAttribute("sandbox", sandboxValue);
         }
         iframe.hidden = false;
         iframeNeedsReplacement = false;
+        deviceFrameCtrl.syncIframeClass(iframe);
       }
 
       if (typeof iframe.getBoundingClientRect === "function") {
@@ -1597,6 +1624,7 @@ export function initLivePreviewModal({
       }
     }
     syncDockControls();
+    deviceFrameCtrl.updateScale();
   }
 
   async function showCRunnerView(activeFile, companionFiles = [], expectedSeq = renderSeq, projectId = "") {
@@ -1604,7 +1632,7 @@ export function initLivePreviewModal({
     stopIframe();
     clearConsoleOutput();
     hideWebNavigationControls();
-    if (deviceSwitcher) deviceSwitcher.hidden = true;
+    deviceFrameCtrl.setFrameEnabled(false);
 
     const ext = getFileExtension(activeFile.path);
     const isC = C_EXTENSIONS.has(ext);
@@ -2148,6 +2176,7 @@ export function initLivePreviewModal({
       iframeLoadController?.abort();
       iframeLoadController = null;
       closeActiveChannelPort();
+      deviceFrameCtrl.destroy();
       controller?.abort();
     }
   };

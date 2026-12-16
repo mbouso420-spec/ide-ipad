@@ -355,7 +355,7 @@ describe("PWA One-Tap Update Banner & SW SKIP_WAITING", () => {
 
   test("sw.js maneja el mensaje SKIP_WAITING llamando a self.skipWaiting() e ignora otros mensajes", () => {
     const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-    assert.ok(swCode.includes('SHELL_CACHE = "studio-ide-shell-v55"'));
+    assert.ok(swCode.includes('SHELL_CACHE = "studio-ide-shell-v56"'));
 
     const listeners = new Map();
     let skipWaitingCalls = 0;

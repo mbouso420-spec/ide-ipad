@@ -71,7 +71,7 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
     await new Promise((resolve) => server?.close(resolve));
   });
 
-  test("Render iPadOS táctil, IndexedDB, SW v55, Formateo, Bundler ES Modules en CSP y WebCrypto en WebKit", async () => {
+  test("Render iPadOS táctil, IndexedDB, SW v56, Formateo, Bundler ES Modules en CSP y WebCrypto en WebKit", async () => {
     const page = await context.newPage();
     const pageErrors = [];
     const coldBootRequests = [];
@@ -93,14 +93,14 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
       "WebKit no debe descargar runtimes pesados (Pyodide/SQLite/tsc) durante el arranque en frío"
     );
 
-    // 1. Verificar Service Worker v55 accesible y sin desborde horizontal en iPad vertical (820x1180)
+    // 1. Verificar Service Worker v56 accesible y sin desborde horizontal en iPad vertical (820x1180)
     const swAssetOk = await page.evaluate(async () => {
       const res = await fetch("./sw.js");
       if (!res.ok) return false;
       const text = await res.text();
-      return text.includes("studio-ide-shell-v55");
+      return text.includes("studio-ide-shell-v56");
     });
-    assert.equal(swAssetOk, true, "sw.js debe servir studio-ide-shell-v55 en WebKit");
+    assert.equal(swAssetOk, true, "sw.js debe servir studio-ide-shell-v56 en WebKit");
 
     const portraitOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
@@ -796,5 +796,234 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
     assert.equal(loopGuardAudit.withTamper, true, "LoopGuard debe resistir Function.prototype.constructor + with(...) en WebKit");
 
     assert.deepEqual(pageErrors, [], `Errores JS detectados en v1.6.1 hardening WebKit: ${pageErrors.join("; ")}`);
+  });
+
+  test("v1.7.0 Simulador Realista de Dispositivos en WebKit (iPhone X / Pro Max, Notch, Island, Rotación, Safari Bar y SQL)", async () => {
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await page.route("**/*", async (route) => {
+      const u = route.request().url();
+      if (u.includes("sql-wasm.js")) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/javascript; charset=utf-8",
+          headers: { "Access-Control-Allow-Origin": "*" },
+          body: `self.initSqlJs = async function () {
+            return {
+              Database: class {
+                run() {}
+                exec() { return [{ columns: ["ok"], values: [[1]] }]; }
+                getRowsModified() { return 0; }
+                close() {}
+              }
+            };
+          };`
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.goto(`${baseUrl}/index.html`, { waitUntil: "domcontentloaded", timeout: 20000 });
+    await page.waitForSelector(".tree-node-btn", { state: "attached", timeout: 15000 });
+
+    await page.evaluate(async () => {
+      const dbMod = await import("./js/storage/workspaceDb.js");
+      await dbMod.upsertEntry("espacio-local", "wk_frame.html", {
+        isFolder: false,
+        content:
+          '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>' +
+          '<body style="margin:0"><main id="wk-frame-box" style="padding:12px">WK_DEVICE_FRAME_E2E</main></body></html>'
+      });
+      await dbMod.upsertEntry("espacio-local", "wk_frame.sql", {
+        isFolder: false,
+        content: "SELECT 1 AS ok;"
+      });
+    });
+
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
+    await page.waitForSelector(".tree-node-btn", { state: "attached", timeout: 15000 });
+
+    const openFileInTree = async (name) => {
+      const ok = await page.evaluate((targetName) => {
+        const btn = Array.from(document.querySelectorAll(".tree-node-btn")).find((el) =>
+          (el.textContent || "").includes(targetName)
+        );
+        if (!btn) return false;
+        btn.click();
+        return true;
+      }, name);
+      assert.equal(ok, true, `${name} debe abrirse desde el Explorador en WebKit`);
+      await page.waitForTimeout(250);
+    };
+
+    await openFileInTree("wk_frame.html");
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 10000 });
+    await page.waitForFunction(
+      () => (document.getElementById("preview-file-badge")?.textContent || "").includes("wk_frame.html"),
+      null,
+      { timeout: 8000 }
+    );
+
+    const getIframeDims = async () => {
+      const handle = await page.locator("#preview-iframe").elementHandle();
+      const frame = await handle.contentFrame();
+      await frame.waitForSelector("#wk-frame-box", { timeout: 8000 });
+      return frame.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    };
+
+    // 1. iPhone X (Notch 375x812)
+    await page.selectOption("#preview-device-model", "iphone-x");
+    await page.waitForTimeout(200);
+
+    const xState = await page.evaluate(() => {
+      const stage = document.getElementById("preview-device-stage");
+      const notch = document.querySelector(".device-cutout-notch");
+      const metrics = document.getElementById("preview-device-metrics")?.textContent || "";
+      return {
+        isFramed: stage?.classList.contains("is-framed"),
+        model: stage?.dataset?.deviceModel,
+        notchDisplay: notch ? getComputedStyle(notch).display : "none",
+        metrics,
+        overflow: document.documentElement.scrollWidth > window.innerWidth
+      };
+    });
+    assert.equal(xState.isFramed, true, "Debe activar .preview-device-stage.is-framed en WebKit");
+    assert.equal(xState.model, "iphone-x");
+    assert.notEqual(xState.notchDisplay, "none", "El notch debe ser visible en WebKit");
+    assert.match(xState.metrics, /^375×812 · (\d+)%$/);
+    const xScalePct = Number(xState.metrics.match(/· (\d+)%$/)?.[1] || "999");
+    assert.ok(xScalePct > 0 && xScalePct <= 100, `Escala iPhone X WebKit fuera de rango: ${xState.metrics}`);
+    assert.equal(xState.overflow, false, "WebKit no debe tener desborde horizontal");
+
+    const xDims = await getIframeDims();
+    assert.equal(xDims.width, 375, "window.innerWidth interno en WebKit debe ser 375 en iPhone X");
+
+    // 2. Cambiar a iPhone Pro Max (Dynamic Island 440x956)
+    await page.selectOption("#preview-device-model", "iphone-pro-max");
+    await page.waitForTimeout(250);
+
+    const pmState = await page.evaluate(() => {
+      const stage = document.getElementById("preview-device-stage");
+      const wrapper = document.getElementById("preview-iframe-wrapper");
+      const island = document.querySelector(".device-cutout-island");
+      const sr = stage.getBoundingClientRect();
+      const wr = wrapper.getBoundingClientRect();
+      return {
+        model: stage?.dataset?.deviceModel,
+        islandDisplay: island ? getComputedStyle(island).display : "none",
+        fitsInside:
+          sr.left >= wr.left - 1 &&
+          sr.top >= wr.top - 1 &&
+          sr.right <= wr.right + 1 &&
+          sr.bottom <= wr.bottom + 1,
+        sr: { left: sr.left, top: sr.top, right: sr.right, bottom: sr.bottom },
+        wr: { left: wr.left, top: wr.top, right: wr.right, bottom: wr.bottom }
+      };
+    });
+    assert.equal(pmState.model, "iphone-pro-max");
+    assert.notEqual(pmState.islandDisplay, "none", "Dynamic Island debe ser visible en WebKit");
+    assert.equal(
+      pmState.fitsInside,
+      true,
+      `El marco escalado en WebKit debe caber dentro de #preview-iframe-wrapper: stage=${JSON.stringify(pmState.sr)} wrapper=${JSON.stringify(pmState.wr)}`
+    );
+    const pmDims = await getIframeDims();
+    assert.equal(pmDims.width, 440, "window.innerWidth interno en WebKit debe ser 440");
+
+    // 3. Rotar a horizontal (landscape: 956x440)
+    await page.click("#btn-preview-rotate");
+    await page.waitForTimeout(250);
+    const landscapeState = await page.evaluate(() => ({
+      orientation: document.getElementById("preview-device-stage")?.dataset?.orientation,
+      metrics: document.getElementById("preview-device-metrics")?.textContent || ""
+    }));
+    assert.equal(landscapeState.orientation, "landscape");
+    assert.match(landscapeState.metrics, /^956×440 · \d+%$/);
+    const landscapeDims = await getIframeDims();
+    assert.equal(landscapeDims.width, 956, "window.innerWidth interno en landscape WebKit debe ser 956");
+
+    // 4. Activar barra Safari (#preview-safari-bar-bottom) -> height 388
+    await page.click("#btn-preview-safari-bar");
+    await page.waitForTimeout(200);
+    const safariState = await page.evaluate(() => {
+      const bar = document.getElementById("preview-safari-bar-bottom");
+      const urlText = bar?.querySelector(".preview-safari-url")?.textContent || "";
+      return {
+        hidden: bar?.hidden,
+        display: bar ? getComputedStyle(bar).display : "none",
+        urlText
+      };
+    });
+    assert.equal(safariState.hidden, false);
+    assert.notEqual(safariState.display, "none", "La barra inferior de Safari debe estar visible en WebKit");
+    assert.ok(safariState.urlText.includes("wk_frame.html"), `URL Safari inesperada en WebKit: ${safariState.urlText}`);
+    const safariDims = await getIframeDims();
+    assert.equal(safariDims.height, 388, "window.innerHeight en WebKit debe reducirse a 388 con Safari bar activa");
+
+    // 5. Volver a Escritorio (100%)
+    await page.click('.preview-device-btn[data-device="desktop"]');
+    await page.waitForTimeout(200);
+    const desktopState = await page.evaluate(() => {
+      const stage = document.getElementById("preview-device-stage");
+      return {
+        isDesktop: stage?.classList.contains("is-desktop"),
+        isFramed: stage?.classList.contains("is-framed")
+      };
+    });
+    assert.equal(desktopState.isDesktop, true);
+    assert.equal(desktopState.isFramed, false);
+
+    // 6. Activar iPhone Pro Max, abrir SQL (oculta controles) y volver a HTML (restaura marco)
+    await page.selectOption("#preview-device-model", "iphone-pro-max");
+    await page.waitForTimeout(150);
+    await page.click("#btn-close-preview");
+    await page.waitForTimeout(200);
+
+    await openFileInTree("wk_frame.sql");
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 10000 });
+    await page.waitForFunction(
+      () =>
+        (document.getElementById("preview-file-badge")?.textContent || "").includes("wk_frame.sql") &&
+        document.getElementById("preview-device-model")?.hidden === true,
+      null,
+      { timeout: 10000 }
+    );
+    const sqlModeHidden = await page.evaluate(() => ({
+      switcherHidden: document.querySelector(".preview-device-switcher")?.hidden,
+      modelHidden: document.getElementById("preview-device-model")?.hidden
+    }));
+    assert.equal(sqlModeHidden.switcherHidden, true, "Modo SQL en WebKit debe ocultar .preview-device-switcher");
+    assert.equal(sqlModeHidden.modelHidden, true, "Modo SQL en WebKit debe ocultar #preview-device-model");
+    await page.click("#btn-close-preview");
+    await page.waitForTimeout(200);
+
+    await openFileInTree("wk_frame.html");
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 10000 });
+    await page.waitForFunction(
+      () => (document.getElementById("preview-file-badge")?.textContent || "").includes("wk_frame.html"),
+      null,
+      { timeout: 8000 }
+    );
+    const restoredState = await page.evaluate(() => {
+      const stage = document.getElementById("preview-device-stage");
+      return {
+        switcherHidden: document.querySelector(".preview-device-switcher")?.hidden,
+        isFramed: stage?.classList.contains("is-framed"),
+        model: stage?.dataset?.deviceModel
+      };
+    });
+    assert.equal(restoredState.switcherHidden, false);
+    assert.equal(restoredState.isFramed, true, "Volver a HTML en WebKit debe restaurar el marco");
+    assert.equal(restoredState.model, "iphone-pro-max");
+
+    await page.click("#btn-close-preview");
+    assert.deepEqual(pageErrors, [], `Errores JS detectados en Device Frame WebKit E2E: ${pageErrors.join("; ")}`);
   });
 });

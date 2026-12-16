@@ -1026,6 +1026,7 @@
 .preview-iframe-wrapper {
   flex: 1;
   min-height: 0;
+  position: relative;
   display: flex;
   justify-content: center;
   align-items: stretch;
@@ -1048,12 +1049,14 @@
 
 .preview-iframe.device-mobile {
   max-width: 390px;
+  margin-inline: auto;
   box-shadow: var(--shadow-card);
   border-inline: var(--rule-hair) solid var(--color-rule-strong);
 }
 
 .preview-iframe.device-tablet {
   max-width: 820px;
+  margin-inline: auto;
   box-shadow: var(--shadow-card);
   border-inline: var(--rule-hair) solid var(--color-rule-strong);
 }

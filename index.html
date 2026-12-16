@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="./css/editor.css">
   <link rel="stylesheet" href="./css/chat.css">
   <link rel="stylesheet" href="./css/workspace.css">
+  <link rel="stylesheet" href="./css/device-frames.css">
   <link rel="stylesheet" href="./css/app.css">
   <script type="importmap">
     {
@@ -921,15 +922,27 @@
           </div>
           <select id="preview-page-select" class="field-control code-font preview-page-select" aria-label="Página HTML activa" hidden></select>
           <div class="preview-device-switcher" role="radiogroup" aria-label="Tamaño de emulación de pantalla">
-            <button type="button" class="btn btn-ghost btn-sm preview-device-btn" role="radio" aria-checked="false" data-device="mobile" title="Móvil (390px)">
-              <span>390px</span>
+            <button type="button" class="btn btn-ghost btn-sm preview-device-btn" role="radio" aria-checked="false" data-device="mobile" title="Emular iPhone">
+              <span>iPhone</span>
             </button>
-            <button type="button" class="btn btn-ghost btn-sm preview-device-btn" role="radio" aria-checked="false" data-device="tablet" title="Tablet / iPad (820px)">
-              <span>820px</span>
+            <button type="button" class="btn btn-ghost btn-sm preview-device-btn" role="radio" aria-checked="false" data-device="tablet" title="Emular iPad">
+              <span>iPad</span>
             </button>
             <button type="button" class="btn btn-ghost btn-sm preview-device-btn is-active" role="radio" aria-checked="true" data-device="desktop" title="Escritorio (100%)">
               <span>100%</span>
             </button>
+          </div>
+          <div class="preview-device-controls">
+            <select id="preview-device-model" class="field-control code-font preview-device-select" aria-label="Modelo de dispositivo"></select>
+            <button type="button" id="btn-preview-rotate" class="btn btn-ghost btn-sm btn-icon preview-device-extra-btn" aria-pressed="false" aria-label="Rotar dispositivo (vertical / horizontal)" title="Rotar dispositivo" hidden>
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                <path d="M21 3v6h-6"></path>
+                <rect x="9" y="8" width="6" height="9" rx="1"></rect>
+              </svg>
+            </button>
+            <button type="button" id="btn-preview-safari-bar" class="btn btn-ghost btn-sm preview-device-extra-btn" aria-pressed="false" title="Mostrar u ocultar barra de Safari iOS" hidden>Safari</button>
+            <span id="preview-device-metrics" class="preview-device-metrics code-font" hidden></span>
           </div>
           <button type="button" id="btn-preview-js-mode" class="btn btn-ghost btn-sm" hidden></button>
           <button type="button" id="btn-preview-reload" class="btn btn-ghost btn-sm" title="Recargar vista previa">
@@ -962,14 +975,83 @@
         </div>
 
         <div id="preview-iframe-wrapper" class="preview-iframe-wrapper">
-          <iframe
-            id="preview-iframe"
-            class="preview-iframe device-desktop"
-            sandbox="allow-scripts"
-            referrerpolicy="no-referrer"
-            allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'; display-capture 'none'"
-            title="Vista previa web en vivo"
-          ></iframe>
+          <div id="preview-device-stage" class="preview-device-stage is-desktop" data-device-model="desktop" data-cutout="none" data-orientation="portrait" data-safari-bar="false" data-safari-pos="none">
+            <div id="preview-device-shell" class="preview-device-shell">
+              <span class="device-hw-btn device-hw-silent" aria-hidden="true"></span>
+              <span class="device-hw-btn device-hw-vol-up" aria-hidden="true"></span>
+              <span class="device-hw-btn device-hw-vol-down" aria-hidden="true"></span>
+              <span class="device-hw-btn device-hw-power" aria-hidden="true"></span>
+              <div class="device-se-top" aria-hidden="true">
+                <span class="device-se-cam"></span>
+                <span class="device-se-speaker"></span>
+              </div>
+              <div id="preview-device-screen" class="preview-device-screen">
+                <div class="device-cutout-notch" aria-hidden="true">
+                  <span class="device-notch-speaker"></span>
+                  <span class="device-notch-cam"></span>
+                </div>
+                <div class="device-cutout-island" aria-hidden="true">
+                  <span class="device-island-cam"></span>
+                </div>
+                <div class="device-cutout-ipad-cam" aria-hidden="true"></div>
+                <div id="preview-device-statusbar" class="preview-device-statusbar" aria-hidden="true" hidden>
+                  <span class="device-status-time">9:41</span>
+                  <span class="device-status-icons">
+                    <svg width="16" height="11" viewBox="0 0 16 11" fill="currentColor" aria-hidden="true">
+                      <rect x="0.5" y="7.5" width="2.4" height="3" rx="0.6"></rect>
+                      <rect x="4.2" y="5.5" width="2.4" height="5" rx="0.6"></rect>
+                      <rect x="7.9" y="3" width="2.4" height="7.5" rx="0.6"></rect>
+                      <rect x="11.6" y="0.5" width="2.4" height="10" rx="0.6"></rect>
+                    </svg>
+                    <svg width="15" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                      <path d="M1.5 4.2a9.8 9.8 0 0 1 13 0"></path>
+                      <path d="M4.2 7a6 6 0 0 1 7.6 0"></path>
+                      <circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"></circle>
+                    </svg>
+                    <svg width="24" height="12" viewBox="0 0 25 12" fill="none" aria-hidden="true">
+                      <rect x="0.75" y="0.75" width="20.5" height="10.5" rx="2.75" stroke="currentColor" stroke-width="1.3" stroke-opacity="0.45"></rect>
+                      <rect x="2.5" y="2.5" width="17" height="7" rx="1.4" fill="currentColor"></rect>
+                      <path d="M22.8 4.2v3.6a1.4 1.4 0 0 0 0-3.6z" fill="currentColor" fill-opacity="0.55"></path>
+                    </svg>
+                  </span>
+                </div>
+                <div id="preview-safari-bar-top" class="preview-safari-bar preview-safari-bar-top" aria-hidden="true" hidden>
+                  <span class="preview-safari-nav" aria-hidden="true">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg>
+                  </span>
+                  <span class="preview-safari-pill">
+                    <svg class="preview-safari-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                    <span class="preview-safari-url">index.html</span>
+                    <svg class="preview-safari-refresh" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v5h-5"></path></svg>
+                  </span>
+                </div>
+                <div id="preview-device-viewport" class="preview-device-viewport">
+                  <iframe
+                    id="preview-iframe"
+                    class="preview-iframe device-desktop"
+                    sandbox="allow-scripts"
+                    referrerpolicy="no-referrer"
+                    allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'; display-capture 'none'"
+                    title="Vista previa web en vivo"
+                  ></iframe>
+                </div>
+                <div id="preview-safari-bar-bottom" class="preview-safari-bar preview-safari-bar-bottom" aria-hidden="true" hidden>
+                  <span class="preview-safari-nav" aria-hidden="true">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg>
+                  </span>
+                  <span class="preview-safari-pill">
+                    <svg class="preview-safari-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                    <span class="preview-safari-url">index.html</span>
+                    <svg class="preview-safari-refresh" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v5h-5"></path></svg>
+                  </span>
+                </div>
+                <div id="preview-device-home-indicator" class="preview-device-home-indicator" aria-hidden="true" hidden></div>
+              </div>
+              <div id="preview-device-home-btn" class="preview-device-home-btn" aria-hidden="true" hidden></div>
+            </div>
+          </div>
         </div>
 
         <div id="preview-c-runner" class="preview-c-runner" hidden></div>

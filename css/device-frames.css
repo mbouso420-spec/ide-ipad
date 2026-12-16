@@ -1,0 +1,803 @@
+/* ==========================================================================
+   Marcos de Hardware Realistas en CSS Puro para Vista Previa (iPhone / iPad)
+   100% offline-first (sin imágenes ni URLs externas) y compatible con temas.
+   ========================================================================== */
+
+/* Garantiza que [hidden] siempre prevalezca sobre display: flex / inline-flex */
+.preview-device-controls[hidden],
+.preview-device-select[hidden],
+.preview-device-extra-btn[hidden],
+.preview-device-metrics[hidden],
+.preview-device-statusbar[hidden],
+.preview-safari-bar[hidden],
+.preview-device-home-indicator[hidden],
+.preview-device-home-btn[hidden] {
+  display: none !important;
+}
+
+/* 1. Controles de dispositivo en la barra de herramientas */
+.preview-device-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.preview-device-select {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 145px;
+  max-width: 210px;
+  min-height: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding-block: var(--space-3xs);
+  padding-inline: var(--space-xs);
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-micro) var(--ease-out),
+    background-color var(--dur-micro) var(--ease-out);
+}
+
+.preview-device-select:hover {
+  background: var(--color-paper-3);
+  border-color: var(--color-rule-strong);
+}
+
+.preview-device-select:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
+}
+
+.preview-device-extra-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: var(--control-height-sm);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-ink-2);
+}
+
+.preview-device-extra-btn:hover {
+  background: var(--color-paper-3);
+  border-color: var(--color-rule-strong);
+  color: var(--color-ink);
+}
+
+.preview-device-extra-btn[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+  font-weight: 600;
+}
+
+.preview-device-metrics {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height-sm);
+  padding-block: 2px;
+  padding-inline: var(--space-xs);
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  user-select: none;
+}
+
+@media (pointer: coarse) {
+  .preview-device-btn,
+  .preview-device-select,
+  .preview-device-extra-btn {
+    min-height: 44px;
+  }
+
+  .preview-device-select {
+    height: auto;
+    font-size: var(--text-touch-input);
+  }
+
+  .preview-device-extra-btn.btn-icon {
+    min-width: 44px;
+  }
+}
+
+/* 2. Contenedor escenario y modo Escritorio (100% passthrough sin marco) */
+#preview-iframe-wrapper.has-device-frame {
+  --device-drop-shadow:
+    0 26px 60px rgba(0, 0, 0, 0.58),
+    0 8px 22px rgba(0, 0, 0, 0.38);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 12px;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--color-accent) 9%, transparent), transparent 72%),
+    var(--color-editor-bg);
+}
+
+[data-theme="studio-light"] #preview-iframe-wrapper.has-device-frame,
+[data-theme="solarized-light"] #preview-iframe-wrapper.has-device-frame {
+  --device-drop-shadow:
+    0 22px 48px rgba(15, 23, 42, 0.24),
+    0 6px 16px rgba(15, 23, 42, 0.14);
+}
+
+.preview-device-stage.is-desktop,
+.preview-device-stage.is-desktop .preview-device-shell,
+.preview-device-stage.is-desktop .preview-device-screen,
+.preview-device-stage.is-desktop .preview-device-viewport {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+}
+
+.preview-device-stage.is-desktop .preview-device-screen {
+  flex-direction: column;
+}
+
+.preview-device-stage.is-desktop .preview-device-viewport {
+  justify-content: center;
+  align-items: stretch;
+}
+
+.preview-device-stage.is-desktop .device-hw-btn,
+.preview-device-stage.is-desktop .device-se-top,
+.preview-device-stage.is-desktop .device-cutout-notch,
+.preview-device-stage.is-desktop .device-cutout-island,
+.preview-device-stage.is-desktop .device-cutout-ipad-cam,
+.preview-device-stage.is-desktop .preview-device-statusbar,
+.preview-device-stage.is-desktop .preview-safari-bar,
+.preview-device-stage.is-desktop .preview-device-home-indicator,
+.preview-device-stage.is-desktop .preview-device-home-btn {
+  display: none;
+}
+
+/* 3. Escenario escalado con hardware físico */
+.preview-device-stage.is-framed {
+  width: calc(var(--device-outer-w) * var(--device-scale, 1));
+  height: calc(var(--device-outer-h) * var(--device-scale, 1));
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.preview-device-stage.is-framed .preview-device-shell {
+  width: var(--device-outer-w);
+  height: var(--device-outer-h);
+  transform: scale(var(--device-scale, 1));
+  transform-origin: top left;
+  position: relative;
+  box-sizing: border-box;
+  padding: var(--device-bezel-y) var(--device-bezel-x);
+  border-radius: 50px;
+  background: #0a0b0f;
+  box-shadow:
+    var(--device-drop-shadow, 0 26px 60px rgba(0, 0, 0, 0.58)),
+    0 0 0 2px #454a56,
+    inset 0 0 0 2px rgba(255, 255, 255, 0.14);
+}
+
+/* Chasis metálicos multicapa por modelo */
+.preview-device-stage.is-framed[data-device-model="iphone-x"] .preview-device-shell {
+  border-radius: 50px;
+  background: linear-gradient(145deg, #1b1e26 0%, #090a0e 36%, #07080b 70%, #161920 100%);
+  box-shadow:
+    var(--device-drop-shadow, 0 26px 60px rgba(0, 0, 0, 0.58)),
+    0 0 0 2px #4c5260,
+    0 0 0 3px #14171d,
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 0 0 3px #0c0d11,
+    inset 0 0 0 4px rgba(255, 255, 255, 0.06);
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-16-pro"] .preview-device-shell {
+  border-radius: 56px;
+  background: linear-gradient(135deg, #2b2d32 0%, #101115 28%, #090a0d 72%, #23252a 100%);
+  box-shadow:
+    var(--device-drop-shadow, 0 26px 60px rgba(0, 0, 0, 0.58)),
+    0 0 0 1.5px #5e626b,
+    0 0 0 3px #191a1f,
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.22),
+    inset 0 0 0 4px #08090c;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-pro-max"] .preview-device-shell {
+  border-radius: 58px;
+  background: linear-gradient(135deg, #2d2e33 0%, #111216 26%, #08090c 74%, #25272c 100%);
+  box-shadow:
+    var(--device-drop-shadow, 0 26px 60px rgba(0, 0, 0, 0.58)),
+    0 0 0 1.5px #666972,
+    0 0 0 3px #191a1f,
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.22),
+    inset 0 0 0 4px #08090c;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"] .preview-device-shell {
+  border-radius: 44px;
+  background: linear-gradient(155deg, #1b1d22 0%, #0d0e12 45%, #090a0d 100%);
+  box-shadow:
+    var(--device-drop-shadow, 0 26px 60px rgba(0, 0, 0, 0.58)),
+    0 0 0 1.5px #424754,
+    0 0 0 3px #14161b,
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.14),
+    inset 0 0 0 3px #0c0d11;
+}
+
+.preview-device-stage.is-framed[data-device-model="ipad-air"] .preview-device-shell {
+  border-radius: 30px;
+  background: linear-gradient(145deg, #252932 0%, #101216 32%, #0c0e12 72%, #1e222a 100%);
+  box-shadow:
+    var(--device-drop-shadow, 0 26px 60px rgba(0, 0, 0, 0.58)),
+    0 0 0 2px #666c78,
+    0 0 0 3.5px #22262e,
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.18),
+    inset 0 0 0 4px #0a0c0f;
+}
+
+/* Botones físicos laterales (vertical -> horizontal) */
+.device-hw-btn {
+  position: absolute;
+  display: block;
+  background: linear-gradient(180deg, #565b67 0%, #2a2d34 50%, #40444e 100%);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.preview-device-stage.is-framed .device-hw-silent {
+  left: -5px;
+  top: 96px;
+  width: 3px;
+  height: 26px;
+  border-radius: 2px 0 0 2px;
+}
+
+.preview-device-stage.is-framed .device-hw-vol-up {
+  left: -5px;
+  top: 142px;
+  width: 3px;
+  height: 48px;
+  border-radius: 2px 0 0 2px;
+}
+
+.preview-device-stage.is-framed .device-hw-vol-down {
+  left: -5px;
+  top: 202px;
+  width: 3px;
+  height: 48px;
+  border-radius: 2px 0 0 2px;
+}
+
+.preview-device-stage.is-framed .device-hw-power {
+  right: -5px;
+  top: 162px;
+  width: 3px;
+  height: 70px;
+  border-radius: 0 2px 2px 0;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"] .device-hw-silent {
+  top: 86px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"] .device-hw-vol-up {
+  top: 128px;
+  height: 44px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"] .device-hw-vol-down {
+  top: 184px;
+  height: 44px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"] .device-hw-power {
+  top: 132px;
+  height: 52px;
+}
+
+.preview-device-stage.is-framed[data-device-model="ipad-air"] .device-hw-silent {
+  display: none;
+}
+
+.preview-device-stage.is-framed[data-orientation="landscape"] .device-hw-btn {
+  background: linear-gradient(90deg, #565b67 0%, #2a2d34 50%, #40444e 100%);
+}
+
+.preview-device-stage.is-framed[data-orientation="landscape"] .device-hw-silent {
+  top: auto;
+  bottom: -5px;
+  left: 96px;
+  width: 26px;
+  height: 3px;
+  border-radius: 0 0 2px 2px;
+}
+
+.preview-device-stage.is-framed[data-orientation="landscape"] .device-hw-vol-up {
+  top: auto;
+  bottom: -5px;
+  left: 142px;
+  width: 48px;
+  height: 3px;
+  border-radius: 0 0 2px 2px;
+}
+
+.preview-device-stage.is-framed[data-orientation="landscape"] .device-hw-vol-down {
+  top: auto;
+  bottom: -5px;
+  left: 202px;
+  width: 48px;
+  height: 3px;
+  border-radius: 0 0 2px 2px;
+}
+
+.preview-device-stage.is-framed[data-orientation="landscape"] .device-hw-power {
+  right: auto;
+  top: -5px;
+  left: 162px;
+  width: 70px;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"][data-orientation="landscape"] .device-hw-silent {
+  left: 86px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"][data-orientation="landscape"] .device-hw-vol-up {
+  left: 128px;
+  width: 44px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"][data-orientation="landscape"] .device-hw-vol-down {
+  left: 184px;
+  width: 44px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"][data-orientation="landscape"] .device-hw-power {
+  left: 132px;
+  width: 52px;
+}
+
+/* Elementos de bisel para iPhone SE (cámara/auricular y botón Touch ID) */
+.device-se-top {
+  display: none;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"] .device-se-top {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"][data-orientation="landscape"] .device-se-top {
+  top: 50%;
+  left: 18px;
+  transform: translateY(-50%);
+  flex-direction: row;
+}
+
+.device-se-cam {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #2f558f 0%, #0e1726 55%, #05070b 100%);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.1);
+}
+
+.device-se-speaker {
+  width: 54px;
+  height: 5px;
+  border-radius: 999px;
+  background: #1d2027;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"][data-orientation="landscape"] .device-se-speaker {
+  width: 5px;
+  height: 54px;
+}
+
+.preview-device-home-btn {
+  display: none;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"] .preview-device-home-btn {
+  display: block;
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 42%, #171920 0%, #090a0d 78%, #050608 100%);
+  box-shadow:
+    0 0 0 2px #525763,
+    inset 0 1px 3px rgba(0, 0, 0, 0.9),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"][data-orientation="landscape"] .preview-device-home-btn {
+  bottom: auto;
+  left: auto;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* Pantalla interna y recortes de cámara/sensores */
+.preview-device-stage.is-framed .preview-device-screen {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #ffffff;
+  border-radius: 38px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-x"] .preview-device-screen {
+  border-radius: 38px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-16-pro"] .preview-device-screen,
+.preview-device-stage.is-framed[data-device-model="iphone-pro-max"] .preview-device-screen {
+  border-radius: 44px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"] .preview-device-screen {
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.preview-device-stage.is-framed[data-device-model="ipad-air"] .preview-device-screen {
+  border-radius: 18px;
+}
+
+/* Notch clásico (iPhone X) */
+.device-cutout-notch {
+  display: none;
+}
+
+.preview-device-stage.is-framed[data-cutout="notch"] .device-cutout-notch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 176px;
+  height: 28px;
+  background: #07080b;
+  border-bottom-left-radius: 18px;
+  border-bottom-right-radius: 18px;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.preview-device-stage.is-framed[data-cutout="notch"][data-orientation="landscape"] .device-cutout-notch {
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 176px;
+  flex-direction: column;
+  border-bottom-left-radius: 0;
+  border-top-right-radius: 18px;
+  border-bottom-right-radius: 18px;
+}
+
+.device-notch-speaker {
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: #1d2028;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.9);
+}
+
+.preview-device-stage.is-framed[data-cutout="notch"][data-orientation="landscape"] .device-notch-speaker {
+  width: 4px;
+  height: 44px;
+}
+
+.device-notch-cam {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #3b6fb6 0%, #10203a 55%, #05080f 100%);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09);
+}
+
+/* Dynamic Island (iPhone 16 Pro / Pro Max) */
+.device-cutout-island {
+  display: none;
+}
+
+.preview-device-stage.is-framed[data-cutout="dynamic-island"] .device-cutout-island {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline: 10px;
+  position: absolute;
+  top: 11px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 112px;
+  height: 32px;
+  border-radius: 999px;
+  background: #050608;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 1px 3px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.preview-device-stage.is-framed[data-cutout="dynamic-island"][data-orientation="landscape"] .device-cutout-island {
+  top: 50%;
+  left: 11px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 112px;
+  flex-direction: column;
+  padding-inline: 0;
+  padding-block: 10px;
+}
+
+.device-island-cam {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #3c74c2 0%, #11223d 52%, #04070d 100%);
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.06),
+    inset 0 0 2px rgba(96, 165, 250, 0.35);
+}
+
+/* Cámara frontal discreta de iPad Air */
+.device-cutout-ipad-cam {
+  display: none;
+}
+
+.preview-device-stage.is-framed[data-device-model="ipad-air"] .device-cutout-ipad-cam {
+  display: block;
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #3b6fb6 0%, #0e192c 60%, #05070b 100%);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.14);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.preview-device-stage.is-framed[data-device-model="ipad-air"][data-orientation="landscape"] .device-cutout-ipad-cam {
+  top: 50%;
+  left: 5px;
+  transform: translateY(-50%);
+}
+
+/* Barra de estado iOS simulada */
+.preview-device-statusbar {
+  height: var(--device-status-h);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 22px;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--font-body);
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  z-index: 4;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-x"] .preview-device-statusbar,
+.preview-device-stage.is-framed[data-device-model="iphone-16-pro"] .preview-device-statusbar,
+.preview-device-stage.is-framed[data-device-model="iphone-pro-max"] .preview-device-statusbar {
+  padding-inline: 26px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-16-pro"] .preview-device-statusbar,
+.preview-device-stage.is-framed[data-device-model="iphone-pro-max"] .preview-device-statusbar {
+  padding-top: 3px;
+}
+
+.preview-device-stage.is-framed[data-device-model="iphone-se"] .preview-device-statusbar {
+  padding-inline: 10px;
+  font-size: 12px;
+}
+
+.preview-device-stage.is-framed[data-device-model="ipad-air"] .preview-device-statusbar {
+  padding-inline: 18px;
+  font-size: 12px;
+}
+
+.device-status-time {
+  letter-spacing: -0.01em;
+}
+
+.device-status-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #0f172a;
+}
+
+.device-status-icons svg {
+  height: 12px;
+  width: auto;
+  display: block;
+}
+
+/* Barras simuladas de Safari iOS (superior / inferior) */
+.preview-safari-bar {
+  height: var(--device-safari-h);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 12px;
+  box-sizing: border-box;
+  background: #f8fafc;
+  color: #0f172a;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--font-body);
+  font-size: 12px;
+  user-select: none;
+  z-index: 4;
+}
+
+.preview-safari-bar-top {
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.preview-safari-bar-bottom {
+  border-top: 1px solid #e2e8f0;
+  padding-bottom: 14px;
+  background: rgba(248, 250, 252, 0.96);
+}
+
+.preview-device-stage.is-framed[data-orientation="landscape"] .preview-safari-bar-bottom {
+  padding-bottom: 10px;
+}
+
+.preview-safari-bar svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: #475569;
+}
+
+.preview-safari-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.preview-safari-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.preview-safari-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.preview-safari-bar .preview-safari-lock,
+.preview-safari-bar .preview-safari-refresh {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+/* Viewport e iframe interno */
+.preview-device-stage.is-framed .preview-device-viewport {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+}
+
+.preview-device-stage.is-framed .preview-iframe {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  border: 0;
+  box-shadow: none;
+  flex: 1 1 auto;
+}
+
+/* Indicador Home iOS moderno */
+.preview-device-home-indicator {
+  position: absolute;
+  left: 50%;
+  bottom: 7px;
+  transform: translateX(-50%);
+  width: 134px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.preview-device-stage.is-framed[data-device-model="ipad-air"] .preview-device-home-indicator {
+  width: 160px;
+}
+
+.preview-device-stage.is-framed[data-orientation="landscape"] .preview-device-home-indicator {
+  width: 100px;
+  bottom: 5px;
+}
+
+.preview-device-stage.is-framed[data-device-model="ipad-air"][data-orientation="landscape"] .preview-device-home-indicator {
+  width: 140px;
+}
