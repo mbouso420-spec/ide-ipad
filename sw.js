@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v54";
+const SHELL_CACHE = "studio-ide-shell-v55";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -43,6 +43,8 @@ const APP_SHELL_URLS = [
   "./js/ai/mentionPopover.js",
   "./js/ai/projectContextGraph.js",
   "./js/ai/providers.js",
+  "./js/ai/providers/credentialsStore.js",
+  "./js/ai/providers/quotaTracker.js",
   "./js/app.js",
   "./js/editor/autocompleteCatalog.js",
   "./js/editor/codeFormatter.js",
@@ -55,15 +57,20 @@ const APP_SHELL_URLS = [
   "./js/editor/smartReplace.js",
   "./js/editor/splitEditorController.js",
   "./js/github/githubController.js",
+  "./js/github/controller/githubSyncUi.js",
   "./js/github/githubHistoryPanel.js",
   "./js/github/githubLocalBackupPanel.js",
   "./js/github/githubMerge.js",
   "./js/github/githubService.js",
+  "./js/github/service/githubGistService.js",
+  "./js/github/service/githubSecurityAndAuth.js",
   "./js/net/networkErrors.js",
   "./js/preview/bundler/liveBindingsRewriter.js",
   "./js/preview/bundler/moduleAstScanner.js",
   "./js/preview/bundler/modulePathResolver.js",
   "./js/preview/bundler/virtualRuntime.js",
+  "./js/preview/c/cCompilerClient.js",
+  "./js/preview/c/cInputGuard.js",
   "./js/preview/clangWorker.js",
   "./js/preview/consoleErrorParser.js",
   "./js/preview/cRunner.js",
@@ -78,6 +85,7 @@ const APP_SHELL_URLS = [
   "./js/preview/moduleBundler.js",
   "./js/preview/previewUtils.js",
   "./js/preview/pythonRunner.js",
+  "./js/preview/sql/sqlQueryUtils.js",
   "./js/preview/sqlRunner.js",
   "./js/preview/ts/jsxExpander.js",
   "./js/preview/ts/tsTokenizer.js",
@@ -107,6 +115,7 @@ const APP_SHELL_URLS = [
   "./js/ui/keyboardRouter.js",
   "./js/ui/layout.js",
   "./js/ui/livePreviewModal.js",
+  "./js/ui/preview/previewConsolePanel.js",
   "./js/ui/projectModal.js",
   "./js/ui/quickOpenModal.js",
   "./js/ui/settingsModal.js",

@@ -613,6 +613,11 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
 
       var sessionSeed = Math.floor(Math.random() * 1000000000);
       var bridgeNonce = ${serializedBridgeNonce};
+      var channelPort = null;
+      var earlyBuffer = [];
+      var MAX_EARLY_BUFFER = 200;
+      var supportsMessageChannel = typeof MessageChannel === "function";
+      var isDisposed = false;
       var submittedInputs = [];
       var MAX_INPUT_STEPS = 200;
       var WORKER_IDLE_TTL_MS = 120000;
@@ -629,12 +634,54 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       var lastJobMode = "run";
       var pendingEvalCode = "";
 
-      function postToParent(msg) {
-        if (bridgeNonce) {
-          msg.nonce = bridgeNonce;
+      function cloneCleanPayload(payload) {
+        if (!payload || typeof payload !== "object") return payload;
+        var copy = {};
+        var keys = Object.keys(payload);
+        for (var i = 0; i < keys.length; i += 1) {
+          var k = keys[i];
+          if (k !== "nonce") {
+            copy[k] = payload[k];
+          }
+        }
+        return copy;
+      }
+
+      function closeChannelPort() {
+        if (channelPort) {
+          try { channelPort.onmessage = null; } catch (_) {}
+          try {
+            if (typeof channelPort.close === "function") {
+              channelPort.close();
+            }
+          } catch (_) {}
+          channelPort = null;
+        }
+        earlyBuffer = [];
+      }
+
+      function postToParent(payload) {
+        if (isDisposed) return;
+        if (channelPort) {
+          try {
+            channelPort.postMessage(cloneCleanPayload(payload));
+          } catch (_) {}
+          return;
+        }
+        if (supportsMessageChannel && bridgeNonce && payload && !payload.action && payload.level !== "error" && payload.level !== "warn") {
+          if (earlyBuffer.length < MAX_EARLY_BUFFER) {
+            earlyBuffer.push(cloneCleanPayload(payload));
+          }
+          return;
+        }
+        var outPayload = cloneCleanPayload(payload);
+        if (bridgeNonce && outPayload && typeof outPayload === "object") {
+          outPayload.nonce = bridgeNonce;
         }
         try {
-          parent.postMessage(msg, "*");
+          if (typeof parent !== "undefined" && parent && typeof parent.postMessage === "function") {
+            parent.postMessage(outPayload, "*");
+          }
         } catch (_) {
           /* iframe sin parent accesible */
         }
@@ -948,7 +995,7 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       }
 
       function handle(msg) {
-        if (!msg) return;
+        if (isDisposed || !msg) return;
         if (msg.type === "out") {
           emit(msg.level, msg.text);
           return;
@@ -1090,16 +1137,16 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
         });
       }
 
-      window.addEventListener("message", function (ev) {
-        var d = ev.data;
-        if (!d || d.source !== "studio-ide-repl") return;
-        if (ev.source !== window.parent) return;
-        if (bridgeNonce && d.nonce !== bridgeNonce) return;
+      function handleReplCommand(d) {
+        if (!d || typeof d !== "object") return;
+        if (d.source !== "studio-ide-repl" && d.source !== "studio-ide-host") return;
         if (d.action === "dispose") {
           disposePythonRunner();
           return;
         }
+        if (d.source !== "studio-ide-repl") return;
         if (d.action !== "eval") return;
+        if (isDisposed) return;
         var code = String(d.code || "").trim();
         if (!code) return;
         emit("log", ">>> " + code);
@@ -1108,6 +1155,41 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
           return;
         }
         postEvalJob(code);
+      }
+
+      window.addEventListener("message", function (ev) {
+        var d = ev && ev.data;
+        if (!d || typeof d !== "object") return;
+        var hostWin = typeof window !== "undefined" && window.parent ? window.parent : (typeof parent !== "undefined" ? parent : null);
+        if (!hostWin || ev.source !== hostWin) return;
+        if (d.source === "studio-ide-host" && d.action === "init-channel") {
+          if (isDisposed || !bridgeNonce || typeof d.nonce !== "string" || d.nonce !== bridgeNonce) return;
+          if (!ev.ports || !ev.ports[0]) return;
+          channelPort = ev.ports[0];
+          bridgeNonce = "";
+          channelPort.onmessage = function (portEv) {
+            var pd = portEv && portEv.data;
+            if (!pd || typeof pd !== "object") return;
+            handleReplCommand(pd);
+          };
+          if (typeof channelPort.start === "function") {
+            try { channelPort.start(); } catch (_) {}
+          }
+          while (earlyBuffer.length > 0) {
+            var buffered = earlyBuffer.shift();
+            try {
+              channelPort.postMessage(buffered);
+            } catch (_) {}
+          }
+          try {
+            channelPort.postMessage({ source: "studio-ide-preview", action: "channel-ready" });
+          } catch (_) {}
+          return;
+        }
+        if (channelPort) return;
+        if (d.source !== "studio-ide-repl") return;
+        if (!bridgeNonce || typeof d.nonce !== "string" || d.nonce !== bridgeNonce) return;
+        handleReplCommand(d);
       });
 
       if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
@@ -1124,6 +1206,10 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       }
 
       function disposePythonRunner() {
+        if (isDisposed) return;
+        isDisposed = true;
+        bridgeNonce = "";
+        closeChannelPort();
         tickerActive = false;
         stopTicker();
         clearIdleTimer();

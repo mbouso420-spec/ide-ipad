@@ -1,4 +1,3 @@
-import { icon } from "../ui/icons.js";
 import {
   clearGithubToken,
   compareRemoteCommits,
@@ -23,6 +22,24 @@ import {
   saveGithubToken,
   verifyGithubToken
 } from "./githubService.js";
+import {
+  applyConnectedSessionUi as applyConnectedSessionDom,
+  buildPreCommitDiffItems,
+  formatConflictBannerMessage,
+  formatFetchedForDiff,
+  renderConflictClassificationList,
+  renderConflictDiffFiles,
+  renderPendingChangesList,
+  renderRepoBranchOptions,
+  renderSingleBranchOption,
+  renderSyncBranchOptions,
+  resetOpenButtonsUi,
+  resetPullButtonUi,
+  showBranchStatus as showBranchStatusUi,
+  syncTokenPlaceholder as syncTokenPlaceholderUi,
+  updatePushActionButtons,
+  updateTopbarRepoBadge
+} from "./controller/githubSyncUi.js";
 import {
   applyRemotePullPlan,
   countPendingGithubChanges,
@@ -52,7 +69,6 @@ import {
   checkAuthLockout,
   formatRemainingCooldown,
   formatSafeErrorMessage,
-  maskCredentialPreview,
   redactSensitiveTokens
 } from "../security/credentialGuard.js";
 
@@ -155,7 +171,7 @@ export function initGithubController({
 
   window?.addEventListener?.(CREDENTIALS_UPDATED_EVENT, () => {
     const updatedToken = getGithubToken();
-    syncTokenPlaceholder(updatedToken);
+    syncTokenPlaceholderUi(tokenInput, updatedToken);
     if (updatedToken) hideTokenWarning();
   }, listenOpts);
 
@@ -178,57 +194,19 @@ export function initGithubController({
   let badgeRequestSeq = 0;
 
   function applyConnectedSessionUi(login, repos) {
-    const cleanLogin = String(login || "").trim();
-    if (userStatusEl && cleanLogin) {
-      userStatusEl.textContent = `@${cleanLogin}`;
-    }
-    const list = Array.isArray(repos) ? repos : [];
-    const repoCount = list.length;
-    if (cleanLogin) {
-      setStatus(
-        authMsgEl,
-        `Conectado como @${cleanLogin} (${repoCount} ${repoCount === 1 ? "repositorio disponible" : "repositorios disponibles"}).`,
-        "ok"
-      );
-    }
-    if (repoSelect && list.length > 0) {
-      const prevSelected = repoSelect.value;
-      repoSelect.innerHTML = "";
-      for (const r of list) {
-        const opt = document.createElement("option");
-        opt.value = r.full_name;
-        opt.textContent = `${r.full_name}${r.private ? " (privado)" : ""}`;
-        repoSelect.appendChild(opt);
-      }
-      if (prevSelected && list.some((r) => r.full_name === prevSelected)) {
-        repoSelect.value = prevSelected;
-      }
-    }
-    if (list.length > 0 && manualRepoInput && !manualRepoInput.value.trim()) {
-      manualRepoInput.value = list[0].full_name;
-    }
+    applyConnectedSessionDom(login, repos, { userStatusEl, authMsgEl, repoSelect, manualRepoInput });
   }
 
   function resetPullConfirm() {
     pendingPullConfirm = false;
     window.clearTimeout(pullConfirmTimer);
-    if (pullBtn) {
-      pullBtn.className = "btn btn-ghost btn-sm";
-      pullBtn.innerHTML = `${icon("refreshCw")}<span>Actualizar remoto</span>`;
-    }
+    resetPullButtonUi(pullBtn);
   }
 
   function resetOpenConfirm() {
     pendingOpenConfirmKind = null;
     window.clearTimeout(openConfirmTimer);
-    if (openLiveBtn) {
-      openLiveBtn.className = "btn";
-      openLiveBtn.innerHTML = `${icon("folderOpen")}<span>Abrir sin descargar</span>`;
-    }
-    if (cloneBtn) {
-      cloneBtn.className = "btn";
-      cloneBtn.innerHTML = `${icon("cloudDownload")}<span>Guardar copia offline</span>`;
-    }
+    resetOpenButtonsUi(openLiveBtn, cloneBtn);
   }
 
   function hideConflictBox() {
@@ -416,10 +394,7 @@ export function initGithubController({
   }
 
   function showBranchStatus(text) {
-    if (branchStatusEl) {
-      branchStatusEl.hidden = false;
-      branchStatusEl.textContent = text;
-    }
+    showBranchStatusUi(branchStatusEl, text);
   }
 
   async function syncRemoteBranchSnapshot({ token, owner, repo, branch, offlineCached }) {
@@ -465,11 +440,7 @@ export function initGithubController({
   }
 
   function syncTokenPlaceholder(storedToken) {
-    if (!tokenInput) return;
-    tokenInput.value = "";
-    tokenInput.placeholder = storedToken
-      ? `Token guardado (${maskCredentialPreview(storedToken)}) — pegá otro para reemplazar`
-      : "github_pat_…";
+    syncTokenPlaceholderUi(tokenInput, storedToken);
   }
 
   function syncLockoutUi() {
@@ -1152,18 +1123,9 @@ export function initGithubController({
     if (conflictApplyBtn) conflictApplyBtn.hidden = true;
     if (conflictBox) conflictBox.hidden = false;
     if (conflictMsg) {
-      const baseShort = (error.expectedSha || "inicial").slice(0, 7);
-      const remoteShort = (error.remoteSha || "").slice(0, 7);
-      conflictMsg.textContent = `Push bloqueado: GitHub avanzó a ${remoteShort} desde tu última versión (${baseShort}). Podés traer e integrar cambios sin perder los tuyos, inspeccionar el Diff o forzar el envío.`;
+      conflictMsg.textContent = formatConflictBannerMessage(error.expectedSha, error.remoteSha);
     }
     setStatus(pushStatusEl, "Hay commits nuevos en GitHub que no tenés localmente.", "error");
-  }
-
-  function formatFetchedForDiff(fetched) {
-    if (fetched && typeof fetched === "object" && fetched.isBinary) {
-      return `[Archivo binario (${(fetched.base64 || "").length} caracteres Base64)]`;
-    }
-    return String(fetched ?? "");
   }
 
   async function openRemoteVsLocalDiff(file) {
@@ -1224,15 +1186,6 @@ export function initGithubController({
     }
   }
 
-  function createDiffPreviewButton(file) {
-    const viewBtn = document.createElement("button");
-    viewBtn.type = "button";
-    viewBtn.className = "btn btn-ghost btn-sm";
-    viewBtn.innerHTML = `${icon("gitCompare")}<span>Diff</span>`;
-    viewBtn.addEventListener("click", () => void openRemoteVsLocalDiff(file));
-    return viewBtn;
-  }
-
   commitMsgInput?.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
@@ -1272,34 +1225,7 @@ export function initGithubController({
         head: conflictSnapshot.remoteSha
       });
       if (destroyed || activeConflict !== conflictSnapshot) return;
-      conflictList.innerHTML = "";
-      conflictList.hidden = false;
-      if (diffFiles.length === 0) {
-        const li = document.createElement("li");
-        li.className = "gh-change-item";
-        li.textContent = "No se detectaron diferencias en archivos de texto.";
-        conflictList.appendChild(li);
-      } else {
-        for (const file of diffFiles) {
-          const li = document.createElement("li");
-          li.className = "gh-change-item";
-          const nameSpan = document.createElement("span");
-          nameSpan.className = "code-font gh-change-path";
-          nameSpan.textContent = file.path;
-
-          const actionWrap = document.createElement("div");
-          actionWrap.className = "gh-change-actions";
-
-          const viewBtn = createDiffPreviewButton(file);
-          const tag = document.createElement("span");
-          tag.className = `gh-change-tag ${file.status === "added" ? "is-added" : file.status === "removed" ? "is-deleted" : "is-modified"}`;
-          tag.textContent = file.status;
-
-          actionWrap.append(viewBtn, tag);
-          li.append(nameSpan, actionWrap);
-          conflictList.appendChild(li);
-        }
-      }
+      renderConflictDiffFiles(conflictList, diffFiles, (file) => void openRemoteVsLocalDiff(file));
     } catch (err) {
       setStatus(pushStatusEl, formatSafeErrorMessage(err, [token], "No se pudo comparar con GitHub."), "error");
     } finally {
@@ -1308,72 +1234,12 @@ export function initGithubController({
   }, listenOpts);
 
   function renderConflictClassification(classification) {
-    if (!conflictList || !classification) return;
-    conflictList.innerHTML = "";
-    conflictList.hidden = false;
-
-    const { safeUpdates, safeDeletions, conflicts } = classification;
-    if (safeUpdates.length > 0 || safeDeletions.length > 0) {
-      const infoLi = document.createElement("li");
-      infoLi.className = "gh-change-item";
-      infoLi.textContent = `Sin conflicto (se integran automático): +${safeUpdates.length} actualizado(s), -${safeDeletions.length} eliminado(s).`;
-      conflictList.appendChild(infoLi);
-    }
-
-    if (conflicts.length === 0) {
-      const okLi = document.createElement("li");
-      okLi.className = "gh-change-item";
-      okLi.textContent = "Cero archivos en conflicto: tus cambios locales se conservarán intactos.";
-      conflictList.appendChild(okLi);
-    } else {
-      for (const conflict of conflicts) {
-        const li = document.createElement("li");
-        li.className = "gh-change-item";
-
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "code-font gh-change-path";
-        nameSpan.textContent = `${conflict.path} (${conflict.localStatus} vs ${conflict.remoteStatus})`;
-
-        const actionWrap = document.createElement("div");
-        actionWrap.className = "gh-change-actions";
-
-        const diffBtn = createDiffPreviewButton(conflict);
-        const isTakeRemote = conflict.resolution === "take-remote";
-
-        const btnLocal = document.createElement("button");
-        btnLocal.type = "button";
-        btnLocal.className = isTakeRemote ? "gh-conflict-choice" : "gh-conflict-choice is-active";
-        btnLocal.textContent = "Conservar local";
-        btnLocal.setAttribute("aria-pressed", String(!isTakeRemote));
-
-        const btnRemote = document.createElement("button");
-        btnRemote.type = "button";
-        btnRemote.className = isTakeRemote ? "gh-conflict-choice is-active" : "gh-conflict-choice";
-        btnRemote.textContent = "Usar remoto";
-        btnRemote.setAttribute("aria-pressed", String(isTakeRemote));
-
-        btnLocal.addEventListener("click", () => {
-          conflict.resolution = "keep-local";
-          btnLocal.classList.add("is-active");
-          btnLocal.setAttribute("aria-pressed", "true");
-          btnRemote.classList.remove("is-active");
-          btnRemote.setAttribute("aria-pressed", "false");
-        });
-        btnRemote.addEventListener("click", () => {
-          conflict.resolution = "take-remote";
-          btnRemote.classList.add("is-active");
-          btnRemote.setAttribute("aria-pressed", "true");
-          btnLocal.classList.remove("is-active");
-          btnLocal.setAttribute("aria-pressed", "false");
-        });
-
-        actionWrap.append(diffBtn, btnLocal, btnRemote);
-        li.append(nameSpan, actionWrap);
-        conflictList.appendChild(li);
-      }
-    }
-
-    if (conflictApplyBtn) conflictApplyBtn.hidden = false;
+    renderConflictClassificationList({
+      conflictList,
+      conflictApplyBtn,
+      classification,
+      onOpenDiffPreview: (conflict) => void openRemoteVsLocalDiff(conflict)
+    });
   }
 
   conflictMergeBtn?.addEventListener("click", async () => {
@@ -1754,16 +1620,7 @@ export function initGithubController({
     try {
       const branches = await fetchRepositoryBranches(token, parsed.owner, parsed.repo);
       if (seq !== branchesRequestSeq) return;
-      branchSelect.innerHTML = "";
-      for (const b of branches) {
-        const opt = document.createElement("option");
-        opt.value = b.name;
-        opt.textContent = b.name;
-        branchSelect.appendChild(opt);
-      }
-      if (preferredBranch && branches.some((b) => b.name === preferredBranch)) {
-        branchSelect.value = preferredBranch;
-      }
+      renderRepoBranchOptions(branchSelect, branches, preferredBranch);
     } catch (err) {
       if (seq !== branchesRequestSeq) return;
       const errStatus = Number(err?.status) || 0;
@@ -1815,49 +1672,18 @@ export function initGithubController({
     }
 
     if (syncBranchSelect) {
-      const renderFallbackBranchOption = () => {
-        syncBranchSelect.textContent = "";
-        const opt = document.createElement("option");
-        opt.value = project.github.branch || "main";
-        opt.textContent = project.github.branch || "main";
-        opt.selected = true;
-        syncBranchSelect.appendChild(opt);
-      };
-
       // Limpiar inmediatamente las ramas de un repo anterior mientras llegan las nuevas
-      renderFallbackBranchOption();
+      renderSingleBranchOption(syncBranchSelect, project.github.branch);
       const token = getGithubToken();
       if (token && project.github.owner && project.github.repo) {
         fetchRepositoryBranches(token, project.github.owner, project.github.repo)
           .then((branches) => {
             if (seq !== syncPanelRequestSeq) return;
-            if (!Array.isArray(branches) || branches.length === 0) {
-              renderFallbackBranchOption();
-              return;
-            }
-            syncBranchSelect.textContent = "";
-            let hasActiveBranch = false;
-            for (const b of branches) {
-              const opt = document.createElement("option");
-              opt.value = b.name;
-              opt.textContent = b.name;
-              if (b.name === project.github.branch) {
-                opt.selected = true;
-                hasActiveBranch = true;
-              }
-              syncBranchSelect.appendChild(opt);
-            }
-            if (!hasActiveBranch && project.github.branch) {
-              const activeOpt = document.createElement("option");
-              activeOpt.value = project.github.branch;
-              activeOpt.textContent = project.github.branch;
-              activeOpt.selected = true;
-              syncBranchSelect.appendChild(activeOpt);
-            }
+            renderSyncBranchOptions(syncBranchSelect, branches, project.github.branch);
           })
           .catch(() => {
             if (seq !== syncPanelRequestSeq) return;
-            renderFallbackBranchOption();
+            renderSingleBranchOption(syncBranchSelect, project.github.branch);
           });
       }
     }
@@ -1883,46 +1709,17 @@ export function initGithubController({
     knownCommitPaths = currentPathSet;
 
     const updatePushButtonState = () => {
-      const selectedCount = changes.filter((c) => selectedCommitPaths.has(c.path)).length;
-      if (pushBtn) {
-        pushBtn.disabled = selectedCount === 0;
-        const labelSpan = pushBtn.querySelector("span:last-child");
-        if (labelSpan) {
-          labelSpan.textContent =
-            changes.length > 0 && selectedCount < changes.length
-              ? `Commit y Push (${selectedCount}/${changes.length})`
-              : "Commit y Push a GitHub";
-        }
-      }
-      if (conflictForceBtn) {
-        conflictForceBtn.disabled = selectedCount === 0 || isSyncBusy();
-      }
-    };
-
-    const statusMap = {
-      added: { label: "Nuevo", cls: "is-added" },
-      modified: { label: "Editado", cls: "is-modified" },
-      deleted: { label: "Borrado", cls: "is-deleted" }
+      updatePushActionButtons({
+        pushBtn,
+        conflictForceBtn,
+        changes,
+        selectedCommitPaths,
+        isSyncBusy
+      });
     };
 
     const openChangesDiff = (initialIndex = 0) => {
-      const diffItems = changes.map((item) => {
-        const meta = Object.hasOwn(statusMap, item.status) ? statusMap[item.status] : statusMap.modified;
-        const binSizeHint =
-          item.isBinary && typeof item.base64 === "string"
-            ? ` (${item.base64.length} caracteres Base64)`
-            : "";
-        return {
-          path: item.path,
-          badge: meta.label,
-          oldCode: item.isBinary
-            ? (item.status === "added" ? "" : "[Archivo binario anterior]")
-            : (item.baseContent || ""),
-          newCode: item.status === "deleted"
-            ? ""
-            : (item.isBinary ? `[Archivo binario actual${binSizeHint}]` : (item.content || ""))
-        };
-      });
+      const diffItems = buildPreCommitDiffItems(changes);
       if (typeof onOpenMultiDiff === "function" && diffItems.length > 0) {
         onOpenMultiDiff({
           title: "Revisión pre-commit",
@@ -1941,140 +1738,44 @@ export function initGithubController({
       }
     };
 
-    if (changesListEl) {
-      changesListEl.innerHTML = "";
-      if (changes.length === 0) {
-        const emptyLi = document.createElement("li");
-        emptyLi.className = "gh-change-item";
-        emptyLi.textContent = "Todo al día con el último commit descargado.";
-        changesListEl.appendChild(emptyLi);
-      } else {
-        if (changes.length > 1) {
-          const summaryLi = document.createElement("li");
-          summaryLi.className = "gh-change-item gh-change-summary";
-          const selectAllLabel = document.createElement("label");
-          selectAllLabel.className = "gh-change-select-label";
-          const selectAllCb = document.createElement("input");
-          selectAllCb.type = "checkbox";
-          selectAllCb.className = "gh-change-check";
-          selectAllCb.checked = selectedCommitPaths.size === changes.length;
-          selectAllCb.indeterminate = selectedCommitPaths.size > 0 && selectedCommitPaths.size < changes.length;
-          const selectAllText = document.createElement("span");
-          selectAllText.textContent = `Seleccionar todo (${selectedCommitPaths.size}/${changes.length})`;
-          selectAllCb.addEventListener("change", () => {
-            if (selectAllCb.checked) {
-              changes.forEach((c) => selectedCommitPaths.add(c.path));
-            } else {
-              selectedCommitPaths.clear();
-            }
-            selectAllCb.indeterminate = false;
-            selectAllText.textContent = `Seleccionar todo (${selectedCommitPaths.size}/${changes.length})`;
-            changesListEl.querySelectorAll(".gh-change-item:not(.gh-change-summary) .gh-change-check").forEach((cb) => {
-              cb.checked = selectAllCb.checked;
-            });
-            updatePushButtonState();
-          });
-          selectAllLabel.append(selectAllCb, selectAllText);
-
-          const reviewAllBtn = document.createElement("button");
-          reviewAllBtn.type = "button";
-          reviewAllBtn.className = "btn btn-ghost btn-sm";
-          reviewAllBtn.innerHTML = `${icon("gitCompare")}<span>Revisar todo</span>`;
-          reviewAllBtn.addEventListener("click", () => openChangesDiff(0));
-
-          summaryLi.append(selectAllLabel, reviewAllBtn);
-          changesListEl.appendChild(summaryLi);
+    const handleDiscardPendingChange = async (ch, discardBtn) => {
+      const msg = ch.status === "added"
+        ? `¿Eliminar el archivo nuevo "${ch.path}"? Esta acción no se puede deshacer.`
+        : `¿Descartar los cambios locales en "${ch.path}" y volver al estado del último commit?`;
+      const confirmed = typeof onRequestConfirm === "function"
+        ? await onRequestConfirm({
+            title: "Descartar cambios locales",
+            message: msg,
+            confirmText: "Descartar",
+            danger: true
+          })
+        : (typeof window !== "undefined" && typeof window.confirm === "function" ? window.confirm(msg) : false);
+      if (!confirmed) return;
+      discardBtn.disabled = true;
+      try {
+        await onFlushPendingSaves?.();
+        const res = await discardEntryChange(project.id, ch.path);
+        if (res?.discarded) {
+          selectedCommitPaths.delete(ch.path);
+          await onDiscardLocalChange?.(project.id, ch.path, ch.status);
+          await refreshSyncPanel();
+          setStatus(pushStatusEl, `Cambios descartados en ${ch.path}.`, "ok");
         }
-
-        changes.forEach((ch, idx) => {
-          const li = document.createElement("li");
-          li.className = "gh-change-item";
-          const st = Object.hasOwn(statusMap, ch.status) ? statusMap[ch.status] : statusMap.modified;
-
-          const leftWrap = document.createElement("label");
-          leftWrap.className = "gh-change-select-label";
-          const checkbox = document.createElement("input");
-          checkbox.type = "checkbox";
-          checkbox.className = "gh-change-check";
-          checkbox.checked = selectedCommitPaths.has(ch.path);
-          checkbox.setAttribute("aria-label", `Incluir ${ch.path} en el commit`);
-          checkbox.addEventListener("change", () => {
-            if (checkbox.checked) {
-              selectedCommitPaths.add(ch.path);
-            } else {
-              selectedCommitPaths.delete(ch.path);
-            }
-            updatePushButtonState();
-            const masterCb = changesListEl.querySelector(".gh-change-summary .gh-change-check");
-            const masterTxt = changesListEl.querySelector(".gh-change-summary .gh-change-select-label span");
-            if (masterCb) {
-              masterCb.checked = selectedCommitPaths.size === changes.length;
-              masterCb.indeterminate = selectedCommitPaths.size > 0 && selectedCommitPaths.size < changes.length;
-            }
-            if (masterTxt) {
-              masterTxt.textContent = `Seleccionar todo (${selectedCommitPaths.size}/${changes.length})`;
-            }
-          });
-
-          const pathSpan = document.createElement("span");
-          pathSpan.className = "code-font gh-change-path";
-          pathSpan.textContent = ch.path;
-          leftWrap.append(checkbox, pathSpan);
-
-          const rightWrap = document.createElement("div");
-          rightWrap.className = "gh-change-actions";
-
-          const diffBtn = document.createElement("button");
-          diffBtn.type = "button";
-          diffBtn.className = "btn btn-ghost btn-sm";
-          diffBtn.innerHTML = `${icon("gitCompare")}<span>Diff</span>`;
-          diffBtn.addEventListener("click", () => openChangesDiff(idx));
-
-          const discardBtn = document.createElement("button");
-          discardBtn.type = "button";
-          discardBtn.className = "btn btn-ghost btn-sm gh-discard-btn";
-          discardBtn.title = `Descartar cambios locales de ${ch.path}`;
-          discardBtn.innerHTML = `${icon("undo")}<span>Descartar</span>`;
-          discardBtn.addEventListener("click", async () => {
-            const msg = ch.status === "added"
-              ? `¿Eliminar el archivo nuevo "${ch.path}"? Esta acción no se puede deshacer.`
-              : `¿Descartar los cambios locales en "${ch.path}" y volver al estado del último commit?`;
-            const confirmed = typeof onRequestConfirm === "function"
-              ? await onRequestConfirm({
-                  title: "Descartar cambios locales",
-                  message: msg,
-                  confirmText: "Descartar",
-                  danger: true
-                })
-              : (typeof window !== "undefined" && typeof window.confirm === "function" ? window.confirm(msg) : false);
-            if (!confirmed) return;
-            discardBtn.disabled = true;
-            try {
-              await onFlushPendingSaves?.();
-              const res = await discardEntryChange(project.id, ch.path);
-              if (res?.discarded) {
-                selectedCommitPaths.delete(ch.path);
-                await onDiscardLocalChange?.(project.id, ch.path, ch.status);
-                await refreshSyncPanel();
-                setStatus(pushStatusEl, `Cambios descartados en ${ch.path}.`, "ok");
-              }
-            } catch (err) {
-              setStatus(pushStatusEl, formatSafeErrorMessage(err, [getGithubToken()], "No se pudieron descartar los cambios."), "error");
-            } finally {
-              discardBtn.disabled = false;
-            }
-          });
-
-          const tagSpan = document.createElement("span");
-          tagSpan.className = `gh-change-tag ${st.cls}`;
-          tagSpan.textContent = st.label;
-
-          rightWrap.append(diffBtn, discardBtn, tagSpan);
-          li.append(leftWrap, rightWrap);
-          changesListEl.appendChild(li);
-        });
+      } catch (err) {
+        setStatus(pushStatusEl, formatSafeErrorMessage(err, [getGithubToken()], "No se pudieron descartar los cambios."), "error");
+      } finally {
+        discardBtn.disabled = false;
       }
-    }
+    };
+
+    renderPendingChangesList({
+      changesListEl,
+      changes,
+      selectedCommitPaths,
+      onSelectionChange: updatePushButtonState,
+      onOpenChangesDiff: openChangesDiff,
+      onDiscardChange: handleDiscardPendingChange
+    });
 
     updatePushButtonState();
 
@@ -2086,8 +1787,7 @@ export function initGithubController({
     const seq = ++badgeRequestSeq;
     const project = getActiveProject();
     if (!project || project.kind !== "github") {
-      topbarRepoLabel.textContent = "Repositorio";
-      openDialogBtn?.classList.remove("has-pending-commits");
+      updateTopbarRepoBadge({ topbarRepoLabel, openDialogBtn, isGithubProject: false, count: 0 });
       return;
     }
     const count =
@@ -2096,12 +1796,7 @@ export function initGithubController({
         : await countPendingGithubChanges(project.id);
     if (seq !== badgeRequestSeq) return;
 
-    topbarRepoLabel.textContent = count > 0 ? `Commit (${count})` : "Repositorio";
-    if (count > 0) {
-      openDialogBtn?.classList.add("has-pending-commits");
-    } else {
-      openDialogBtn?.classList.remove("has-pending-commits");
-    }
+    updateTopbarRepoBadge({ topbarRepoLabel, openDialogBtn, isGithubProject: true, count });
   }
 
   async function syncExplorerReposInBackground() {

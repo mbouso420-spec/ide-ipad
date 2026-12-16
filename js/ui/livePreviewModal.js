@@ -1,10 +1,5 @@
 import { loadAcornModule } from "../editor/liveLinter.js";
 import { normalizePath } from "../storage/workspaceDb.js";
-import {
-  CREDENTIALS_UPDATED_EVENT,
-  GITHUB_TOKEN_STORAGE_KEY,
-  redactSensitiveTokens
-} from "../security/credentialGuard.js";
 import { instrumentLoops } from "../preview/loopGuard.js";
 import {
   isBlockedPreviewUrlScheme,
@@ -14,9 +9,9 @@ import {
   getStrictOfflinePreviewMode
 } from "../preview/previewUtils.js";
 import { PYTHON_FS_SAFE_EXTENSIONS, MAX_PYTHON_FS_FILES } from "../preview/pythonRunner.js";
-import { parseConsoleErrorLocation, resolveErrorTargetFile } from "../preview/consoleErrorParser.js";
 import { downloadBlob, isTouchOrMobileDevice } from "../utils/dom.js";
 import { readStoredValue, saveStoredValue } from "../utils/storage.js";
+import { createPreviewConsolePanel } from "./preview/previewConsolePanel.js";
 
 const PREVIEW_DOCK_MODE_KEY = "ide.preview.dockMode";
 const PREVIEW_AUTORELOAD_KEY = "ide.preview.autoReload";
@@ -46,6 +41,8 @@ const PREVIEW_SANDBOX_BY_MODE = Object.freeze({
   sql: "allow-scripts",
   web: "allow-scripts allow-forms allow-popups"
 });
+
+const BRIDGE_SANDBOX_MODES = new Set(["web", "sql", "python"]);
 
 let sqlRunnerModPromise = null;
 let sqlRunnerModCache = null;
@@ -192,7 +189,6 @@ export function initLivePreviewModal({
   const listenOpts = controller ? { signal: controller.signal } : undefined;
   const passiveListenOpts = controller ? { passive: true, signal: controller.signal } : { passive: true };
 
-  let consoleVisible = true;
   let hasControlledSrcdoc = false;
   let expectingControlledLoad = false;
   let expectingBlankUnload = false;
@@ -213,7 +209,6 @@ export function initLivePreviewModal({
   let suppressDialogCloseCleanup = false;
   let autoReloadTimer = null;
   let dockDragRaf = 0;
-  const consoleActionMeta = new WeakMap();
   /** @type {"auto" | "standalone" | "folder"} */
   let jsRunOverride = "auto";
   /** @type {"auto" | "browser" | "compiler"} */
@@ -221,8 +216,6 @@ export function initLivePreviewModal({
   /** @type {"auto" | "standalone" | "folder"} */
   let imageRunOverride = "auto";
   let activeCRunnerDestroy = null;
-  const replHistory = [];
-  let replHistoryIdx = -1;
 
   let historyStack = [];
   let historyIndex = -1;
@@ -232,6 +225,7 @@ export function initLivePreviewModal({
     if (!activeChannelPort) return;
     try {
       activeChannelPort.onmessage = null;
+      activeChannelPort.onmessageerror = null;
     } catch (_) {
       /* puerto ya cerrado */
     }
@@ -244,6 +238,45 @@ export function initLivePreviewModal({
     }
     activeChannelPort = null;
   }
+
+  const consolePanelCtrl = createPreviewConsolePanel({
+    consolePanel,
+    consoleTitleEl,
+    consoleList,
+    toggleConsoleBtn,
+    clearConsoleBtn,
+    replForm,
+    replInput,
+    listenOpts,
+    getWorkspaceSnapshot,
+    getFallbackFilePath: () => currentPreviewPath || "",
+    isIframeHidden: () => Boolean(iframe?.hidden),
+    isDocked: () => isDockedActive,
+    isDestroyed: () => destroyed,
+    onCloseBeforeJump: () => closePreview(),
+    onOpenFileAtLine,
+    onGoToLine,
+    onAskAiFix,
+    onSubmitRepl(code) {
+      if (!iframe?.contentWindow || !hasControlledSrcdoc) return false;
+      const replMsg = { source: "studio-ide-repl", action: "eval", code };
+      if (activeChannelConnected && activeChannelPort) {
+        try {
+          activeChannelPort.postMessage(replMsg);
+          return true;
+        } catch (_) {
+          /* fallback a iframe.contentWindow */
+        }
+      }
+      if (currentBridgeNonce) {
+        replMsg.nonce = currentBridgeNonce;
+      }
+      iframe.contentWindow.postMessage(replMsg, "*");
+      return true;
+    }
+  });
+  const appendConsoleLine = (level, text) => consolePanelCtrl.appendLine(level, text);
+  const clearConsoleOutput = () => consolePanelCtrl.clear();
 
   function updateNavButtons() {
     if (backBtn) backBtn.disabled = historyIndex <= 0;
@@ -776,6 +809,7 @@ export function initLivePreviewModal({
     if (!previewShell || !targetParent || previewShell.parentElement === targetParent) return;
     const isRealIframe = typeof HTMLIFrameElement === "function" && iframe instanceof HTMLIFrameElement;
     if (isRealIframe) {
+      closeActiveChannelPort();
       iframeNeedsReplacement = true;
       if (hasControlledSrcdoc) {
         expectingControlledLoad = true;
@@ -866,8 +900,7 @@ export function initLivePreviewModal({
     clearAutoReloadTimer();
     renderSeq += 1;
     stopIframe();
-    clearConsoleOutput();
-    cachedKnownSecrets = null;
+    consolePanelCtrl.resetSession();
     if (typeof onClosePreview === "function") {
       try {
         onClosePreview();
@@ -1069,94 +1102,8 @@ export function initLivePreviewModal({
     void renderActiveTabPreview();
   }, listenOpts);
 
-  replForm?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const code = String(replInput?.value || "").trim();
-    if (!code || !iframe?.contentWindow || !hasControlledSrcdoc) return;
-    if (replHistory[replHistory.length - 1] !== code) {
-      replHistory.push(code);
-      if (replHistory.length > 50) replHistory.shift();
-    }
-    replHistoryIdx = replHistory.length;
-    const replMsg = { source: "studio-ide-repl", action: "eval", code };
-    if (activeChannelConnected && activeChannelPort) {
-      try {
-        activeChannelPort.postMessage(replMsg);
-        if (replInput) replInput.value = "";
-        return;
-      } catch (_) {
-        /* fallback a iframe.contentWindow */
-      }
-    }
-    if (currentBridgeNonce) {
-      replMsg.nonce = currentBridgeNonce;
-    }
-    iframe.contentWindow.postMessage(replMsg, "*");
-    if (replInput) replInput.value = "";
-  }, listenOpts);
-
-  replInput?.addEventListener("keydown", (event) => {
-    if (replHistory.length === 0) return;
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      if (replHistoryIdx < 0 || replHistoryIdx > replHistory.length) {
-        replHistoryIdx = replHistory.length;
-      }
-      replHistoryIdx = Math.max(0, replHistoryIdx - 1);
-      replInput.value = replHistory[replHistoryIdx] || "";
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      replHistoryIdx = Math.min(replHistory.length, replHistoryIdx + 1);
-      replInput.value = replHistoryIdx < replHistory.length ? replHistory[replHistoryIdx] : "";
-    }
-  }, listenOpts);
-
   reloadBtn?.addEventListener("click", () => {
     reloadCurrentPreview();
-  }, listenOpts);
-
-  toggleConsoleBtn?.addEventListener("click", () => {
-    consoleVisible = !consoleVisible;
-    if (consolePanel && !iframe?.hidden) {
-      consolePanel.hidden = !consoleVisible;
-    }
-    toggleConsoleBtn.setAttribute("aria-pressed", String(consoleVisible));
-  }, listenOpts);
-
-  clearConsoleBtn?.addEventListener("click", () => {
-    clearConsoleOutput();
-  }, listenOpts);
-
-  consoleList?.addEventListener("click", (event) => {
-    if (destroyed) return;
-    const jumpBtn = event.target?.closest?.(".preview-log-jump-btn");
-    if (jumpBtn) {
-      const meta = consoleActionMeta.get(jumpBtn);
-      if (!meta) return;
-      if (!isDockedActive) {
-        closePreview();
-      }
-      if (typeof onOpenFileAtLine === "function") {
-        onOpenFileAtLine(meta.filePath, meta.line, meta.column || 1);
-      } else if (typeof onGoToLine === "function" && meta.line > 0) {
-        onGoToLine(meta.line);
-      }
-      return;
-    }
-    const aiBtn = event.target?.closest?.(".preview-log-ai-btn");
-    if (aiBtn) {
-      const meta = consoleActionMeta.get(aiBtn);
-      if (!meta || typeof onAskAiFix !== "function") return;
-      if (!isDockedActive) {
-        closePreview();
-      }
-      onAskAiFix({
-        filePath: meta.filePath,
-        line: meta.line,
-        column: meta.column,
-        message: meta.message
-      });
-    }
   }, listenOpts);
 
   let iframeLoadController = null;
@@ -1173,6 +1120,7 @@ export function initLivePreviewModal({
         closeActiveChannelPort();
         if (
           hasControlledSrcdoc &&
+          BRIDGE_SANDBOX_MODES.has(currentSandboxMode) &&
           currentBridgeNonce &&
           iframe?.contentWindow &&
           typeof iframe.contentWindow.postMessage === "function" &&
@@ -1186,6 +1134,11 @@ export function initLivePreviewModal({
             port1.onmessage = (portEvent) => {
               if (activeChannelPort !== port1) return;
               handlePreviewMessageData(portEvent?.data, { fromChannel: true });
+            };
+            port1.onmessageerror = () => {
+              if (activeChannelPort === port1) {
+                closeActiveChannelPort();
+              }
             };
             if (typeof port1.start === "function") {
               port1.start();
@@ -1210,9 +1163,10 @@ export function initLivePreviewModal({
         closeActiveChannelPort();
         hasControlledSrcdoc = false;
         currentBridgeNonce = "";
+        currentSandboxMode = "";
         return;
       }
-      // Navegación inesperada dentro del sandbox: invalidar confianza en el documento activo
+      // Navegación inesperada o document.open() dentro del sandbox: invalidar confianza y cerrar canal activo
       closeActiveChannelPort();
       hasControlledSrcdoc = false;
       currentBridgeNonce = "";
@@ -1446,174 +1400,6 @@ export function initLivePreviewModal({
     }
   }
 
-  let consoleScrollRaf = 0;
-
-  function clearConsoleOutput() {
-    if (consoleScrollRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
-      window.cancelAnimationFrame(consoleScrollRaf);
-      consoleScrollRaf = 0;
-    }
-    if (!consoleList) return;
-    consoleList.innerHTML = "";
-  }
-
-  function scheduleConsoleScrollBottom() {
-    if (!consoleList || consoleScrollRaf) return;
-    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-      consoleScrollRaf = window.requestAnimationFrame(() => {
-        consoleScrollRaf = 0;
-        if (consoleList && !destroyed && (!document || !document.hidden)) {
-          consoleList.scrollTop = consoleList.scrollHeight;
-        }
-      });
-    } else {
-      consoleList.scrollTop = consoleList.scrollHeight;
-    }
-  }
-
-  const MAX_CONSOLE_LINES = 500;
-  const MAX_CONSOLE_LINE_CHARS = 10000;
-  let cachedKnownSecrets = null;
-
-  function collectActiveKnownSecrets() {
-    const secrets = [];
-    if (typeof window === "undefined") return secrets;
-    const keyNames = [
-      GITHUB_TOKEN_STORAGE_KEY,
-      "ide.ai.key.gemini",
-      "ide.ai.key.groq",
-      "ide.ai.key.openrouter",
-      "ide.ai.key.mistral"
-    ];
-    for (const storeName of ["localStorage", "sessionStorage"]) {
-      try {
-        const store = window[storeName];
-        if (!store || typeof store.getItem !== "function") continue;
-        for (const k of keyNames) {
-          const val = store.getItem(k);
-          if (typeof val === "string" && val.trim().length >= 8) {
-            secrets.push(val.trim());
-          }
-        }
-      } catch {
-        // storage no disponible
-      }
-    }
-    return secrets;
-  }
-
-  function getCachedKnownSecrets() {
-    if (cachedKnownSecrets === null) {
-      cachedKnownSecrets = collectActiveKnownSecrets();
-    }
-    return cachedKnownSecrets;
-  }
-
-  const refreshCachedKnownSecrets = () => {
-    if (!destroyed && cachedKnownSecrets !== null) {
-      cachedKnownSecrets = collectActiveKnownSecrets();
-    }
-  };
-  window?.addEventListener?.(CREDENTIALS_UPDATED_EVENT, refreshCachedKnownSecrets, listenOpts);
-  window?.addEventListener?.("storage", refreshCachedKnownSecrets, listenOpts);
-
-  function appendConsoleLine(level, text) {
-    if (!consoleList) return;
-    while (consoleList.children.length >= MAX_CONSOLE_LINES && consoleList.firstElementChild) {
-      consoleList.removeChild(consoleList.firstElementChild);
-    }
-    let rawStr = "";
-    try {
-      rawStr = typeof text === "string" ? text : String(text ?? "");
-    } catch {
-      rawStr = "[valor no serializable]";
-    }
-    const preSlice = rawStr.length > MAX_CONSOLE_LINE_CHARS + 512
-      ? rawStr.slice(0, MAX_CONSOLE_LINE_CHARS + 512)
-      : rawStr;
-    let redacted = "";
-    try {
-      redacted = redactSensitiveTokens(preSlice, getCachedKnownSecrets());
-    } catch {
-      redacted = "[salida omitida por error de redacción]";
-    }
-    const safeText =
-      rawStr.length > MAX_CONSOLE_LINE_CHARS || redacted.length > MAX_CONSOLE_LINE_CHARS
-        ? `${redacted.slice(0, MAX_CONSOLE_LINE_CHARS)}… [truncado]`
-        : redacted;
-    const item = document.createElement("div");
-    item.className =
-      level === "error"
-        ? "preview-log-item is-error"
-        : level === "warn"
-          ? "preview-log-item is-warn"
-          : "preview-log-item";
-
-    const textSpan = document.createElement("span");
-    textSpan.className = "preview-log-text";
-    textSpan.textContent = safeText;
-    if (!(typeof Node === "function" && item instanceof Node)) {
-      item.textContent = safeText;
-    }
-    item.appendChild(textSpan);
-
-    if (level === "error" || level === "warn") {
-      const snap = typeof getWorkspaceSnapshot === "function" ? getWorkspaceSnapshot() : null;
-      const files = Array.isArray(snap?.files) ? snap.files : [];
-      const activeFilePath = snap?.activeFileId || "";
-      const fallbackPath = currentPreviewPath || activeFilePath;
-      const parsed = parseConsoleErrorLocation(safeText, fallbackPath);
-      const targetFile = resolveErrorTargetFile(files, parsed?.filePath || "", fallbackPath);
-      const resolvedPath = targetFile?.path || parsed?.filePath || fallbackPath || "";
-      const line = parsed && Number.isFinite(parsed.line) && parsed.line >= 1 ? parsed.line : null;
-      const column = parsed && Number.isFinite(parsed.column) && parsed.column >= 1 ? parsed.column : null;
-
-      const canJump = Boolean(line && (typeof onOpenFileAtLine === "function" || typeof onGoToLine === "function"));
-      const canAskAi = level === "error" && typeof onAskAiFix === "function";
-
-      if (canJump || canAskAi) {
-        const actionsEl = document.createElement("div");
-        actionsEl.className = "preview-log-actions";
-
-        if (canJump) {
-          const jumpBtn = document.createElement("button");
-          jumpBtn.type = "button";
-          jumpBtn.className = "preview-log-jump-btn";
-          const shortName = resolvedPath ? resolvedPath.split("/").pop() : "";
-          jumpBtn.textContent = shortName ? `Ir a ${shortName}:L${line}` : `Ir a L${line}`;
-          jumpBtn.setAttribute(
-            "title",
-            resolvedPath
-              ? `Ir a ${resolvedPath} línea ${line}${column ? `, columna ${column}` : ""}`
-              : `Ir a la línea ${line}`
-          );
-          consoleActionMeta.set(jumpBtn, { filePath: resolvedPath, line, column: column || 1 });
-          actionsEl.appendChild(jumpBtn);
-        }
-
-        if (canAskAi) {
-          const aiBtn = document.createElement("button");
-          aiBtn.type = "button";
-          aiBtn.className = "preview-log-ai-btn";
-          aiBtn.textContent = "Corregir con IA";
-          aiBtn.setAttribute("title", "Enviar este error al asistente IA para analizar y corregir");
-          consoleActionMeta.set(aiBtn, {
-            filePath: resolvedPath,
-            line: line || undefined,
-            column: column || undefined,
-            message: safeText
-          });
-          actionsEl.appendChild(aiBtn);
-        }
-
-        item.appendChild(actionsEl);
-      }
-    }
-
-    consoleList.appendChild(item);
-    scheduleConsoleScrollBottom();
-  }
-
   function resolvePreviewHeaderTitle(activeFile) {
     if (!activeFile || !activeFile.path) return "Vista previa";
     const ext = getFileExtension(activeFile.path);
@@ -1656,8 +1442,7 @@ export function initLivePreviewModal({
     }
     if (unavailableBox) unavailableBox.hidden = true;
     if (cRunnerContainer) cRunnerContainer.hidden = true;
-    if (consolePanel) consolePanel.hidden = true;
-    if (replForm) replForm.hidden = true;
+    consolePanelCtrl.hidePanel();
     if (jsModeBtn) jsModeBtn.hidden = true;
     hideWebNavigationControls();
   }
@@ -1666,7 +1451,7 @@ export function initLivePreviewModal({
     if (!dialog || destroyed) return;
     const openSeq = ++renderSeq;
     previewSessionActive = true;
-    cachedKnownSecrets = collectActiveKnownSecrets();
+    consolePanelCtrl.primeSecretsCache();
     jsRunOverride = "auto";
     tsRunOverride = "auto";
     imageRunOverride = "auto";
@@ -1709,12 +1494,10 @@ export function initLivePreviewModal({
     }
     if (jsModeBtn) jsModeBtn.hidden = true;
     if (reloadBtn) reloadBtn.hidden = true;
-    if (toggleConsoleBtn) toggleConsoleBtn.hidden = true;
     if (iframe) iframe.hidden = true;
     if (iframeWrapper) iframeWrapper.hidden = true;
     if (cRunnerContainer) cRunnerContainer.hidden = true;
-    if (consolePanel) consolePanel.hidden = true;
-    if (replForm) replForm.hidden = true;
+    consolePanelCtrl.hidePanel({ hideToggleButton: true });
 
     if (unavailableTitleEl) unavailableTitleEl.textContent = messageTitle;
     if (unavailableDescEl) unavailableDescEl.textContent = messageDesc;
@@ -1743,7 +1526,6 @@ export function initLivePreviewModal({
     if (deviceSwitcher) deviceSwitcher.hidden = false;
 
     if (titleEl) titleEl.textContent = headerTitle;
-    if (consoleTitleEl) consoleTitleEl.textContent = consoleTitle;
     if (fileBadgeEl) {
       fileBadgeEl.textContent = badgeText || "";
       fileBadgeEl.hidden = !badgeText;
@@ -1751,10 +1533,6 @@ export function initLivePreviewModal({
 
     if (unavailableBox) unavailableBox.hidden = true;
     if (reloadBtn) reloadBtn.hidden = false;
-    if (toggleConsoleBtn) {
-      toggleConsoleBtn.hidden = !hasConsole;
-      toggleConsoleBtn.setAttribute("aria-pressed", String(consoleVisible));
-    }
     if (iframe) {
       const sandboxValue = Object.prototype.hasOwnProperty.call(PREVIEW_SANDBOX_BY_MODE, sandboxMode)
         ? PREVIEW_SANDBOX_BY_MODE[sandboxMode]
@@ -1802,12 +1580,7 @@ export function initLivePreviewModal({
       currentSandboxMode = sandboxMode;
       iframe.srcdoc = `${compiledHtml}\n<!-- studio-run:${previewRunSeq} -->`;
     }
-    if (consolePanel) {
-      consolePanel.hidden = !hasConsole || !consoleVisible;
-    }
-    if (replForm) {
-      replForm.hidden = !(hasConsole && hasRepl);
-    }
+    consolePanelCtrl.configure({ consoleTitle, hasConsole, hasRepl });
 
     if (jsModeBtn) {
       if (modeLabel) {
@@ -1860,8 +1633,7 @@ export function initLivePreviewModal({
     if (unavailableBox) unavailableBox.hidden = true;
     if (iframe) iframe.hidden = true;
     if (iframeWrapper) iframeWrapper.hidden = true;
-    if (consolePanel) consolePanel.hidden = true;
-    if (replForm) replForm.hidden = true;
+    consolePanelCtrl.hidePanel({ hideToggleButton: true });
     if (jsModeBtn) {
       if (TS_EXTENSIONS.has(ext)) {
         jsModeBtn.hidden = false;
@@ -1871,7 +1643,6 @@ export function initLivePreviewModal({
       }
     }
     if (reloadBtn) reloadBtn.hidden = false;
-    if (toggleConsoleBtn) toggleConsoleBtn.hidden = true;
 
     if (cRunnerContainer) {
       cRunnerContainer.hidden = false;
@@ -2372,8 +2143,7 @@ export function initLivePreviewModal({
         handlePreviewCloseCleanup();
       } else {
         stopIframe();
-        clearConsoleOutput();
-        cachedKnownSecrets = null;
+        consolePanelCtrl.resetSession();
       }
       iframeLoadController?.abort();
       iframeLoadController = null;

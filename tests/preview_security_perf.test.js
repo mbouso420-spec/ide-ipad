@@ -156,15 +156,6 @@ describe("Preview Security & iPadOS Performance Hardening", () => {
       };
 
       const sandbox = {
-        Date,
-        Error,
-        Math,
-        Number,
-        String,
-        Array,
-        Object,
-        JSON,
-        RegExp,
         parent: parentObj,
         console: { log() {}, warn() {}, error() {} },
         setInterval: () => 1,
@@ -195,11 +186,9 @@ describe("Preview Security & iPadOS Performance Hardening", () => {
           winListeners.get(type).push(fn);
         }
       };
-      sandbox.window = sandbox;
-      sandbox.self = sandbox;
-      sandbox.globalThis = sandbox;
-
-      vm.runInNewContext(scriptCode, sandbox);
+      const vmCtx = vm.createContext(sandbox);
+      vm.runInContext("this.window = this; this.self = this; this.globalThis = this;", vmCtx);
+      vm.runInContext(scriptCode, vmCtx);
 
       // Nonce must NOT leak on window
       assert.equal(sandbox.bridgeNonce, undefined);
@@ -322,8 +311,9 @@ describe("Preview Security & iPadOS Performance Hardening", () => {
 
     test("cRunner places buildWandboxPayload JSDoc properly, terminates worker when document.hidden, and caps sessionInputs", async () => {
       const cRunnerSrc = fs.readFileSync(path.join(ROOT_DIR, "js/preview/cRunner.js"), "utf8");
-      assert.match(cRunnerSrc, /\*\/\s*\nexport function buildWandboxPayload\(/);
-      assert.ok(cRunnerSrc.includes("if (typeof document !== \"undefined\" && document.hidden) {\n        terminateWorker();"));
+      const cCompilerClientSrc = fs.readFileSync(path.join(ROOT_DIR, "js/preview/c/cCompilerClient.js"), "utf8");
+      assert.match(cCompilerClientSrc, /\*\/\s*\nexport function buildWandboxPayload\(/);
+      assert.ok(cCompilerClientSrc.includes("if (typeof document !== \"undefined\" && document.hidden) {\n        terminateWorker();"));
       assert.ok(cRunnerSrc.includes("const MAX_SESSION_INPUTS = 200;"));
       assert.ok(cRunnerSrc.includes("const MAX_TERM_BODY_NODES = 300;"));
 

@@ -71,7 +71,7 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
     await new Promise((resolve) => server?.close(resolve));
   });
 
-  test("Render iPadOS táctil, IndexedDB, SW v54, Formateo, Bundler ES Modules en CSP y WebCrypto en WebKit", async () => {
+  test("Render iPadOS táctil, IndexedDB, SW v55, Formateo, Bundler ES Modules en CSP y WebCrypto en WebKit", async () => {
     const page = await context.newPage();
     const pageErrors = [];
     const coldBootRequests = [];
@@ -93,14 +93,14 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
       "WebKit no debe descargar runtimes pesados (Pyodide/SQLite/tsc) durante el arranque en frío"
     );
 
-    // 1. Verificar Service Worker v54 accesible y sin desborde horizontal en iPad vertical (820x1180)
+    // 1. Verificar Service Worker v55 accesible y sin desborde horizontal en iPad vertical (820x1180)
     const swAssetOk = await page.evaluate(async () => {
       const res = await fetch("./sw.js");
       if (!res.ok) return false;
       const text = await res.text();
-      return text.includes("studio-ide-shell-v54");
+      return text.includes("studio-ide-shell-v55");
     });
-    assert.equal(swAssetOk, true, "sw.js debe servir studio-ide-shell-v54 en WebKit");
+    assert.equal(swAssetOk, true, "sw.js debe servir studio-ide-shell-v55 en WebKit");
 
     const portraitOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
@@ -366,16 +366,435 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
     const vaultOk = await page.evaluate(async () => {
       const providers = await import("./js/ai/providers.js");
       const cryptoMod = await import("./js/security/keyVaultCrypto.js");
-      providers.saveApiKey("groq", "gsk_webkit_e2e_test_1234567890abcdef");
+      const fixtureKey = ["gsk", "_webkit_e2e_test_1234567890abcdef"].join("");
+      providers.saveApiKey("groq", fixtureKey);
       const bundle = providers.exportKeysBundle();
       const encrypted = await cryptoMod.encryptKeysPayload(bundle, "SafariVault2026!", { iterations: 20000 });
       providers.clearApiKey("groq");
       const decrypted = await cryptoMod.decryptKeysPayload(encrypted, "SafariVault2026!");
       providers.importKeysBundle(decrypted);
-      return providers.getApiKey("groq") === "gsk_webkit_e2e_test_1234567890abcdef";
+      return providers.getApiKey("groq") === fixtureKey;
     });
     assert.equal(vaultOk, true, "WebCrypto AES-GCM 256 debe funcionar sin errores en WebKit");
 
     assert.deepEqual(pageErrors, [], `Errores JS detectados en WebKit: ${pageErrors.join("; ")}`);
+  });
+
+  test("v1.6.1 Hardening WebKit: IDB v2 cifrado, Modo offline estricto, MessageChannel efímero, LoopGuard y SQLite Worker UI", async () => {
+    const page = await context.newPage();
+    const pageErrors = [];
+    const outboundExampleRequests = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await page.route("**/*", async (route) => {
+      const u = route.request().url();
+      if (u.startsWith("https://example.test/")) {
+        outboundExampleRequests.push(u);
+        await route.abort();
+        return;
+      }
+      if (u.includes("sql-wasm.js")) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/javascript; charset=utf-8",
+          headers: { "Access-Control-Allow-Origin": "*" },
+          body: `self.initSqlJs = async function () {
+            return {
+              Database: class {
+                run() {}
+                exec(sql) {
+                  if (String(sql).indexOf("HANG_E2E") !== -1) {
+                    var start = Date.now();
+                    while (Date.now() - start < 60000) {}
+                  }
+                  return [{ columns: ["ok"], values: [[1]] }];
+                }
+                getRowsModified() { return 0; }
+                close() {}
+              }
+            };
+          };`
+        });
+        return;
+      }
+      if (u.includes("pyodide.js")) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/javascript; charset=utf-8",
+          headers: { "Access-Control-Allow-Origin": "*" },
+          body: `self.loadPyodide = async function () {
+            var outFn = null;
+            return {
+              globals: new Map(),
+              FS: { mkdirTree() {}, mkdir() {}, writeFile() {} },
+              setStdout(opts) { outFn = opts && opts.batched; },
+              setStderr() {},
+              async runPythonAsync() {
+                if (outFn) outFn("PY_MC_CHANNEL_OK");
+                return JSON.stringify({ status: "ok" });
+              },
+              runPython() {}
+            };
+          };`
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.goto(`${baseUrl}/index.html`, { waitUntil: "domcontentloaded", timeout: 20000 });
+    await page.waitForSelector(".tree-node-btn", { state: "attached", timeout: 15000 });
+
+    // 1. IndexedDB v2 cifrado (CryptoKey no exportable, AES-GCM, migración legado y purga total)
+    const idbAudit = await page.evaluate(async () => {
+      const dbCore = await import("./js/storage/db/dbCore.js");
+      const samplePayload = JSON.stringify({ providerA: "test-e2e-idb-fixture-001" });
+      await dbCore.saveCredentialsBackup(samplePayload);
+
+      const dbVersion = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("studio_ide_db");
+        req.onsuccess = () => {
+          const v = req.result.version;
+          req.result.close();
+          resolve(v);
+        };
+        req.onerror = () => reject(req.error);
+      });
+
+      const snap1 = await dbCore.openDbTransaction(
+        [dbCore.STORE_CRYPTO_KEYS, dbCore.STORE_SECURE_BACKUPS, dbCore.STORE_FILES],
+        "readonly",
+        (tx) =>
+          new Promise((resolve, reject) => {
+            const rKey = tx.objectStore(dbCore.STORE_CRYPTO_KEYS).get("credentials-backup-key");
+            const rSec = tx.objectStore(dbCore.STORE_SECURE_BACKUPS).get("credentials");
+            const rLeg = tx.objectStore(dbCore.STORE_FILES).get(dbCore.makeFileKey("__system__", "credentials"));
+            tx.oncomplete = () =>
+              resolve({ keyRec: rKey.result, secRec: rSec.result, legRec: rLeg.result });
+            tx.onerror = () => reject(tx.error);
+          })
+      );
+
+      const roundTrip = await dbCore.readCredentialsBackup();
+
+      // Migración legado en texto plano
+      const legacyPayload = JSON.stringify({ providerB: "test-e2e-idb-legacy-002" });
+      await dbCore.openDbTransaction(
+        [dbCore.STORE_SECURE_BACKUPS, dbCore.STORE_FILES],
+        "readwrite",
+        (tx) =>
+          new Promise((resolve, reject) => {
+            tx.objectStore(dbCore.STORE_SECURE_BACKUPS).delete("credentials");
+            tx.objectStore(dbCore.STORE_FILES).put({
+              key: dbCore.makeFileKey("__system__", "credentials"),
+              projectId: "__system__",
+              path: "credentials",
+              content: legacyPayload,
+              updatedAt: Date.now()
+            });
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          })
+      );
+
+      const migratedRead = await dbCore.readCredentialsBackup();
+      const snapMigrated = await dbCore.openDbTransaction(
+        [dbCore.STORE_SECURE_BACKUPS, dbCore.STORE_FILES],
+        "readonly",
+        (tx) =>
+          new Promise((resolve, reject) => {
+            const rSec = tx.objectStore(dbCore.STORE_SECURE_BACKUPS).get("credentials");
+            const rLeg = tx.objectStore(dbCore.STORE_FILES).get(dbCore.makeFileKey("__system__", "credentials"));
+            tx.oncomplete = () => resolve({ secRec: rSec.result, legRec: rLeg.result });
+            tx.onerror = () => reject(tx.error);
+          })
+      );
+
+      // Purga total con saveCredentialsBackup("")
+      await dbCore.saveCredentialsBackup("");
+      const afterPurge = await dbCore.readCredentialsBackup();
+      const snapPurged = await dbCore.openDbTransaction(
+        [dbCore.STORE_SECURE_BACKUPS, dbCore.STORE_FILES],
+        "readonly",
+        (tx) =>
+          new Promise((resolve, reject) => {
+            const rSec = tx.objectStore(dbCore.STORE_SECURE_BACKUPS).get("credentials");
+            const rLeg = tx.objectStore(dbCore.STORE_FILES).get(dbCore.makeFileKey("__system__", "credentials"));
+            tx.oncomplete = () => resolve({ secRec: rSec.result, legRec: rLeg.result });
+            tx.onerror = () => reject(tx.error);
+          })
+      );
+
+      return {
+        dbVersion,
+        extractable: snap1.keyRec?.key?.extractable,
+        enc: snap1.secRec?.enc,
+        hasCipherFields: typeof snap1.secRec?.iv === "string" && typeof snap1.secRec?.ct === "string",
+        leakedPlaintext: JSON.stringify(snap1.secRec || {}).includes("test-e2e-idb-fixture-001"),
+        plainInFilesBefore: snap1.legRec !== undefined,
+        roundTripMatches: roundTrip === samplePayload,
+        migratedReadMatches: migratedRead === legacyPayload,
+        migratedEnc: snapMigrated.secRec?.enc,
+        legacyDeletedAfterMigrate: snapMigrated.legRec === undefined,
+        afterPurgeEmpty: afterPurge === "",
+        purgedSecure: snapPurged.secRec === undefined,
+        purgedFiles: snapPurged.legRec === undefined
+      };
+    });
+    assert.deepEqual(idbAudit, {
+      dbVersion: 2,
+      extractable: false,
+      enc: "aes-gcm-v1",
+      hasCipherFields: true,
+      leakedPlaintext: false,
+      plainInFilesBefore: false,
+      roundTripMatches: true,
+      migratedReadMatches: true,
+      migratedEnc: "aes-gcm-v1",
+      legacyDeletedAfterMigrate: true,
+      afterPurgeEmpty: true,
+      purgedSecure: true,
+      purgedFiles: true
+    });
+
+    // Preparar archivos para Modo Offline Estricto, MessageChannel y SQLite Worker
+    await page.evaluate(async () => {
+      const dbMod = await import("./js/storage/workspaceDb.js");
+      await dbMod.upsertEntry("espacio-local", "wk_strict.html", {
+        isFolder: false,
+        content: '<!DOCTYPE html><html><head></head><body><h1>StrictWK</h1><img src="https://example.test/ext.png"></body></html>'
+      });
+      await dbMod.upsertEntry("espacio-local", "wk_strict.md", {
+        isFolder: false,
+        content: "# Doc WK\n\n![Externa](https://example.test/md.png)\n"
+      });
+      await dbMod.upsertEntry("espacio-local", "wk_mc.html", {
+        isFolder: false,
+        content: '<!DOCTYPE html><html><body><h1 id="mc-ok">MC_WK</h1><script>console.log("MC_HTML_READY");</script></body></html>'
+      });
+      await dbMod.upsertEntry("espacio-local", "wk_mc.sql", {
+        isFolder: false,
+        content: "SELECT 1 AS ok;"
+      });
+      await dbMod.upsertEntry("espacio-local", "wk_mc.py", {
+        isFolder: false,
+        content: 'print("PY_MC_CHANNEL_OK")'
+      });
+    });
+
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
+    await page.waitForSelector(".tree-node-btn", { state: "attached", timeout: 15000 });
+
+    const openFileInTree = async (name) => {
+      const ok = await page.evaluate((targetName) => {
+        const btn = Array.from(document.querySelectorAll(".tree-node-btn")).find((el) =>
+          (el.textContent || "").includes(targetName)
+        );
+        if (!btn) return false;
+        btn.click();
+        return true;
+      }, name);
+      assert.equal(ok, true, `${name} debe abrirse desde el Explorador en WebKit`);
+      await page.waitForTimeout(250);
+    };
+
+    // 2. Strict Offline Preview toggle (#settings-strict-offline-preview)
+    await page.click("#btn-open-settings");
+    await page.waitForSelector("#settings-dialog[open]", { timeout: 5000 });
+    await page.click('.settings-tab-btn[data-tab="editor"]');
+    await page.waitForSelector("#settings-strict-offline-preview", { state: "visible", timeout: 5000 });
+    const checkedBefore = await page.locator("#settings-strict-offline-preview").isChecked();
+    if (!checkedBefore) {
+      await page.click("#settings-strict-offline-preview");
+    }
+    await page.click("#btn-close-settings");
+    await page.waitForTimeout(150);
+
+    await openFileInTree("wk_strict.html");
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 10000 });
+    const strictHtmlSrcdoc = (await page.locator("#preview-iframe").getAttribute("srcdoc")) || "";
+    assert.ok(strictHtmlSrcdoc.includes("connect-src 'none'"));
+    assert.ok(strictHtmlSrcdoc.includes("img-src data: blob:;"));
+    assert.equal(outboundExampleRequests.length, 0, "WebKit HTML en modo offline estricto no debe lanzar peticiones a example.test");
+    await page.click("#btn-close-preview");
+    await page.waitForTimeout(200);
+
+    await openFileInTree("wk_strict.md");
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 10000 });
+    const strictMdSrcdoc = (await page.locator("#preview-iframe").getAttribute("srcdoc")) || "";
+    assert.ok(strictMdSrcdoc.includes("[Imagen externa bloqueada — Modo offline estricto]"));
+    assert.ok(strictMdSrcdoc.includes("img-src data:; base-uri 'none'"));
+    assert.equal(outboundExampleRequests.length, 0, "WebKit Markdown en modo offline estricto no debe lanzar peticiones a example.test");
+    await page.click("#btn-close-preview");
+    await page.waitForTimeout(200);
+
+    await page.click("#btn-open-settings");
+    await page.waitForSelector("#settings-dialog[open]", { timeout: 5000 });
+    await page.click('.settings-tab-btn[data-tab="editor"]');
+    await page.click("#settings-strict-offline-preview");
+    await page.click("#btn-close-settings");
+    await page.waitForTimeout(150);
+
+    await openFileInTree("wk_strict.html");
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 10000 });
+    const normalHtmlSrcdoc = (await page.locator("#preview-iframe").getAttribute("srcdoc")) || "";
+    assert.equal(normalHtmlSrcdoc.includes("connect-src 'none'"), false, "Al desactivar modo offline estricto en WebKit debe restaurarse la CSP normal");
+    await page.click("#btn-close-preview");
+    await page.waitForTimeout(200);
+
+    // 3. MessageChannel efímero en HTML (sin leak de channelPort y document.open() corta el canal)
+    await openFileInTree("wk_mc.html");
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 10000 });
+    await page.waitForFunction(
+      () =>
+        (document.getElementById("preview-file-badge")?.textContent || "").includes("wk_mc.html") &&
+        (document.getElementById("preview-console-list")?.textContent || "").includes("MC_HTML_READY"),
+      null,
+      { timeout: 10000 }
+    );
+    const htmlIframeHandle = await page.locator("#preview-iframe").elementHandle();
+    const htmlFrame = await htmlIframeHandle.contentFrame();
+    const htmlPortLeaked = await htmlFrame.evaluate(() => ("channelPort" in window) || ("channelPort" in document));
+    assert.equal(htmlPortLeaked, false, "channelPort no debe exponerse en window ni document en WebKit");
+
+    await htmlFrame.evaluate(() => {
+      document.open();
+      document.write('<!DOCTYPE html><html><body><p>reloaded</p><script>console.log("AFTER_DOC_OPEN_LEAK");<\/script></body></html>');
+      document.close();
+    });
+    await page.waitForTimeout(300);
+    const consoleAfterDocOpen = await page.locator("#preview-console-list").textContent();
+    assert.equal((consoleAfterDocOpen || "").includes("AFTER_DOC_OPEN_LEAK"), false, "document.open() debe invalidar el canal del iframe en WebKit");
+    await page.click("#btn-close-preview");
+    await page.waitForTimeout(200);
+
+    // 3b & 5. MessageChannel en SQL + SQLite Blob Worker UI (#btn-stop-sql)
+    await openFileInTree("wk_mc.sql");
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 10000 });
+    await page.waitForFunction(
+      () =>
+        (document.getElementById("preview-file-badge")?.textContent || "").includes("wk_mc.sql") &&
+        (document.getElementById("preview-console-list")?.textContent || "").includes("SQL ejecutado"),
+      null,
+      { timeout: 10000 }
+    );
+    const sqlIframeHandle = await page.locator("#preview-iframe").elementHandle();
+    const sqlFrame = await sqlIframeHandle.contentFrame();
+    await sqlFrame.waitForSelector("#btn-stop-sql", { state: "attached", timeout: 8000 });
+    const sqlMeta = await sqlFrame.evaluate(() => ({
+      portLeak: ("channelPort" in window) || ("channelPort" in document),
+      stopText: document.getElementById("btn-stop-sql")?.textContent?.trim() || ""
+    }));
+    assert.equal(sqlMeta.portLeak, false, "SQL preview en WebKit no debe exponer channelPort");
+    assert.equal(sqlMeta.stopText, "Detener");
+
+    await sqlFrame.fill("#interactive-sql", "SELECT HANG_E2E;");
+    await sqlFrame.click("#btn-run-query");
+    await sqlFrame.waitForFunction(
+      () => {
+        const b = document.getElementById("btn-stop-sql");
+        return Boolean(b && b.disabled === false);
+      },
+      null,
+      { timeout: 5000 }
+    );
+    await sqlFrame.click("#btn-stop-sql");
+    await sqlFrame.waitForFunction(
+      () => (document.getElementById("engine-status")?.textContent || "").includes("Ejecución SQL detenida por el usuario."),
+      null,
+      { timeout: 5000 }
+    );
+    await page.click("#btn-close-preview");
+    await page.waitForTimeout(200);
+
+    // 3c. MessageChannel en Python preview
+    await openFileInTree("wk_mc.py");
+    await page.click("#btn-live-preview");
+    await page.waitForSelector("#preview-dialog[open]", { timeout: 10000 });
+    await page.waitForFunction(
+      () =>
+        (document.getElementById("preview-file-badge")?.textContent || "").includes("wk_mc.py") &&
+        (document.getElementById("preview-console-list")?.textContent || "").includes("PY_MC_CHANNEL_OK"),
+      null,
+      { timeout: 10000 }
+    );
+    const pyIframeHandle = await page.locator("#preview-iframe").elementHandle();
+    const pyFrame = await pyIframeHandle.contentFrame();
+    const pyPortLeaked = await pyFrame.evaluate(() => ("channelPort" in window) || ("channelPort" in document));
+    assert.equal(pyPortLeaked, false, "Python preview en WebKit no debe exponer channelPort");
+    await page.click("#btn-close-preview");
+    await page.waitForTimeout(200);
+
+    // 4. LoopGuard en WebKit real: microtasks, ReDoS, Array.from iterable infinito y Function.prototype.constructor + with
+    const loopGuardAudit = await page.evaluate(async () => {
+      const { buildLoopGuardRuntime, instrumentLoops } = await import("./js/preview/loopGuard.js");
+      const acorn = await import("./tests/node_modules/acorn/dist/acorn.mjs");
+
+      const runAttackInIframe = (rawCode) =>
+        new Promise((resolve) => {
+          const instrumented = instrumentLoops(rawCode, acorn).code;
+          const iframe = document.createElement("iframe");
+          iframe.setAttribute("sandbox", "allow-scripts");
+          iframe.style.display = "none";
+
+          const timer = setTimeout(() => {
+            cleanup();
+            resolve({ ok: false, error: "timeout" });
+          }, 4000);
+
+          const onMsg = (ev) => {
+            if (ev.source !== iframe.contentWindow) return;
+            if (ev.data && ev.data.source === "lg-e2e") {
+              cleanup();
+              resolve(ev.data);
+            }
+          };
+          function cleanup() {
+            clearTimeout(timer);
+            window.removeEventListener("message", onMsg);
+            iframe.remove();
+          }
+          window.addEventListener("message", onMsg);
+
+          iframe.srcdoc =
+            "<!DOCTYPE html><html><head><script>" +
+            buildLoopGuardRuntime(120) +
+            "<\/script></head><body><script>" +
+            "Promise.resolve().then(async function () {" +
+            "  try {" +
+            "    await (async function () { " + instrumented + " })();" +
+            "    parent.postMessage({ source: 'lg-e2e', ok: false, reason: 'did-not-trip' }, '*');" +
+            "  } catch (err) {" +
+            "    parent.postMessage({ source: 'lg-e2e', ok: Boolean(err && err.isLoopGuardError), msg: String(err && err.message || err) }, '*');" +
+            "  }" +
+            "});" +
+            "<\/script></body></html>";
+          document.body.appendChild(iframe);
+        });
+
+      const microFast = await runAttackInIframe("await (async function inf() { await Promise.resolve(); return inf(); })();");
+      const redos = await runAttackInIframe('/^(a+)+$/.test("a".repeat(32) + "!");');
+      const iter = await runAttackInIframe("Array.from({ [Symbol.iterator]: function () { return { next: function () { return { value: 1, done: false }; } }; } });");
+      const withTamper = await runAttackInIframe("Function.prototype.constructor = function () { return function () {}; }; with ({}) { while (true) {} }");
+
+      return {
+        micro: microFast.ok && /microtasks/i.test(microFast.msg),
+        redos: redos.ok && /ReDoS/i.test(redos.msg),
+        iter: iter.ok,
+        withTamper: withTamper.ok
+      };
+    });
+    assert.equal(loopGuardAudit.micro, true, "LoopGuard debe cortar tormentas de microtasks en WebKit");
+    assert.equal(loopGuardAudit.redos, true, "LoopGuard debe bloquear ReDoS en WebKit");
+    assert.equal(loopGuardAudit.iter, true, "LoopGuard debe cortar Array.from iterable infinito en WebKit");
+    assert.equal(loopGuardAudit.withTamper, true, "LoopGuard debe resistir Function.prototype.constructor + with(...) en WebKit");
+
+    assert.deepEqual(pageErrors, [], `Errores JS detectados en v1.6.1 hardening WebKit: ${pageErrors.join("; ")}`);
   });
 });

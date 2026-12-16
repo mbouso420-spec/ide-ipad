@@ -898,9 +898,9 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
   });
 
   // =========================================================================
-  // DOMINIO 8: GitHub Sync, Service Worker v54 y PWA Bootstrap (#14)
+  // DOMINIO 8: GitHub Sync, Service Worker v55 y PWA Bootstrap (#14)
   // =========================================================================
-  describe("8. GitHub Sync, Service Worker v54 y PWA Bootstrap", () => {
+  describe("8. GitHub Sync, Service Worker v55 y PWA Bootstrap", () => {
     test("githubMerge + applyRemotePullPlan impide que keepLocalRebases pise una carpeta creada por updates", async () => {
       const cls = classifyRemotePullChanges({
         localEntries: [{ path: "sub", isFolder: false }],
@@ -1046,9 +1046,9 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       }
     });
 
-    test("sw.js (v54) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa", async () => {
+    test("sw.js (v55) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa", async () => {
       const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-      assert.ok(swCode.includes('const SHELL_CACHE = "studio-ide-shell-v54";'));
+      assert.ok(swCode.includes('const SHELL_CACHE = "studio-ide-shell-v55";'));
 
       const listeners = new Map();
       const cacheStore = new Map();
@@ -1076,7 +1076,7 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
         setTimeout,
         clearTimeout,
         console: { warn() {}, error() {}, log() {} },
-        caches: { open: async () => fakeCache, keys: async () => ["studio-ide-shell-v54"], delete: async () => true },
+        caches: { open: async () => fakeCache, keys: async () => ["studio-ide-shell-v55"], delete: async () => true },
         fetch: async (input) => {
           const u = typeof input === "string" ? input : input.url;
           if (u.endsWith("/manifest.json")) {
@@ -1727,6 +1727,508 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       const livePreviewSrc = fs.readFileSync(path.join(ROOT_DIR, "js/ui/livePreviewModal.js"), "utf8");
       assert.ok(livePreviewSrc.includes("getStrictOfflinePreviewMode"));
       assert.ok(livePreviewSrc.includes("studio:preview-settings-changed"));
+    });
+  });
+
+  // =========================================================================
+  // DOMINIO 10: Paridad MessageChannel (SQL + Python) y Modularización
+  // =========================================================================
+  describe("10. Paridad MessageChannel (SQL + Python), Fachadas Modulares y Grafo Acíclico", () => {
+    function makeRunnerDomMocks() {
+      const elements = new Map();
+      const docListeners = {};
+      const winListeners = {};
+      const makeEl = (id) => {
+        const listeners = {};
+        return {
+          id,
+          value: "",
+          textContent: "",
+          innerHTML: "",
+          disabled: false,
+          hidden: false,
+          className: "",
+          style: {},
+          dataset: {},
+          children: [],
+          classList: { add() {}, remove() {}, toggle() {} },
+          addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+          dispatch(ev, payload = {}) {
+            for (const fn of listeners[ev] || []) fn({ preventDefault() {}, target: this, ...payload });
+          },
+          focus() {},
+          appendChild(child) { this.children.push(child); },
+          removeChild(child) {
+            const idx = this.children.indexOf(child);
+            if (idx >= 0) this.children.splice(idx, 1);
+          },
+          get firstChild() { return this.children[0] || null; },
+          querySelector() { return makeEl("q"); },
+          querySelectorAll() { return []; }
+        };
+      };
+      const getEl = (id) => {
+        if (!elements.has(id)) elements.set(id, makeEl(id));
+        return elements.get(id);
+      };
+      return { elements, docListeners, winListeners, makeEl, getEl };
+    }
+
+    test("10.1 sqlRunner.js implementa MessageChannel efímero (init-channel, channel-ready, earlyBuffer, bridgeNonce='', dispose)", async () => {
+      const html = buildSqlRunnerPreview(
+        { path: "q.sql", shortName: "q.sql", content: "SELECT 1 AS ok;" },
+        { bridgeNonce: "nonce-sql-mc-10" }
+      );
+      const scriptMatch = html.match(/<script>([\s\S]*)<\/script>\s*<\/body>/);
+      assert.ok(scriptMatch, "Debe extraer el script cliente de sqlRunner");
+
+      const { docListeners, winListeners, makeEl, getEl } = makeRunnerDomMocks();
+      const fallbackPosts = [];
+      const workerInstances = [];
+      class FakeSqlWorker {
+        constructor() {
+          this.terminated = false;
+          this.onmessage = null;
+          workerInstances.push(this);
+        }
+        postMessage(msg) {
+          if (msg.type === "init") {
+            queueMicrotask(() => this.onmessage?.({ data: { id: msg.id, ok: true } }));
+          } else if (msg.type === "exec") {
+            queueMicrotask(() => this.onmessage?.({
+              data: { id: msg.id, ok: true, results: [{ columns: ["ok"], values: [[1]] }], rowsModified: 0 }
+            }));
+          }
+        }
+        terminate() { this.terminated = true; }
+      }
+
+      const sandbox = vm.createContext({
+        console: { log() {}, warn() {}, error() {} },
+        setTimeout,
+        clearTimeout,
+        URL: { createObjectURL: () => "blob:sql-mc-1", revokeObjectURL() {} },
+        Blob: function FakeBlob(parts) { this.parts = parts; },
+        Worker: FakeSqlWorker,
+        MessageChannel,
+        parent: { postMessage: (msg) => fallbackPosts.push(msg) },
+        localStorage: makeStorageMock(),
+        document: {
+          hidden: false,
+          head: { appendChild() {} },
+          getElementById: getEl,
+          createElement: () => makeEl("dyn"),
+          createDocumentFragment: () => makeEl("frag"),
+          addEventListener(ev, fn) { (docListeners[ev] ||= []).push(fn); }
+        },
+        addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); },
+        navigator: {},
+        JSON,
+        Math,
+        Date,
+        Promise,
+        Error,
+        Object,
+        Array,
+        String,
+        Number,
+        Boolean,
+        RegExp,
+        Uint8Array,
+        ArrayBuffer,
+        encodeURIComponent
+      });
+      sandbox.window = sandbox;
+      sandbox.self = sandbox;
+      vm.runInNewContext(scriptMatch[1], sandbox);
+
+      await new Promise((r) => setTimeout(r, 30));
+
+      assert.equal("channelPort" in sandbox, false, "channelPort no debe exponerse en window");
+      assert.equal("channelPort" in sandbox.document, false, "channelPort no debe exponerse en document");
+      // El log de ejecución inicial previo al handshake queda retenido en earlyBuffer (no sale vía parent.postMessage)
+      assert.equal(
+        fallbackPosts.some((m) => m.level === "log" && String(m.text || "").includes("SQL ejecutado")),
+        false,
+        "Logs previos al handshake deben retenerse en earlyBuffer"
+      );
+
+      const mc = new MessageChannel();
+      const received = [];
+      mc.port1.onmessage = (ev) => received.push(ev.data);
+      mc.port1.start?.();
+
+      try {
+        // Nonce inválido ignorado
+        for (const fn of winListeners.message || []) {
+          fn({
+            source: sandbox.parent,
+            data: { source: "studio-ide-host", action: "init-channel", nonce: "wrong-sql-nonce" },
+            ports: [mc.port2]
+          });
+        }
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(received.length, 0);
+
+        // Handshake válido: vacía earlyBuffer, emite channel-ready y limpia bridgeNonce
+        for (const fn of winListeners.message || []) {
+          fn({
+            source: sandbox.parent,
+            data: { source: "studio-ide-host", action: "init-channel", nonce: "nonce-sql-mc-10" },
+            ports: [mc.port2]
+          });
+        }
+        await new Promise((r) => setTimeout(r, 40));
+
+        assert.ok(received.some((m) => m.source === "studio-ide-preview" && m.action === "channel-ready"));
+        assert.ok(received.some((m) => m.level === "log" && String(m.text || "").includes("SQL ejecutado")));
+        assert.ok(received.every((m) => m.nonce === undefined), "Mensajes por MessageChannel no deben incluir nonce");
+
+        // Anti-replay: window.postMessage con el nonce ya usado no debe surtir efecto
+        for (const fn of winListeners.message || []) {
+          fn({
+            source: sandbox.parent,
+            data: { source: "studio-ide-repl", action: "dispose", nonce: "nonce-sql-mc-10" }
+          });
+        }
+        assert.equal(workerInstances[0].terminated, false, "Nonce ya consumido no debe disparar dispose por window.postMessage");
+
+        // Dispose legítimo por channelPort sí termina el Worker
+        mc.port1.postMessage({ source: "studio-ide-host", action: "dispose" });
+        await new Promise((r) => setTimeout(r, 30));
+        assert.equal(workerInstances[0].terminated, true, "dispose por MessageChannel debe terminar el Worker SQL");
+      } finally {
+        mc.port1.close();
+        mc.port2.close();
+      }
+    });
+
+    test("10.2 pythonRunner.js implementa MessageChannel efímero (init-channel, channel-ready, earlyBuffer, eval, dispose)", async () => {
+      const html = buildStandalonePythonPreview(
+        { path: "app.py", shortName: "app.py", content: "print('py-ok')" },
+        [],
+        "",
+        { bridgeNonce: "nonce-py-mc-10" }
+      );
+      const payloadMatch = html.match(/<script id="__py_payload" type="application\/json">([\s\S]*?)<\/script>/);
+      const runnerMatch = html.match(/<script id="__py_runner_src" type="text\/plain">([\s\S]*?)<\/script>/);
+      const clientMatch = html.match(/<script>\s*(\(function \(\) \{[\s\S]*?\}\)\(\);)\s*<\/script>\s*<\/body>/);
+      assert.ok(payloadMatch && runnerMatch && clientMatch, "Debe extraer payload, runnerSrc y script cliente de pythonRunner");
+
+      const { docListeners, winListeners, makeEl, getEl } = makeRunnerDomMocks();
+      getEl("__py_payload").textContent = payloadMatch[1];
+      getEl("__py_runner_src").textContent = runnerMatch[1];
+
+      const fallbackPosts = [];
+      const pyWorkers = [];
+      class FakePyWorker {
+        constructor() {
+          this.terminated = false;
+          this.messages = [];
+          this.onmessage = null;
+          pyWorkers.push(this);
+        }
+        postMessage(msg) {
+          this.messages.push(msg);
+          if (msg.type === "run") {
+            queueMicrotask(() => {
+              this.onmessage?.({ data: { type: "out", level: "log", text: "early-py-line" } });
+              this.onmessage?.({ data: { type: "result", outcome: { status: "ok" } } });
+            });
+          } else if (msg.type === "eval") {
+            queueMicrotask(() => {
+              this.onmessage?.({ data: { type: "out", level: "log", text: "2" } });
+              this.onmessage?.({ data: { type: "eval_done", outcome: { status: "ok" } } });
+            });
+          }
+        }
+        terminate() { this.terminated = true; }
+      }
+
+      const sandbox = vm.createContext({
+        console: { log() {}, warn() {}, error() {} },
+        setTimeout,
+        clearTimeout,
+        requestAnimationFrame: (fn) => setTimeout(fn, 0),
+        cancelAnimationFrame: (id) => clearTimeout(id),
+        URL: { createObjectURL: () => "blob:py-mc-1", revokeObjectURL() {} },
+        Blob: function FakeBlob(parts) { this.parts = parts; },
+        Worker: FakePyWorker,
+        MessageChannel,
+        parent: { postMessage: (msg) => fallbackPosts.push(msg) },
+        document: {
+          hidden: false,
+          head: { appendChild() {} },
+          querySelector: () => null,
+          getElementById: getEl,
+          createElement: () => makeEl("dyn"),
+          createDocumentFragment: () => makeEl("frag"),
+          addEventListener(ev, fn) { (docListeners[ev] ||= []).push(fn); }
+        },
+        addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); },
+        JSON,
+        Math,
+        Date,
+        Promise,
+        Error,
+        Object,
+        Array,
+        String,
+        Number,
+        Boolean
+      });
+      sandbox.window = sandbox;
+      sandbox.self = sandbox;
+      vm.runInNewContext(clientMatch[1], sandbox);
+
+      await new Promise((r) => setTimeout(r, 30));
+
+      assert.equal("channelPort" in sandbox, false, "channelPort no debe exponerse en window");
+      assert.equal("channelPort" in sandbox.document, false, "channelPort no debe exponerse en document");
+      assert.equal(
+        fallbackPosts.some((m) => m.level === "log" && m.text === "early-py-line"),
+        false,
+        "Salida stdout temprana debe quedar en earlyBuffer hasta init-channel"
+      );
+
+      const mc = new MessageChannel();
+      const received = [];
+      mc.port1.onmessage = (ev) => received.push(ev.data);
+      mc.port1.start?.();
+
+      try {
+        // Nonce incorrecto ignorado
+        for (const fn of winListeners.message || []) {
+          fn({
+            source: sandbox.parent,
+            data: { source: "studio-ide-host", action: "init-channel", nonce: "wrong-py-nonce" },
+            ports: [mc.port2]
+          });
+        }
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(received.length, 0);
+
+        // Handshake válido
+        for (const fn of winListeners.message || []) {
+          fn({
+            source: sandbox.parent,
+            data: { source: "studio-ide-host", action: "init-channel", nonce: "nonce-py-mc-10" },
+            ports: [mc.port2]
+          });
+        }
+        await new Promise((r) => setTimeout(r, 40));
+
+        assert.ok(received.some((m) => m.source === "studio-ide-preview" && m.action === "channel-ready"));
+        assert.ok(received.some((m) => m.level === "log" && m.text === "early-py-line"));
+        assert.ok(received.every((m) => m.nonce === undefined), "Mensajes por MessageChannel no deben incluir nonce");
+
+        // Anti-replay: window.postMessage con nonce gastado ignorado
+        const prevMsgs = pyWorkers[0].messages.length;
+        for (const fn of winListeners.message || []) {
+          fn({
+            source: sandbox.parent,
+            data: { source: "studio-ide-repl", action: "eval", code: "99", nonce: "nonce-py-mc-10" }
+          });
+        }
+        await new Promise((r) => setTimeout(r, 20));
+        assert.equal(pyWorkers[0].messages.length, prevMsgs, "Nonce gastado en window.postMessage debe ignorarse");
+
+        // REPL eval por channelPort sí ejecuta
+        mc.port1.postMessage({ source: "studio-ide-repl", action: "eval", code: "1 + 1" });
+        await new Promise((r) => setTimeout(r, 40));
+        assert.ok(received.some((m) => m.level === "log" && m.text === ">>> 1 + 1"));
+        assert.ok(received.some((m) => m.level === "log" && m.text === "2"));
+
+        // Dispose por channelPort termina el Worker Python
+        mc.port1.postMessage({ source: "studio-ide-host", action: "dispose" });
+        await new Promise((r) => setTimeout(r, 30));
+        assert.equal(pyWorkers[0].terminated, true, "dispose por MessageChannel debe terminar el Worker Python");
+      } finally {
+        mc.port1.close();
+        mc.port2.close();
+      }
+    });
+
+    test("10.3 Paridad de exportaciones en las 6 fachadas modularizadas y cero ciclos estáticos de importación", async () => {
+      const [
+        providersFacade,
+        credStoreMod,
+        quotaTrackerMod,
+        sqlFacade,
+        sqlQueryUtilsMod,
+        cFacade,
+        cInputGuardMod,
+        cCompilerClientMod,
+        ghServiceFacade,
+        ghSecAuthMod,
+        ghGistMod,
+        ghControllerFacade,
+        ghSyncUiMod,
+        livePreviewFacade,
+        previewConsolePanelMod
+      ] = await Promise.all([
+        import("../js/ai/providers.js"),
+        import("../js/ai/providers/credentialsStore.js"),
+        import("../js/ai/providers/quotaTracker.js"),
+        import("../js/preview/sqlRunner.js"),
+        import("../js/preview/sql/sqlQueryUtils.js"),
+        import("../js/preview/cRunner.js"),
+        import("../js/preview/c/cInputGuard.js"),
+        import("../js/preview/c/cCompilerClient.js"),
+        import("../js/github/githubService.js"),
+        import("../js/github/service/githubSecurityAndAuth.js"),
+        import("../js/github/service/githubGistService.js"),
+        import("../js/github/githubController.js"),
+        import("../js/github/controller/githubSyncUi.js"),
+        import("../js/ui/livePreviewModal.js"),
+        import("../js/ui/preview/previewConsolePanel.js")
+      ]);
+
+      // 1. providers.js
+      const providerFacadeOwn = [
+        "AI_PROVIDERS", "PROVIDER_SHORT_NAMES", "getProviderModels", "getModelContextWindow",
+        "isAbortError", "validateApiKey", "fetchLiveFreeModels", "streamAiCompletion"
+      ];
+      for (const k of providerFacadeOwn) {
+        assert.ok(k in providersFacade, `providers.js debe exportar ${k}`);
+      }
+      const credReexports = [
+        "clearApiKey", "exportKeysBundle", "getAiContextBudget", "getAiTemperature",
+        "getAiThinkingSpeed", "getApiKey", "getKeyStorageMode", "getSavedModel",
+        "getSavedProviderId", "getSyncCredentialsBackupPayload", "getThinkingBudget",
+        "hasStoredCredentials", "importKeysBundle", "notifyCredentialsUpdated",
+        "saveApiKey", "saveModel", "saveProviderId", "setAiContextBudget",
+        "setAiTemperature", "setAiThinkingSpeed", "setKeyStorageMode", "syncCredentialsBackup"
+      ];
+      for (const k of credReexports) {
+        assert.equal(providersFacade[k], credStoreMod[k], `providers.js -> credentialsStore.js: ${k}`);
+      }
+      const quotaReexports = [
+        "evaluateQuotaRecord", "formatQuotaResetLabel", "getNextOfficialQuotaResetAt",
+        "getProviderLocalUsage", "getProviderQuotaStatus", "getUtcDayKey",
+        "parseRateLimitResetDurationMs", "recordProviderLocalUsage", "recordProviderRateLimitFromResponse"
+      ];
+      for (const k of quotaReexports) {
+        assert.equal(providersFacade[k], quotaTrackerMod[k], `providers.js -> quotaTracker.js: ${k}`);
+      }
+
+      // 2. sqlRunner.js
+      assert.equal(typeof sqlFacade.buildSqlRunnerPreview, "function");
+      const sqlReexports = [
+        "escapeCsvField", "convertResultsToCsv", "stripSqlCommentsSafe",
+        "hasMultipleSqlStatements", "splitSqlStatementsWithLines", "serializeSqlCellForJson",
+        "convertResultsToJson", "isWithSelectStatement", "isSelectQuery", "hasLimitClause",
+        "applySqlPagination", "buildCountQuery", "getSqlHistoryKey",
+        "loadSqlQueryHistory", "saveSqlQueryHistoryEntry"
+      ];
+      for (const k of sqlReexports) {
+        assert.equal(sqlFacade[k], sqlQueryUtilsMod[k], `sqlRunner.js -> sqlQueryUtils.js: ${k}`);
+      }
+
+      // 3. cRunner.js
+      assert.equal(typeof cFacade.mountCRunnerView, "function");
+      const cGuardReexports = [
+        "WAIT_INPUT_MARKER", "hasMainFunction", "sanitizeLoopOutput", "extractNewOutputDelta",
+        "trimInitialMenuOutput", "trimPrematureMenuRepeat", "createTerminalHistory",
+        "injectInteractiveInputGuard", "parseGccErrors", "getCStdinHistoryKey",
+        "loadCStdinHistory", "saveCStdinHistoryEntry"
+      ];
+      for (const k of cGuardReexports) {
+        assert.equal(cFacade[k], cInputGuardMod[k], `cRunner.js -> cInputGuard.js: ${k}`);
+      }
+      const cClientReexports = [
+        "COMPILER_MODES", "buildWandboxPayload", "buildClangWasmPayload", "clearWandboxResultCache",
+        "selectAutoCompilerEngine", "compileAndRunWithFallback", "isRetryableWandboxError",
+        "compileAndRunWandboxWithRetry", "compileAndRunWandbox"
+      ];
+      for (const k of cClientReexports) {
+        assert.equal(cFacade[k], cCompilerClientMod[k], `cRunner.js -> cCompilerClient.js: ${k}`);
+      }
+
+      // 4. githubService.js
+      for (const k of ["fetchUserRepositories", "fetchRepositoryBranches", "fetchRepoBranches", "pushAtomicCommit", "fetchFileContentAtRef"]) {
+        assert.equal(typeof ghServiceFacade[k], "function", `githubService.js debe exportar ${k}`);
+      }
+      const ghSecReexports = [
+        "clearGithubToken", "fetchGithubUser", "getCachedGithubUserLogin", "getCachedUserRepositories",
+        "getGithubToken", "isValidGithubRepoSegment", "parseRepoFullName", "RemoteAheadError",
+        "saveGithubToken", "scanEntriesForSecrets", "SecretLeakError", "toSafeGithubHtmlUrl", "verifyGithubToken"
+      ];
+      for (const k of ghSecReexports) {
+        assert.equal(ghServiceFacade[k], ghSecAuthMod[k], `githubService.js -> githubSecurityAndAuth.js: ${k}`);
+      }
+      const ghGistReexports = [
+        "fetchGistBackupContent", "fetchUserGistBackups", "parseGistIdInput",
+        "resolveGistIdInput", "saveProjectToGist"
+      ];
+      for (const k of ghGistReexports) {
+        assert.equal(ghServiceFacade[k], ghGistMod[k], `githubService.js -> githubGistService.js: ${k}`);
+      }
+
+      // 5. githubController.js + githubSyncUi.js
+      assert.equal(typeof ghControllerFacade.initGithubController, "function");
+      assert.ok(ghSyncUiMod.CHANGE_STATUS_MAP && typeof ghSyncUiMod.renderPendingChangesList === "function");
+
+      // 6. livePreviewModal.js + previewConsolePanel.js
+      assert.equal(typeof livePreviewFacade.initLivePreviewModal, "function");
+      assert.equal(typeof livePreviewFacade.bundleHtmlWithFolderAssets, "function");
+      assert.equal(typeof previewConsolePanelMod.createPreviewConsolePanel, "function");
+      assert.equal(typeof previewConsolePanelMod.formatSafeConsoleText, "function");
+
+      // 7. Grafo estático de dependencias bajo js/ libre de ciclos
+      const jsRoot = path.join(ROOT_DIR, "js");
+      const allJsFiles = [];
+      function walkJs(dir) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) walkJs(full);
+          else if (entry.name.endsWith(".js")) allJsFiles.push(full);
+        }
+      }
+      walkJs(jsRoot);
+
+      const graph = new Map();
+      for (const filePath of allJsFiles) {
+        const src = fs.readFileSync(filePath, "utf8");
+        const ast = acorn.parse(src, { ecmaVersion: "latest", sourceType: "module" });
+        const deps = [];
+        for (const node of ast.body) {
+          if (
+            (node.type === "ImportDeclaration" ||
+              node.type === "ExportAllDeclaration" ||
+              node.type === "ExportNamedDeclaration") &&
+            node.source &&
+            typeof node.source.value === "string" &&
+            node.source.value.startsWith(".")
+          ) {
+            deps.push(path.resolve(path.dirname(filePath), node.source.value));
+          }
+        }
+        graph.set(filePath, deps);
+      }
+
+      const state = new Map(); // 0/undefined = unvisited, 1 = visiting, 2 = visited
+      const cycles = [];
+      const stack = [];
+      function dfs(node) {
+        state.set(node, 1);
+        stack.push(node);
+        for (const dep of graph.get(node) || []) {
+          const depState = state.get(dep);
+          if (depState === 1) {
+            const idx = stack.indexOf(dep);
+            cycles.push(stack.slice(idx).concat(dep).map((p) => path.relative(ROOT_DIR, p)));
+          } else if (!depState && graph.has(dep)) {
+            dfs(dep);
+          }
+        }
+        stack.pop();
+        state.set(node, 2);
+      }
+      for (const filePath of graph.keys()) {
+        if (!state.get(filePath)) dfs(filePath);
+      }
+      assert.deepEqual(cycles, [], `Se detectaron ciclos de importación estática: ${JSON.stringify(cycles)}`);
     });
   });
 });
