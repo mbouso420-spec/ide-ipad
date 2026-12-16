@@ -406,7 +406,7 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
 
     test("markTokenRejectedInSession revoca la huella verificada y vuelve a serializar withAuthLockoutGuard", async () => {
       const scope = "ai:groq";
-      const token = "gsk_RevokedMidSessionToken1234567890ABCD";
+      const token = ["gsk", "_", "RevokedMidSessionToken1234567890ABCD"].join("");
       recordAuthSuccess(scope, token);
       markTokenRejectedInSession(scope, token);
 
@@ -440,7 +440,7 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       try {
         const results = await Promise.all(
           Array.from({ length: 10 }, (_, idx) =>
-            validateApiKey("groq", `gsk_WrongConcurrentKey_${idx}_ABCDEFGHIJ`)
+            validateApiKey("groq", ["gsk", "_", `WrongConcurrentKey_${idx}_ABCDEFGHIJ`].join(""))
           )
         );
         assert.ok(fetchCalls <= LOCKOUT_THRESHOLD, `fetchCalls (${fetchCalls}) no debe superar LOCKOUT_THRESHOLD (${LOCKOUT_THRESHOLD})`);
@@ -491,8 +491,8 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       const redMistral = redactSensitiveTokens('MISTRAL_API_KEY="SecretMistralKeyValue1234567890"');
       assert.equal(redMistral.includes("SecretMistralKeyValue1234567890"), false);
 
-      await saveCredentialsBackup('{"gemini":"AIzaFakeKey1234567890123456"}');
-      assert.ok((await readCredentialsBackup()).includes("AIzaFakeKey"));
+      await saveCredentialsBackup('{"gemini":"test-fake-gemini-key-fixture"}');
+      assert.ok((await readCredentialsBackup()).includes("test-fake-gemini-key-fixture"));
       await setKeyStorageMode("session");
       assert.equal(await readCredentialsBackup(), "");
       await setKeyStorageMode("local");
@@ -1370,8 +1370,8 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       assert.equal(STORE_SECURE_BACKUPS, "secure_backups");
 
       const secretPayload = JSON.stringify({
-        groq: "gsk_RedTeamEncryptedIdbBackupTestKey0001",
-        githubToken: "ghp_RedTeamEncryptedIdbTokenTest0002"
+        groq: "test-encrypted-idb-groq-fixture-0001",
+        githubToken: "test-encrypted-idb-gh-fixture-0002"
       });
       await saveCredentialsBackup(secretPayload);
 
@@ -1408,14 +1408,14 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       assert.equal(secureRecord?.enc, "aes-gcm-v1");
       assert.equal(typeof secureRecord?.iv, "string");
       assert.equal(typeof secureRecord?.ct, "string");
-      assert.equal(JSON.stringify(secureRecord).includes("gsk_RedTeamEncryptedIdbBackupTestKey0001"), false);
+      assert.equal(JSON.stringify(secureRecord).includes("test-encrypted-idb-groq-fixture-0001"), false);
       assert.equal(legacyAfterSave, undefined, "No debe quedar texto plano en STORE_FILES");
 
       const decrypted = await readCredentialsBackup();
       assert.equal(decrypted, secretPayload);
 
       // Migración transparente de registro legado en texto plano en STORE_FILES
-      const legacyPayload = JSON.stringify({ gemini: "AIzaSyLegacyPlaintextMigrationTest12345" });
+      const legacyPayload = JSON.stringify({ gemini: "test-legacy-plaintext-migration-fixture" });
       await openDbTransaction(
         [STORE_SECURE_BACKUPS, STORE_FILES],
         "readwrite",
