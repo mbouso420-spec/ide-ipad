@@ -1,4 +1,5 @@
 import { icon } from "./icons.js";
+import { getLanguageVisualMeta } from "../editor/languageConfig.js";
 import { inferFileMeta, normalizePath, validateUserPath } from "../storage/workspaceDb.js";
 import { decodeImportedFile, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
 import { getStorageQuotaEstimate } from "../storage/storageQuota.js";
@@ -141,6 +142,8 @@ export function initExplorerController({
 }) {
   const projectSelect = document.getElementById("explorer-project-select");
   const btnNewProject = document.getElementById("btn-new-project");
+  const btnExplorerMore = document.getElementById("btn-explorer-more");
+  const explorerMoreMenu = document.getElementById("explorer-more-menu");
   const btnDeleteProject = document.getElementById("btn-delete-project");
   const btnNewFile = document.getElementById("btn-new-file");
   const btnNewFolder = document.getElementById("btn-new-folder");
@@ -177,7 +180,8 @@ export function initExplorerController({
     storageRefreshPending = false;
     const est = await getStorageQuotaEstimate();
     if (est.supported && est.usageBytes > 0) {
-      storageLabel.textContent = `${est.usageFormatted} usados`;
+      storageLabel.textContent = est.usageFormatted;
+      storageLabel.title = `Almacenamiento local: ${est.usageFormatted} usados`;
       storageLabel.hidden = false;
     } else {
       storageLabel.hidden = true;
@@ -190,6 +194,7 @@ export function initExplorerController({
   const listenOpts = controller ? { signal: controller.signal } : undefined;
   const passiveOpts = controller ? { passive: true, signal: controller.signal } : { passive: true };
   let contextMenuAbortController = null;
+  let explorerMenuAbortController = null;
   let renameFocusRaf = 0;
 
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
@@ -241,6 +246,78 @@ export function initExplorerController({
       event.stopPropagation();
       pendingDeletePath = null;
       renderTree(currentEntries, currentActiveFileId);
+    }
+  }, listenOpts);
+
+  function isExplorerMenuOpen() {
+    return Boolean(explorerMoreMenu && !explorerMoreMenu.hidden);
+  }
+
+  function closeExplorerMenu({ restoreFocus = false } = {}) {
+    if (explorerMenuAbortController) {
+      explorerMenuAbortController.abort();
+      explorerMenuAbortController = null;
+    }
+    if (explorerMoreMenu) {
+      explorerMoreMenu.hidden = true;
+    }
+    btnExplorerMore?.setAttribute?.("aria-expanded", "false");
+    if (pendingProjectDelete) {
+      clearTimeout(pendingProjectDeleteTimer);
+      pendingProjectDeleteTimer = null;
+      pendingProjectDelete = false;
+      syncProjectDeleteButton();
+    }
+    if (restoreFocus) {
+      btnExplorerMore?.focus?.();
+    }
+  }
+
+  function openExplorerMenu() {
+    if (!explorerMoreMenu) return;
+    closeContextMenu();
+    if (explorerMenuAbortController) {
+      explorerMenuAbortController.abort();
+    }
+    explorerMenuAbortController = typeof AbortController === "function" ? new AbortController() : null;
+    const menuSignal = explorerMenuAbortController?.signal;
+    const menuOpts = menuSignal ? { signal: menuSignal } : listenOpts;
+    const menuPassiveOpts = menuSignal ? { passive: true, signal: menuSignal } : passiveOpts;
+    const menuCaptureOpts = menuSignal ? { capture: true, signal: menuSignal } : { capture: true };
+
+    explorerMoreMenu.hidden = false;
+    btnExplorerMore?.setAttribute?.("aria-expanded", "true");
+
+    document?.addEventListener?.("pointerdown", (event) => {
+      if (!isExplorerMenuOpen()) return;
+      const target = event.target;
+      if (explorerMoreMenu.contains?.(target) || btnExplorerMore?.contains?.(target)) {
+        return;
+      }
+      closeExplorerMenu();
+    }, menuPassiveOpts);
+
+    window?.addEventListener?.(
+      "keydown",
+      (event) => {
+        if (event.key === "Escape" && isExplorerMenuOpen()) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeExplorerMenu({ restoreFocus: true });
+        }
+      },
+      menuCaptureOpts
+    );
+
+    window?.addEventListener?.("blur", () => closeExplorerMenu(), menuOpts);
+  }
+
+  btnExplorerMore?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (isExplorerMenuOpen()) {
+      closeExplorerMenu();
+    } else {
+      openExplorerMenu();
     }
   }, listenOpts);
 
@@ -299,6 +376,7 @@ export function initExplorerController({
   }
 
   function openContextMenu(node, clientX, clientY) {
+    closeExplorerMenu();
     const menu = getOrCreateContextMenu();
     attachContextMenuGlobalListeners();
     menu.innerHTML = "";
@@ -421,19 +499,20 @@ export function initExplorerController({
     pendingProjectDeleteTimer = null;
     pendingProjectDelete = false;
     syncProjectDeleteButton();
+    closeExplorerMenu();
     await onDeleteCurrentProject();
   }, listenOpts);
 
   function syncProjectDeleteButton() {
     if (!btnDeleteProject) return;
     if (pendingProjectDelete) {
-      btnDeleteProject.className = "tree-confirm-delete";
+      btnDeleteProject.className = "ide-overflow-item is-danger is-confirming";
       btnDeleteProject.setAttribute("aria-label", "Confirmar eliminación del proyecto");
-      btnDeleteProject.innerHTML = "Confirmar";
+      btnDeleteProject.innerHTML = `${icon("alertTriangle")}<span>Confirmar eliminación</span>`;
     } else {
-      btnDeleteProject.className = "btn btn-ghost btn-sm btn-icon";
+      btnDeleteProject.className = "ide-overflow-item is-danger";
       btnDeleteProject.setAttribute("aria-label", "Eliminar proyecto actual");
-      btnDeleteProject.innerHTML = icon("trash");
+      btnDeleteProject.innerHTML = `${icon("trash")}<span>Eliminar proyecto</span>`;
     }
   }
 
@@ -466,6 +545,7 @@ export function initExplorerController({
   }, listenOpts);
 
   btnImport?.addEventListener("click", () => {
+    closeExplorerMenu();
     importInput?.click();
   }, listenOpts);
 
@@ -626,18 +706,22 @@ export function initExplorerController({
   }
 
   btnExport?.addEventListener("click", () => {
+    closeExplorerMenu();
     onDownloadActiveFile();
   }, listenOpts);
 
   btnExportZip?.addEventListener("click", () => {
+    closeExplorerMenu();
     onExportProjectZip?.();
   }, listenOpts);
 
   btnCloudBackup?.addEventListener("click", () => {
+    closeExplorerMenu();
     onCloudBackupProject?.();
   }, listenOpts);
 
   btnOfflineRepo?.addEventListener("click", () => {
+    closeExplorerMenu();
     onSaveRepoOffline?.();
   }, listenOpts);
 
@@ -879,6 +963,7 @@ export function initExplorerController({
 
   function renderProjects(projects, activeProjectId, remoteGithubRepos = null) {
     closeContextMenu();
+    closeExplorerMenu();
     if (Array.isArray(remoteGithubRepos)) {
       lastRemoteRepos = remoteGithubRepos;
     }
@@ -1204,11 +1289,15 @@ export function initExplorerController({
         `;
       } else {
         const meta = inferFileMeta(node.path);
+        const vis = typeof getLanguageVisualMeta === "function" ? getLanguageVisualMeta(node.path) : null;
+        const langId = vis?.id ? String(vis.id).replace(/[^a-z0-9-]/gi, "") : "";
+        const leadingVisual = vis?.shortBadge
+          ? `<span class="lang-badge lang-badge-${escapeHtml(langId || "text")}" aria-hidden="true">${escapeHtml(vis.shortBadge)}</span>`
+          : icon(meta.icon);
         mainBtn.dataset.treeAction = "select-file";
         mainBtn.innerHTML = `
-          ${icon(meta.icon)}
+          ${leadingVisual}
           <span class="file-tree-name">${escapeHtml(node.name)}</span>
-          <span class="file-tree-lang">${escapeHtml(meta.badge)}</span>
         `;
       }
 
@@ -1384,6 +1473,10 @@ export function initExplorerController({
         : "Guardar copia offline en el iPad";
     btnOfflineRepo.title = statusLabel;
     btnOfflineRepo.setAttribute("aria-label", statusLabel);
+    const offlineLabelEl = btnOfflineRepo.querySelector?.(".explorer-menu-label");
+    if (offlineLabelEl) {
+      offlineLabelEl.textContent = isOfflineReady ? "Copia offline lista" : "Guardar copia offline";
+    }
   }
 
   return {
@@ -1401,6 +1494,7 @@ export function initExplorerController({
         renameFocusRaf = 0;
       }
       closeContextMenu();
+      closeExplorerMenu();
       controller?.abort();
       if (contextMenuEl) {
         contextMenuEl.remove();

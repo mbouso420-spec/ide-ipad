@@ -10,7 +10,8 @@ import { icon } from "./icons.js";
  *   statusBtnEl?: HTMLElement | null,
  *   onJumpToLine?: (line: number, column?: number) => void,
  *   onClearDiagnostics?: () => void,
- *   onAskAiFix?: (diagnostic: { filePath: string, line: number, column: number, severity: string, message: string }) => void
+ *   onAskAiFix?: (diagnostic: { filePath: string, line: number, column: number, severity: string, message: string }) => void,
+ *   onVisibilityChange?: (opened: boolean) => void
  * }} [options]
  */
 export function initDiagnosticsPanel({
@@ -18,7 +19,8 @@ export function initDiagnosticsPanel({
   statusBtnEl = typeof document !== "undefined" ? document.getElementById("status-diagnostics-btn") : null,
   onJumpToLine = null,
   onClearDiagnostics = null,
-  onAskAiFix = null
+  onAskAiFix = null,
+  onVisibilityChange = null
 } = {}) {
   const listenerController = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = listenerController ? { signal: listenerController.signal } : undefined;
@@ -172,14 +174,21 @@ export function initDiagnosticsPanel({
       render();
     }
     syncButtonAria();
+    if (typeof onVisibilityChange === "function") {
+      onVisibilityChange(true);
+    }
   }
 
   function close() {
+    const wasOpened = opened;
     opened = false;
     if (panelEl) {
       panelEl.hidden = true;
     }
     syncButtonAria();
+    if (wasOpened && typeof onVisibilityChange === "function") {
+      onVisibilityChange(false);
+    }
   }
 
   function toggle() {

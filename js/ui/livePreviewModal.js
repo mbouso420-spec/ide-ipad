@@ -150,6 +150,7 @@ export function initLivePreviewModal({
   onGoToLine,
   onOpenFileAtLine = null,
   onAskAiFix = null,
+  onConsoleEvent = null,
   ensureFileLoaded,
   ensureFilesLoaded,
   bindOpenButton = true,
@@ -203,6 +204,7 @@ export function initLivePreviewModal({
   let activeChannelConnected = false;
   let currentSandboxMode = "";
   let currentPreviewPath = null;
+  let currentConsoleSource = "Vista previa";
   let activePreviewExt = "";
   let preferredDockMode = readStoredValue(PREVIEW_DOCK_MODE_KEY, "modal") === "dock" ? "dock" : "modal";
   let autoReloadEnabled = readStoredValue(PREVIEW_AUTORELOAD_KEY, "1") !== "0";
@@ -276,8 +278,33 @@ export function initLivePreviewModal({
       return true;
     }
   });
-  const appendConsoleLine = (level, text) => consolePanelCtrl.appendLine(level, text);
-  const clearConsoleOutput = () => consolePanelCtrl.clear();
+  function emitConsoleEvent(payload) {
+    if (typeof onConsoleEvent !== "function" || !payload) return;
+    try {
+      onConsoleEvent(payload);
+    } catch {
+      /* el espejo hacia la consola inferior es opcional */
+    }
+  }
+
+  const appendConsoleLine = (level, text) => {
+    consolePanelCtrl.appendLine(level, text);
+    emitConsoleEvent({
+      type: "log",
+      level: typeof level === "string" ? level : "log",
+      text,
+      source: currentConsoleSource,
+      filePath: currentPreviewPath || ""
+    });
+  };
+  const clearConsoleOutput = () => {
+    consolePanelCtrl.clear();
+    emitConsoleEvent({
+      type: "clear",
+      source: currentConsoleSource,
+      filePath: currentPreviewPath || ""
+    });
+  };
 
   function updateNavButtons() {
     if (backBtn) backBtn.disabled = historyIndex <= 0;
@@ -728,7 +755,12 @@ export function initLivePreviewModal({
         return rectW > 0 ? rectW : fallbackW;
       };
       sidePanelsWidth += measurePanel("panel-explorer", ds.leftOpen, 256);
-      sidePanelsWidth += measurePanel("panel-ai", ds.rightOpen, 340);
+      sidePanelsWidth += measurePanel("panel-assistant", ds.rightOpen, 340);
+      const railEl = document.getElementById("ide-activity-rail");
+      if (railEl && !railEl.hidden && !railEl.inert && ds.zenMode !== "true") {
+        const railRectW = typeof railEl.getBoundingClientRect === "function" ? railEl.getBoundingClientRect().width : 0;
+        sidePanelsWidth += railRectW > 0 ? railRectW : 46;
+      }
     }
     const workspaceChromeGaps = 48;
     const budgetForDock = Math.floor(vw - sidePanelsWidth - MIN_CENTER_EDITOR_WIDTH - workspaceChromeGaps);
@@ -1541,8 +1573,15 @@ export function initLivePreviewModal({
     bridgeNonce = ""
   }) {
     previewSessionActive = true;
+    currentConsoleSource = headerTitle || consoleTitle || "Vista previa";
     stopIframe({ resetSrcdoc: false });
     clearConsoleOutput();
+    emitConsoleEvent({
+      type: "meta",
+      source: currentConsoleSource,
+      filePath: currentPreviewPath || badgeText || "",
+      text: badgeText ? `${headerTitle} · ${badgeText}` : headerTitle
+    });
     if (cRunnerContainer) cRunnerContainer.hidden = true;
     const wasWrapperHidden = Boolean(iframeWrapper?.hidden);
     if (iframeWrapper) iframeWrapper.hidden = false;
@@ -1629,29 +1668,38 @@ export function initLivePreviewModal({
 
   async function showCRunnerView(activeFile, companionFiles = [], expectedSeq = renderSeq, projectId = "") {
     previewSessionActive = true;
+    const ext = getFileExtension(activeFile.path);
+    const isC = C_EXTENSIONS.has(ext);
+    let runnerTitle;
+    if (ext === "rs") {
+      runnerTitle = "Compilador Rust (rustc)";
+    } else if (ext === "go") {
+      runnerTitle = "Compilador Go (golang)";
+    } else if (JAVA_EXTENSIONS.has(ext)) {
+      runnerTitle = "Compilador Java (OpenJDK)";
+    } else if (CSHARP_EXTENSIONS.has(ext)) {
+      runnerTitle = "Compilador C# (.NET)";
+    } else if (TS_EXTENSIONS.has(ext)) {
+      runnerTitle = "Compilador TypeScript";
+    } else if (ext === "h" || ext === "hpp") {
+      runnerTitle = ext === "h" ? "Cabecera C (.h)" : "Cabecera C++ (.hpp)";
+    } else {
+      runnerTitle = isC ? "Compilador C (GCC)" : "Compilador C++ (G++)";
+    }
+    currentConsoleSource = runnerTitle;
     stopIframe();
     clearConsoleOutput();
+    emitConsoleEvent({
+      type: "meta",
+      source: runnerTitle,
+      filePath: activeFile?.path || "",
+      text: activeFile?.path ? `${runnerTitle} · ${activeFile.path}` : runnerTitle
+    });
     hideWebNavigationControls();
     deviceFrameCtrl.setFrameEnabled(false);
 
-    const ext = getFileExtension(activeFile.path);
-    const isC = C_EXTENSIONS.has(ext);
     if (titleEl) {
-      if (ext === "rs") {
-        titleEl.textContent = "Compilador Rust (rustc)";
-      } else if (ext === "go") {
-        titleEl.textContent = "Compilador Go (golang)";
-      } else if (JAVA_EXTENSIONS.has(ext)) {
-        titleEl.textContent = "Compilador Java (OpenJDK)";
-      } else if (CSHARP_EXTENSIONS.has(ext)) {
-        titleEl.textContent = "Compilador C# (.NET)";
-      } else if (TS_EXTENSIONS.has(ext)) {
-        titleEl.textContent = "Compilador TypeScript";
-      } else if (ext === "h" || ext === "hpp") {
-        titleEl.textContent = ext === "h" ? "Cabecera C (.h)" : "Cabecera C++ (.hpp)";
-      } else {
-        titleEl.textContent = isC ? "Compilador C (GCC)" : "Compilador C++ (G++)";
-      }
+      titleEl.textContent = runnerTitle;
     }
     if (fileBadgeEl) {
       fileBadgeEl.textContent = activeFile.path;
@@ -1680,6 +1728,7 @@ export function initLivePreviewModal({
         activeFile,
         companionFiles,
         projectId,
+        onOutputEvent: typeof onConsoleEvent === "function" ? onConsoleEvent : null,
         onCompilerResult({ success, errors }) {
           if (!success && errors && errors.length > 0) {
             if (typeof onClearErrorMarkers === "function") {

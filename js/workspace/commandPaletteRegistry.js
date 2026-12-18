@@ -15,6 +15,7 @@ import { THEME_CATALOG, THEME_STORAGE_KEY, applyTheme } from "../ui/themeManager
  *   formatActiveDocument: () => Promise<void> | void,
  *   getGlobalSearchModal: () => { open?: () => void } | null,
  *   getSettingsModal: () => { open?: () => void, syncControls?: () => void } | null,
+ *   getBottomDrawer?: () => { toggle?: (tab?: string) => boolean } | null,
  *   removeStoredValue: (key: string) => void,
  *   saveStoredValue: (key: string, value: string) => void,
  *   themeStorageKey?: string
@@ -25,6 +26,7 @@ export function createCommandPaletteCommands({
   formatActiveDocument,
   getGlobalSearchModal,
   getSettingsModal,
+  getBottomDrawer = null,
   removeStoredValue,
   saveStoredValue,
   themeStorageKey = THEME_STORAGE_KEY
@@ -61,6 +63,21 @@ export function createCommandPaletteCommands({
       icon: "panelRight",
       shortcut: "Cmd+J",
       run: () => layout.toggleRightPanel()
+    },
+    {
+      id: "toggle-bottom-drawer",
+      title: "Alternar consola inferior",
+      category: "Vista",
+      icon: "terminal",
+      shortcut: "Cmd+`",
+      run: () => {
+        const drawer = typeof getBottomDrawer === "function" ? getBottomDrawer() : null;
+        if (drawer?.toggle) {
+          drawer.toggle();
+        } else {
+          document.getElementById("btn-toggle-console")?.click();
+        }
+      }
     },
     {
       id: "live-preview",

@@ -898,9 +898,9 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
   });
 
   // =========================================================================
-  // DOMINIO 8: GitHub Sync, Service Worker v56 y PWA Bootstrap (#14)
+  // DOMINIO 8: GitHub Sync, Service Worker v57 y PWA Bootstrap (#14)
   // =========================================================================
-  describe("8. GitHub Sync, Service Worker v56 y PWA Bootstrap", () => {
+  describe("8. GitHub Sync, Service Worker v57 y PWA Bootstrap", () => {
     test("githubMerge + applyRemotePullPlan impide que keepLocalRebases pise una carpeta creada por updates", async () => {
       const cls = classifyRemotePullChanges({
         localEntries: [{ path: "sub", isFolder: false }],
@@ -1046,9 +1046,9 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       }
     });
 
-    test("sw.js (v56) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa", async () => {
+    test("sw.js (v57) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa", async () => {
       const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-      assert.ok(swCode.includes('const SHELL_CACHE = "studio-ide-shell-v56";'));
+      assert.ok(swCode.includes('const SHELL_CACHE = "studio-ide-shell-v57";'));
 
       const listeners = new Map();
       const cacheStore = new Map();
@@ -1076,7 +1076,7 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
         setTimeout,
         clearTimeout,
         console: { warn() {}, error() {}, log() {} },
-        caches: { open: async () => fakeCache, keys: async () => ["studio-ide-shell-v56"], delete: async () => true },
+        caches: { open: async () => fakeCache, keys: async () => ["studio-ide-shell-v57"], delete: async () => true },
         fetch: async (input) => {
           const u = typeof input === "string" ? input : input.url;
           if (u.endsWith("/manifest.json")) {

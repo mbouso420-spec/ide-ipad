@@ -55,7 +55,7 @@ import {
   fetchLiveFreeModels
 } from "../ai/providers.js";
 
-export const APP_VERSION = "1.7.0";
+export const APP_VERSION = "1.8.0";
 const SW_SHELL_CACHE_PREFIX = "studio-ide-shell-";
 const MAX_VAULT_FILE_BYTES = 1024 * 1024;
 const QUOTA_TICK_INTERVAL_MS = 1000;
@@ -288,6 +288,7 @@ export const KEYBOARD_SHORTCUTS = [
   { combo: "Cmd/Ctrl + Alt + Z", desc: "Alternar Modo Zen / enfoque total", category: "Paneles" },
   { combo: "Cmd/Ctrl + B", desc: "Alternar visibilidad del panel lateral del Explorador", category: "Paneles" },
   { combo: "Cmd/Ctrl + J", desc: "Alternar visibilidad del panel lateral del Asistente IA", category: "Paneles" },
+  { combo: "Cmd/Ctrl + `", desc: "Alternar consola y problemas", category: "Paneles" },
   { combo: "Cmd/Ctrl + ,", desc: "Abrir ventana de Configuración y Atajos de Teclado", category: "General" },
   { combo: "Escape", desc: "Cerrar diálogo activo, menú o Modo Zen", category: "General" },
   { combo: "Enter", desc: "Confirmar acción en modales y ejecutar búsquedas", category: "General" }

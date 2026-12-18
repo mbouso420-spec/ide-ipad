@@ -86,8 +86,7 @@ export function createChatSettingsPanel({
   const providerHelpEl = document.getElementById("ai-provider-help");
   const modeLocalBtn = document.getElementById("ai-mode-local");
   const modeSessionBtn = document.getElementById("ai-mode-session");
-  const exportKeysBtn =
-    document.getElementById("ai-export-keys-btn") || document.getElementById("btn-copy-keys-pack");
+  const exportKeysBtn = document.getElementById("ai-export-keys-btn");
   const importKeysBtn = document.getElementById("ai-import-keys-btn");
   const importKeysSlot = document.getElementById("ai-import-keys-slot");
 

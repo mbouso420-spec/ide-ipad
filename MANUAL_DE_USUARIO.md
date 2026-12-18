@@ -1,6 +1,6 @@
 # Manual de Usuario — Studio IDE
 
-> **Versión:** `1.7.0`
+> **Versión:** `1.8.0`
 
 Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad o PC, dominar todos los atajos de teclado y gestos táctiles, diagnosticar errores al escribir, crear proyectos desde plantillas, gestionar ramas y commits selectivos en GitHub, previsualizar sitios web multi-página y compilar C/C++ incluso sin conexión, además de programar asistido por inteligencia artificial gratuita.
 
@@ -36,7 +36,7 @@ Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad
 
 ### Paso C: Actualizar la app en el iPad (sin barra de navegador)
 - **Aviso automático en 1 toque:** cuando haya una versión nueva publicada, aparecerá un cartel flotante abajo en el centro (**"Nueva versión disponible · Actualizar"**). Al tocar **Actualizar**, el IDE guarda tus cambios pendientes y recarga a la nueva versión automáticamente.
-- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.7.0 · Caché SW v56`), junto a los botones **Aplicar actualización ahora** (aparece en cuanto hay una versión lista para instalar en 1 toque), **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
+- **Controles manuales e indicador de versión sin teclado físico:** en **Configuración (`Cmd/Ctrl + ,`) → Almacenamiento** podés ver la versión instalada y la caché activa del Service Worker (`Studio IDE v1.8.0 · Caché SW v57`), junto a los botones **Aplicar actualización ahora** (aparece en cuanto hay una versión lista para instalar en 1 toque), **Buscar actualizaciones** (revisa si hay una nueva versión disponible) y **Recargar app** (guarda y recarga en 1 toque sin necesitar `Cmd + R`).
 
 ---
 
@@ -46,10 +46,18 @@ Esta guía reúne todo lo que necesitás para instalar **Studio IDE** en tu iPad
   <img src="./docs/screenshots/01-studio-ide-overview.png" alt="Recorrido de la Interfaz — 3 Islas Ergonómicas de Studio IDE" width="100%">
 </p>
 
-La aplicación organiza el espacio de trabajo en **3 islas ergonómicas**:
-* **Izquierda (`Explorador`):** selector de proyectos y plantillas, árbol de archivos, monitor de cuota y herramientas de importación/exportación.
-* **Centro (`Editor`):** barra de pestañas, controles de edición (`Deshacer`, `Rehacer`, `Buscar`, `Formatear`, `Minimapa`, `Vista dividida`, `Ajuste de línea`, tamaño tipográfico), editor de código, **barra táctil de símbolos rápidos**, **panel táctil de diagnósticos** y barra de estado.
+La aplicación organiza el espacio de trabajo en una **interfaz Bento Edge C.2** limpia y ergonómica compuesta por un **riel vertical izquierdo** y **3 islas redondeadas**:
+* **Barra superior minimalista:** marca **Studio IDE** a la izquierda (sin píldora de ruta redundante en el centro) y acciones directas **Asistente** y **Vista previa** a la derecha.
+* **Riel lateral delgado (`#ide-activity-rail`):** 4 accesos rápidos permanentes — **Archivos**, **Buscar**, **Repositorio Git** (con indicador sutil de cambios pendientes) y **Ajustes** anclado al pie. En pantallas angostas se repliega limpiamente como barra inferior táctil y se oculta en Modo Zen.
+* **Izquierda (`Explorador`):** cabecera limpia (`Explorador` + Nuevo archivo, Nueva carpeta, Apertura rápida y cerrar), fila compacta de proyecto con menú de desborde **`···`** (Importar, Exportar archivo/ZIP, Gist privado, Copia offline, Eliminar proyecto), **insignias de color por lenguaje** en los 14 lenguajes soportados, acciones de fila reveladas al pasar el cursor (o en fila activa/pulsación larga en táctil) y pie compacto con estado de autoguardado y uso de almacenamiento.
+* **Centro (`Editor`):** barra de pestañas despejada con **insignias de color por lenguaje**, acciones directas frecuentes (`Deshacer`, `Rehacer`, `Buscar`, `Formatear`, `Vista dividida`) y menú **`···`** para opciones secundarias (`Ajuste de línea`, `Minimapa`, `Barra de símbolos`, zoom tipográfico y consola inferior), editor de código con minimapa sutil, **barra táctil de símbolos rápidos**, **cajón inferior integrado de Consola y Problemas** (`Cmd/Ctrl + \``) y barra de estado.
 * **Derecha (`Asistente`):** chat contextual con IA, menciones `@archivo`, contador de tokens en vivo y configuración de proveedores gratuitos.
+
+### Cajón inferior integrado de Consola y Problemas (`Cmd/Ctrl + \``)
+Encima de la barra de estado disponés de un **cajón inferior redimensionable** (arrastrando el separador horizontal o con flechas de teclado) que centraliza en un solo lugar la salida de ejecución y los diagnósticos del proyecto:
+- **Pestaña Consola:** refleja en tiempo real la salida de tus ejecuciones (HTML/JS/TS/TSX, Python 3, SQLite, Markdown y compiladores C, C++, Rust, Go, Java y C#), con redacción automática de secretos, botón **Ejecutar**, botón **Limpiar** y botones táctiles **Ir a archivo:L#** y **Corregir con IA** ante cualquier error.
+- **Pestaña Problemas:** integra directamente el **Panel táctil de Diagnósticos** en vivo para saltar a errores/advertencias con un toque o enviarlos al Asistente IA.
+- **Acceso rápido en 1 toque:** abrí o cerrá el cajón desde el botón **Consola** en la barra de estado, desde el menú **`···`** del editor, desde la Paleta de Comandos (`Cmd/Ctrl + K`) o con el atajo **`Cmd/Ctrl + \``**.
 
 ### Linting en vivo, Temas Visuales (10 presets WCAG) y Panel táctil de Diagnósticos
 Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX / JSX (`.ts`/`.tsx`/`.jsx` 100% offline)**, **JSON (`.json`)**, **HTML (`.html`)** o **CSS (`.css`)**, Studio IDE analiza la sintaxis automáticamente (con debounce de 500 ms para cuidar batería y fluidez en el iPad):
@@ -78,6 +86,7 @@ Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX / JS
 | `Ctrl + S` / `Cmd + S` | Fuerza el guardado inmediato en `IndexedDB` |
 | `Ctrl + B` / `Cmd + B` | Muestra u oculta el panel lateral del Explorador |
 | `Ctrl + J` / `Cmd + J` | Muestra u oculta el panel lateral del Asistente IA |
+| `Cmd/Ctrl + \`` | Alterna el cajón inferior integrado de **Consola y Problemas** |
 | `Cmd/Ctrl + Alt + Z` | Activa o desactiva el Modo Zen (enfoque total a pantalla completa sin distracciones) |
 | `Ctrl + F` / `Cmd + F` | Abre el buscador y reemplazador dentro del editor |
 | `Ctrl + Z` / `Cmd + Z` | Deshacer en el archivo actual |
@@ -132,15 +141,15 @@ Mientras editás archivos **JavaScript (`.js`/`.mjs`)**, **TypeScript / TSX / JS
   5. **SQLite (`.sql`):** esquema con tablas, inserciones y consultas interactivas listas para explorar.
 
 ### Exportación completa a `.zip` (100% Offline)
-- En la barra superior del Explorador, tocá el botón **Descargar proyecto (.zip)** (icono de capas).
+- Abrí el menú **`···`** junto al selector de proyectos en el Explorador y tocá **Exportar ZIP**.
 - El sistema compilará todos los archivos en un archivo `<nombre-del-proyecto>.zip` válido (formato PKZIP 2.0 nativo con CRC-32) y lo descargará en tu iPad o PC al instante, sin necesidad de conexión a internet ni servidores externos.
 
 ### Importación segura de archivos
-- Tocá el botón de la **flecha hacia arriba** para importar archivos sueltos desde la app *Archivos* de iPadOS o tu explorador de PC.
+- Abrí el menú **`···`** en el Explorador y tocá **Importar archivos** para sumar archivos sueltos desde la app *Archivos* de iPadOS o tu explorador de PC.
 - Por estabilidad y rendimiento en el iPad, las importaciones cuentan con un límite de seguridad de **5 MB por archivo** y detección automática de codificación UTF-8.
 
 ### Monitor de almacenamiento local
-- En la barra superior del Explorador verás el estado en vivo de tu almacenamiento (`~1.2 MB / 1.5 GB`).
+- En el pie compacto del Explorador verás el estado de **Autoguardado** junto al uso en vivo de tu almacenamiento (`~1.2 MB / 1.5 GB`).
 - Esta cifra se actualiza automáticamente consultando `navigator.storage.estimate()` para que sepas en todo momento cuánto espacio tenés disponible en tu dispositivo.
 
 ---
@@ -323,7 +332,7 @@ Studio IDE se comunica directamente con la API REST v3 de GitHub usando `fetch` 
 
 ### Carga bajo demanda y modo offline
 - Tus repositorios aparecerán en el selector del Explorador. Al seleccionar uno, el árbol de carpetas se genera en milisegundos y los archivos se descargan individualmente recién al abrirlos.
-- Si vas a viajar o quedarte sin conexión, tocá el botón **Guardar copia offline** (icono de nube en el explorador) para descargar todo el proyecto al iPad (`[Offline]`).
+- Si vas a viajar o quedarte sin conexión, abrí el menú **`···`** del Explorador y tocá **Guardar copia offline** para descargar todo el proyecto al iPad (`[Offline]`).
 
 ### Gestión de Ramas (Branches) e Historial de Commits Recientes
 - En el modal **Repositorio** (sección de sincronización):
@@ -344,6 +353,6 @@ Studio IDE se comunica directamente con la API REST v3 de GitHub usando `fetch` 
 
 ### Respaldo en la Nube para Proyectos Locales (Gists Privados y Publicación)
 Si estás trabajando en un proyecto local (guardado en el almacenamiento del iPad) y no querés correr ningún riesgo de perderlo ante limpiezas de caché de Safari:
-* **Respaldo en un toque desde el Explorador:** Tocá el botón con la flecha hacia arriba y la nube (`Respaldar en Gist Privado`) en la barra superior del Explorador. El sistema creará o actualizará automáticamente un **Gist Secreto** en tu cuenta de GitHub con todos los archivos de tu proyecto (limpiando también archivos de vista previa eliminados o renombrados).
+* **Respaldo en un toque desde el Explorador:** Abrí el menú **`···`** del Explorador y tocá **Respaldar en Gist**. El sistema creará o actualizará automáticamente un **Gist Secreto** en tu cuenta de GitHub con todos los archivos de tu proyecto (limpiando también archivos de vista previa eliminados o renombrados).
 * **Publicar como nuevo Repositorio Privado o Público:** Al abrir la ventana **Repositorio** estando parado en un proyecto local, contás con el botón **Publicar como Repositorio**. Le asignás un nombre, elegís visibilidad y el IDE creará el repositorio en tu cuenta de GitHub, subirá todos los archivos en un commit inicial y lo dejará listo para sincronizar con Git (si falla la subida inicial tras crear el repositorio, el proyecto queda vinculado automáticamente para reintentar el push sin duplicar el repo).
 * **Restaurar proyectos en cualquier dispositivo:** Si abrís el IDE desde tu PC o desde otro iPad, en la ventana **Repositorio** podés desplegar la lista de tus **Gists respaldados** y tocar **Restaurar** para tener tu proyecto abierto y listo para seguir programando al instante.

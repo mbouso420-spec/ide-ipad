@@ -1,5 +1,5 @@
 import { icon } from "../ui/icons.js";
-import { escapeHtml } from "../utils/dom.js";
+import { getLanguageVisualMeta } from "../editor/languageConfig.js";
 import { readStoredValue, saveStoredValue } from "../utils/storage.js";
 
 const SESSION_TABS_KEY_PREFIX = "ide.workspace.sessionTabs.";
@@ -186,7 +186,9 @@ export function createTabManager({
     const filesById = new Map(filesOnly.map((f) => [f.id, f]));
     const openTabIds = getOpenTabIds?.() || [];
     const activeFileId = getActiveFileId?.() ?? null;
-    const fragment = document.createDocumentFragment();
+    const fragment = typeof document.createDocumentFragment === "function"
+      ? document.createDocumentFragment()
+      : null;
 
     for (const tabId of openTabIds) {
       const file = filesById.get(tabId);
@@ -194,6 +196,7 @@ export function createTabManager({
 
       const isActive = file.id === activeFileId;
       const dirty = Boolean(isFileDirtyForProject?.(file));
+      const vis = getLanguageVisualMeta(file.path || file.lang);
 
       const wrapper = document.createElement("div");
       wrapper.className = isActive ? "editor-tab-item is-active" : "editor-tab-item";
@@ -206,11 +209,25 @@ export function createTabManager({
       selectBtn.dataset.tabId = file.id;
       selectBtn.title = file.path;
       selectBtn.setAttribute("aria-selected", String(isActive));
-      selectBtn.innerHTML = `
-        ${icon(file.icon)}
-        <span>${escapeHtml(file.shortName)}</span>
-        ${dirty ? '<span class="editor-tab-dirty" title="Modificado frente al repositorio" aria-label="Modificado"></span>' : ""}
-      `;
+
+      const langBadge = document.createElement("span");
+      langBadge.className = `lang-badge ${vis.cssClass}`;
+      langBadge.setAttribute("aria-hidden", "true");
+      langBadge.textContent = vis.shortBadge;
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "editor-tab-name";
+      nameSpan.textContent = file.shortName;
+
+      selectBtn.append(langBadge, nameSpan);
+
+      if (dirty) {
+        const dirtyDot = document.createElement("span");
+        dirtyDot.className = "editor-tab-dirty";
+        dirtyDot.title = "Modificado frente al repositorio";
+        dirtyDot.setAttribute("aria-label", "Modificado");
+        selectBtn.appendChild(dirtyDot);
+      }
 
       const splitBtn = document.createElement("button");
       splitBtn.type = "button";
@@ -229,10 +246,12 @@ export function createTabManager({
 
       wrapper.append(selectBtn, splitBtn, closeBtn);
       tabElementsById.set(file.id, { wrapper, selectBtn });
-      fragment.appendChild(wrapper);
+      (fragment || tabStripEl).appendChild(wrapper);
     }
 
-    tabStripEl.appendChild(fragment);
+    if (fragment) {
+      tabStripEl.appendChild(fragment);
+    }
     revealActiveTab();
     onAfterRenderTabs?.({ refreshSplit });
   }
@@ -241,16 +260,30 @@ export function createTabManager({
     if (!emptyQuickListEl) return;
     emptyQuickListEl.innerHTML = "";
     const filesOnly = getFilesOnly?.() || [];
-    const fragment = document.createDocumentFragment();
+    const fragment = typeof document.createDocumentFragment === "function"
+      ? document.createDocumentFragment()
+      : null;
     for (const file of filesOnly.slice(0, 6)) {
+      const vis = getLanguageVisualMeta(file.path || file.lang);
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn";
       btn.dataset.fileId = file.id;
-      btn.innerHTML = `${icon(file.icon)}<span>${escapeHtml(file.shortName)}</span>`;
-      fragment.appendChild(btn);
+
+      const langBadge = document.createElement("span");
+      langBadge.className = `lang-badge ${vis.cssClass}`;
+      langBadge.setAttribute("aria-hidden", "true");
+      langBadge.textContent = vis.shortBadge;
+
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = file.shortName;
+
+      btn.append(langBadge, nameSpan);
+      (fragment || emptyQuickListEl).appendChild(btn);
     }
-    emptyQuickListEl.appendChild(fragment);
+    if (fragment) {
+      emptyQuickListEl.appendChild(fragment);
+    }
   }
 
   return {

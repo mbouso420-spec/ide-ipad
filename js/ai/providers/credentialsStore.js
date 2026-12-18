@@ -62,7 +62,7 @@ export function isKnownProviderId(providerId) {
     : Object.hasOwn(DEFAULT_PROVIDER_MODELS, providerId);
 }
 
-export function getKnownProviderIds() {
+function getKnownProviderIds() {
   return Object.keys(providerRuntime.catalog || DEFAULT_PROVIDER_MODELS);
 }
 
@@ -74,7 +74,7 @@ export function getProviderQuotaCadence(providerId) {
   return Object.hasOwn(DEFAULT_PROVIDER_CADENCES, providerId) ? DEFAULT_PROVIDER_CADENCES[providerId] : "";
 }
 
-export function dispatchStudioWindowEvent(type, detail = undefined) {
+function dispatchStudioWindowEvent(type, detail = undefined) {
   if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
   try {
     const evt =

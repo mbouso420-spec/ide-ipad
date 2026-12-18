@@ -244,6 +244,7 @@ export function initLayoutController({ onLeftPanelVisibilityChange, onRightPanel
   if (resizerLeft) {
     bindSplitter(resizerLeft, "left", {
       signal,
+      getPanelEl: () => panelLeft,
       onCollapse: () => setLeftOpen(false),
       onExpand: () => setLeftOpen(true),
       isOpen: () => leftOpen
@@ -310,7 +311,7 @@ function bindSplitter(handle, side, callbacks = {}) {
   const isLeft = side === "left";
   const minW = isLeft ? 220 : 260;
   const storageKey = isLeft ? STORAGE_KEYS.leftWidth : STORAGE_KEYS.rightWidth;
-  const defaultW = isLeft ? 250 : 340;
+  const defaultW = isLeft ? 256 : 340;
   const getMaxW = (viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1200) => {
     const safeViewport = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1200;
     return Math.max(
@@ -337,6 +338,21 @@ function bindSplitter(handle, side, callbacks = {}) {
   let dragRaf = 0;
   let pendingClientX = null;
   let lastAppliedDragWidth = null;
+  let dragLeftOrigin = null;
+
+  const measureLeftOrigin = () => {
+    const explorerEl =
+      callbacks.getPanelEl?.() ||
+      (typeof document !== "undefined" ? document.getElementById("panel-explorer") : null);
+    const rect =
+      explorerEl && typeof explorerEl.getBoundingClientRect === "function"
+        ? explorerEl.getBoundingClientRect()
+        : null;
+    if (rect && Number.isFinite(rect.left) && rect.left > 0) {
+      return rect.left;
+    }
+    return 8;
+  };
 
   const applyWidth = (nextWidth, { persist = true, maxW = getMaxW() } = {}) => {
     if (isLeft) {
@@ -356,7 +372,8 @@ function bindSplitter(handle, side, callbacks = {}) {
     const maxW = getMaxW(viewportWidth);
     let nextW;
     if (isLeft) {
-      const rawWidth = Math.round(clientX - 8);
+      const leftOrigin = dragLeftOrigin ?? measureLeftOrigin();
+      const rawWidth = Math.round(clientX - leftOrigin);
       if (rawWidth < 140) {
         callbacks.onCollapse?.();
         return;
@@ -414,6 +431,9 @@ function bindSplitter(handle, side, callbacks = {}) {
 
   handle.addEventListener("pointerdown", (event) => {
     activePointerId = event.pointerId;
+    if (isLeft) {
+      dragLeftOrigin = measureLeftOrigin();
+    }
     try {
       handle.setPointerCapture?.(event.pointerId);
     } catch {
@@ -454,6 +474,7 @@ function bindSplitter(handle, side, callbacks = {}) {
     } else if (lastAppliedDragWidth !== null) {
       saveStoredValue(storageKey, String(lastAppliedDragWidth));
     }
+    dragLeftOrigin = null;
   };
 
   if (signal) {
@@ -625,7 +646,7 @@ function restorePanelWidths() {
     const clampedL = clamp(leftW, 220, Math.max(220, maxLeft));
     document.documentElement.style.setProperty("--left-panel-w", `${clampedL}px`);
   } else {
-    document.documentElement.style.setProperty("--left-panel-w", "250px");
+    document.documentElement.style.setProperty("--left-panel-w", "256px");
   }
   if (Number.isFinite(rightW) && rightW >= 260) {
     const clampedR = clamp(rightW, 260, Math.max(260, maxRight));

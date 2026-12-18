@@ -23,7 +23,7 @@ const GH_SCOPE = "github";
 const GH_REPOS_CACHE_KEY = "ide.github.reposCache";
 const GH_USER_CACHE_KEY = "ide.github.userLogin";
 
-export const GITHUB_REQUEST_TIMEOUT_MS = 25000;
+const GITHUB_REQUEST_TIMEOUT_MS = 25000;
 const VALID_REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 
 const GIST_PERMISSION_DENIED_DETAIL =
@@ -254,7 +254,7 @@ export function isValidGithubRefParam(ref) {
   return !segments.some((seg) => !seg || seg === "." || seg === "..");
 }
 
-export function validateGithubRouteParam(key, rawValue) {
+function validateGithubRouteParam(key, rawValue) {
   const rawStr = String(rawValue ?? "");
   if (CONTROL_CHARS_RE.test(rawStr)) {
     throw new Error(`Parámetro de ruta GitHub inválido (${key}).`);
@@ -367,7 +367,7 @@ export function isGithubRateLimitMessage(lowerMsg) {
   );
 }
 
-export function isGithubCredentialRejection403(lowerMsg) {
+function isGithubCredentialRejection403(lowerMsg) {
   if (!lowerMsg || isGithubRateLimitMessage(lowerMsg)) return false;
   if (
     lowerMsg.includes("resource not accessible") ||
@@ -451,7 +451,7 @@ export function getCachedGithubUserLogin() {
   return readGithubStorageKey(GH_USER_CACHE_KEY);
 }
 
-export function saveCachedGithubUserLogin(login) {
+function saveCachedGithubUserLogin(login) {
   const clean = String(login || "").trim();
   try {
     window.localStorage.removeItem(GH_USER_CACHE_KEY);
@@ -500,7 +500,7 @@ function assertTokenNotRejectedInSession(cleanToken) {
   }
 }
 
-export function createRawGithubClient(token) {
+function createRawGithubClient(token) {
   return {
     async request(route, params = {}) {
       const [method, rawPath] = route.split(" ");

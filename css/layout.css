@@ -17,7 +17,7 @@ body[data-keyboard-open="true"] .ide-workspace {
   padding-bottom: var(--space-2xs);
 }
 
-/* Espacio de trabajo de 3 islas flotantes */
+/* Espacio de trabajo Bento Edge C.2: riel izquierdo delgado + islas limpias */
 .ide-workspace {
   flex: 1;
   min-height: 0;
@@ -29,6 +29,92 @@ body[data-keyboard-open="true"] .ide-workspace {
   padding-right: max(var(--space-xs), var(--safe-right));
   position: relative;
   overflow: hidden;
+}
+
+/* Riel lateral izquierdo delgado de navegación */
+.ide-rail {
+  width: var(--rail-w);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs);
+  padding-inline: var(--space-2xs);
+  margin-right: var(--space-xs);
+  border-radius: var(--radius-panel);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-bento);
+  z-index: var(--z-raised);
+}
+
+.ide-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2xs);
+  width: 100%;
+}
+
+.ide-rail-bottom {
+  margin-top: auto;
+}
+
+.ide-rail-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid transparent;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out);
+}
+
+.ide-rail-btn:hover {
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+}
+
+.ide-rail-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+  color: var(--color-ink);
+}
+
+.ide-rail-btn[aria-expanded="true"],
+.ide-rail-btn[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
+.ide-rail-btn[aria-expanded="true"]::before,
+.ide-rail-btn[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+}
+
+.ide-rail-btn .icon-svg {
+  width: 18px;
+  height: 18px;
 }
 
 .ide-panel {
@@ -120,6 +206,11 @@ body[data-keyboard-open="true"] .ide-workspace {
     display: none;
   }
 
+  .ide-rail {
+    position: relative;
+    z-index: var(--z-sticky-nav);
+  }
+
   .ide-drawer-backdrop {
     display: block;
     position: absolute;
@@ -157,8 +248,8 @@ body[data-keyboard-open="true"] .ide-workspace {
   }
 
   .ide-panel-left {
-    left: max(var(--space-xs), var(--safe-left));
-    width: min(288px, calc(100% - var(--space-lg)));
+    left: calc(max(var(--space-xs), var(--safe-left)) + var(--rail-w) + var(--space-xs));
+    width: min(288px, calc(100% - var(--rail-w) - var(--space-lg)));
   }
 
   body[data-left-open="false"] .ide-panel-left {
@@ -183,7 +274,7 @@ body[data-keyboard-open="true"] .ide-workspace {
 
   .ide-panel-right {
     right: max(var(--space-xs), var(--safe-right));
-    width: min(356px, calc(100% - var(--space-lg)));
+    width: min(356px, calc(100% - var(--rail-w) - var(--space-lg)));
   }
 
   body[data-right-open="false"] .ide-panel-right {
@@ -212,6 +303,54 @@ body[data-keyboard-open="true"] .ide-workspace {
   }
 }
 
+/* En viewports muy estrechos el riel se colapsa en barra inferior táctil */
+@media (max-width: 36rem) {
+  .ide-workspace {
+    flex-direction: column;
+  }
+
+  .ide-panel-center {
+    order: 1;
+  }
+
+  .ide-rail {
+    order: 2;
+    width: 100%;
+    height: auto;
+    flex-direction: row;
+    justify-content: space-around;
+    align-items: center;
+    margin-right: 0;
+    margin-top: var(--space-xs);
+    padding: var(--space-2xs) var(--space-xs);
+  }
+
+  .ide-rail-group {
+    display: contents;
+  }
+
+  .ide-rail-btn[aria-expanded="true"]::before,
+  .ide-rail-btn[aria-pressed="true"]::before {
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: -4px;
+    width: auto;
+    height: 3px;
+  }
+
+  .ide-panel-left {
+    left: max(var(--space-xs), var(--safe-left));
+    width: min(288px, calc(100% - var(--space-lg)));
+    bottom: calc(56px + var(--space-sm) + var(--safe-bottom));
+  }
+
+  .ide-panel-right {
+    width: min(356px, calc(100% - var(--space-lg)));
+    bottom: calc(56px + var(--space-sm) + var(--safe-bottom));
+  }
+}
+
 /* Cabeceras internas de los paneles laterales */
 .panel-header {
   display: flex;
@@ -237,25 +376,11 @@ body[data-keyboard-open="true"] .ide-workspace {
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--color-ink);
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  word-break: normal !important;
-  overflow-wrap: normal !important;
-}
-
-body[data-left-open="false"] #panel-explorer .panel-title {
-  display: none !important;
-}
-
-body[data-right-open="false"] #panel-assistant .panel-title {
-  display: none !important;
-}
-
-@container panel-left (max-width: 270px) {
-  .panel-title {
-    display: none !important;
-  }
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 
 @container panel-right (max-width: 220px) {
@@ -312,13 +437,14 @@ body[data-right-open="false"] #panel-assistant .panel-title {
 
 /* Área central del Editor */
 .editor-header-bar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs);
   padding-block: var(--space-2xs);
   padding-inline: var(--space-xs);
-  background: var(--color-paper);
+  background: var(--color-paper-2);
   color: var(--color-ink);
   border-bottom: var(--rule-hair) solid var(--color-rule);
   flex-shrink: 0;
@@ -515,6 +641,77 @@ body[data-symbols-visible="false"] .symbol-bar {
   color: var(--color-ink);
 }
 
+.status-console-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: 24px;
+  padding: 2px var(--space-xs);
+  border-radius: var(--radius-control);
+  border: var(--rule-hair) solid transparent;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out);
+}
+
+.status-console-btn .icon-svg {
+  width: 13px;
+  height: 13px;
+}
+
+.status-console-btn:hover,
+.status-console-btn:focus-visible {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+}
+
+.status-console-btn[aria-expanded="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
+.status-console-btn.has-errors {
+  color: var(--color-error);
+}
+
+.status-console-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding-inline: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.status-console-btn.has-errors .status-console-badge {
+  background: var(--color-error-soft);
+  color: var(--color-error);
+}
+
+.status-console-btn.has-unread {
+  color: var(--color-accent-text);
+}
+
+.status-console-btn.has-unread .status-console-badge {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
 .status-diagnostics-btn {
   display: inline-flex;
   align-items: center;
@@ -522,7 +719,7 @@ body[data-symbols-visible="false"] .symbol-bar {
   min-height: 24px;
   padding: 2px var(--space-xs);
   border-radius: var(--radius-control);
-  border: var(--rule-hair) solid var(--color-rule);
+  border: var(--rule-hair) solid transparent;
   background: var(--color-paper-2);
   color: var(--color-ink-2);
   font-family: var(--font-outlier);
@@ -622,6 +819,7 @@ body[data-zen-mode="true"] .ide-topbar {
   display: none !important;
 }
 
+body[data-zen-mode="true"] .ide-rail,
 body[data-zen-mode="true"] .ide-panel-left,
 body[data-zen-mode="true"] .ide-panel-right,
 body[data-zen-mode="true"] .ide-resizer,
@@ -673,11 +871,30 @@ body[data-zen-mode="true"] .btn-exit-zen:focus-visible {
   transform: scale(1.02);
 }
 
-/* Botón contextual de GitHub en Topbar */
+/* Indicador sutil de cambios pendientes de GitHub en el riel lateral */
 .gh-topbar-btn.has-pending-commits {
-  background: var(--color-accent) !important;
-  border-color: var(--color-accent) !important;
-  color: var(--color-accent-ink) !important;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
+.gh-topbar-btn[data-pending-count]::after {
+  content: attr(data-pending-count);
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding-inline: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-family: var(--font-outlier);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 0 0 1.5px var(--color-paper-2);
+  pointer-events: none;
 }
 
 /* Banner flotante de actualización PWA (iPad / Safari) */
@@ -782,6 +999,30 @@ body[data-zen-mode="true"] .btn-exit-zen:focus-visible {
 }
 
 @media (pointer: coarse) {
+  .ide-workspace {
+    --rail-w: 52px;
+  }
+
+  .ide-rail-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .status-console-btn,
+  .status-diagnostics-btn {
+    position: relative;
+    min-height: 32px;
+  }
+
+  .status-console-btn::after,
+  .status-diagnostics-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px -4px;
+  }
+
   .symbol-key,
   .pwa-update-banner-dismiss {
     min-width: 44px;

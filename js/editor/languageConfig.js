@@ -144,3 +144,109 @@ export function indexToLineCol(text, index) {
   }
   return { line, column: safeIdx - lastNl };
 }
+
+/**
+ * Metadatos visuales de badges de color con paridad uniforme para todos los lenguajes soportados.
+ * Módulo puro sin dependencias DOM.
+ */
+export const LANGUAGE_VISUAL_META = Object.freeze({
+  c: Object.freeze({ id: "c", label: "C", shortBadge: "C", cssClass: "lang-badge-c" }),
+  cpp: Object.freeze({ id: "cpp", label: "C++", shortBadge: "C++", cssClass: "lang-badge-cpp" }),
+  rust: Object.freeze({ id: "rust", label: "Rust", shortBadge: "RS", cssClass: "lang-badge-rust" }),
+  go: Object.freeze({ id: "go", label: "Go", shortBadge: "GO", cssClass: "lang-badge-go" }),
+  java: Object.freeze({ id: "java", label: "Java", shortBadge: "JAVA", cssClass: "lang-badge-java" }),
+  csharp: Object.freeze({ id: "csharp", label: "C#", shortBadge: "C#", cssClass: "lang-badge-csharp" }),
+  ts: Object.freeze({ id: "ts", label: "TypeScript", shortBadge: "TS", cssClass: "lang-badge-ts" }),
+  tsx: Object.freeze({ id: "tsx", label: "TSX", shortBadge: "TSX", cssClass: "lang-badge-tsx" }),
+  js: Object.freeze({ id: "js", label: "JavaScript", shortBadge: "JS", cssClass: "lang-badge-js" }),
+  jsx: Object.freeze({ id: "jsx", label: "JSX", shortBadge: "JSX", cssClass: "lang-badge-jsx" }),
+  html: Object.freeze({ id: "html", label: "HTML", shortBadge: "HTML", cssClass: "lang-badge-html" }),
+  css: Object.freeze({ id: "css", label: "CSS", shortBadge: "CSS", cssClass: "lang-badge-css" }),
+  python: Object.freeze({ id: "python", label: "Python", shortBadge: "PY", cssClass: "lang-badge-python" }),
+  sql: Object.freeze({ id: "sql", label: "SQL", shortBadge: "SQL", cssClass: "lang-badge-sql" }),
+  markdown: Object.freeze({ id: "markdown", label: "Markdown", shortBadge: "MD", cssClass: "lang-badge-markdown" }),
+  json: Object.freeze({ id: "json", label: "JSON", shortBadge: "JSON", cssClass: "lang-badge-json" }),
+  image: Object.freeze({ id: "image", label: "Imagen", shortBadge: "IMG", cssClass: "lang-badge-image" }),
+  text: Object.freeze({ id: "text", label: "Texto", shortBadge: "TXT", cssClass: "lang-badge-text" })
+});
+
+const VISUAL_KEY_ALIASES = Object.freeze({
+  javascript: "js",
+  mjs: "js",
+  cjs: "js",
+  typescript: "ts",
+  mts: "ts",
+  cts: "ts",
+  py: "python",
+  pyw: "python",
+  "c++": "cpp",
+  cxx: "cpp",
+  cc: "cpp",
+  hpp: "cpp",
+  hh: "cpp",
+  hxx: "cpp",
+  h: "c",
+  "c#": "csharp",
+  cs: "csharp",
+  rs: "rust",
+  golang: "go",
+  md: "markdown",
+  htm: "html",
+  scss: "css",
+  sass: "css",
+  less: "css",
+  sqlite: "sql",
+  jsonc: "json",
+  txt: "text",
+  img: "image",
+  png: "image",
+  jpg: "image",
+  jpeg: "image",
+  gif: "image",
+  webp: "image",
+  avif: "image",
+  ico: "image",
+  bmp: "image",
+  svg: "image"
+});
+
+/**
+ * Devuelve los metadatos visuales `{ id, label, shortBadge, cssClass }` para una ruta de archivo
+ * o identificador/alias de lenguaje. Siempre devuelve una entrada válida (fallback `text`).
+ * @param {string} filePathOrLang
+ * @returns {{ id: string, label: string, shortBadge: string, cssClass: string }}
+ */
+export function getLanguageVisualMeta(filePathOrLang) {
+  if (typeof filePathOrLang !== "string") {
+    return LANGUAGE_VISUAL_META.text;
+  }
+  const raw = filePathOrLang.trim().toLowerCase();
+  if (!raw) {
+    return LANGUAGE_VISUAL_META.text;
+  }
+
+  // Coincidencia directa por ID de lenguaje o alias sin separadores de ruta ni extensión
+  if (!raw.includes("/") && !raw.includes("\\") && !raw.includes(".")) {
+    if (Object.hasOwn(LANGUAGE_VISUAL_META, raw)) {
+      return LANGUAGE_VISUAL_META[raw];
+    }
+    const directAlias = Object.hasOwn(VISUAL_KEY_ALIASES, raw) ? VISUAL_KEY_ALIASES[raw] : null;
+    if (directAlias && Object.hasOwn(LANGUAGE_VISUAL_META, directAlias)) {
+      return LANGUAGE_VISUAL_META[directAlias];
+    }
+  }
+
+  // Resolución por extensión de ruta de archivo
+  const ext = getPathExtension(raw);
+  if (ext) {
+    if (Object.hasOwn(LANGUAGE_VISUAL_META, ext)) {
+      return LANGUAGE_VISUAL_META[ext];
+    }
+    const extAlias = Object.hasOwn(VISUAL_KEY_ALIASES, ext) ? VISUAL_KEY_ALIASES[ext] : null;
+    if (extAlias && Object.hasOwn(LANGUAGE_VISUAL_META, extAlias)) {
+      return LANGUAGE_VISUAL_META[extAlias];
+    }
+  }
+
+  return LANGUAGE_VISUAL_META.text;
+}

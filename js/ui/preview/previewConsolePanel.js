@@ -13,7 +13,7 @@ import { parseConsoleErrorLocation, resolveErrorTargetFile } from "../../preview
 
 export const MAX_CONSOLE_LINES = 500;
 export const MAX_CONSOLE_LINE_CHARS = 10000;
-export const MAX_REPL_HISTORY = 50;
+const MAX_REPL_HISTORY = 50;
 
 const SECRET_STORAGE_KEYS = [
   GITHUB_TOKEN_STORAGE_KEY,

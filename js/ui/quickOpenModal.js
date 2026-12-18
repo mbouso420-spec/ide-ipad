@@ -1,6 +1,6 @@
 import { icon } from "./icons.js";
 import { keyboardRouter } from "./keyboardRouter.js";
-import { escapeHtml } from "../utils/dom.js";
+import { getLanguageVisualMeta } from "../editor/languageConfig.js";
 
 /**
  * Parsea una consulta de apertura rápida separando el nombre de archivo de la línea de salto opcional.
@@ -337,25 +337,60 @@ export function initQuickOpenModal({
           ? item.path.slice(0, item.path.lastIndexOf("/"))
           : "raíz";
 
-      const lineBadge = !isCmd && currentTargetLine
-        ? `<span class="quick-open-line-badge code-font">:l ${currentTargetLine}</span>`
-        : "";
+      const mainSpan = document.createElement("span");
+      mainSpan.className = "quick-open-main";
 
-      const metaBadge = isCmd
-        ? (item.badge ? `<span class="quick-open-kbd-badge code-font">${escapeHtml(item.badge)}</span>` : "")
-        : `<span class="file-tree-lang">${escapeHtml(item.badge || "")}</span>`;
+      if (isCmd) {
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "quick-open-cmd-icon";
+        iconSpan.setAttribute("aria-hidden", "true");
+        iconSpan.innerHTML = icon(item.icon);
+        mainSpan.appendChild(iconSpan);
+      } else {
+        const vis = getLanguageVisualMeta(item.path || item.file?.lang);
+        const langBadge = document.createElement("span");
+        langBadge.className = `lang-badge ${vis.cssClass}`;
+        langBadge.setAttribute("aria-hidden", "true");
+        langBadge.textContent = vis.shortBadge;
+        mainSpan.appendChild(langBadge);
+      }
 
-      btn.innerHTML = `
-        <span class="quick-open-main">
-          ${icon(item.icon)}
-          <span class="quick-open-name">${escapeHtml(item.shortName)}</span>
-          <span class="quick-open-dir code-font">${escapeHtml(dir)}</span>
-        </span>
-        <span class="quick-open-meta">
-          ${lineBadge}
-          ${metaBadge}
-        </span>
-      `;
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "quick-open-name";
+      nameSpan.textContent = item.shortName;
+
+      const dirSpan = document.createElement("span");
+      dirSpan.className = "quick-open-dir code-font";
+      dirSpan.textContent = dir;
+
+      mainSpan.append(nameSpan, dirSpan);
+
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "quick-open-meta";
+
+      if (!isCmd && currentTargetLine) {
+        const lineSpan = document.createElement("span");
+        lineSpan.className = "quick-open-line-badge code-font";
+        lineSpan.textContent = `:l ${currentTargetLine}`;
+        metaSpan.appendChild(lineSpan);
+      }
+
+      if (isCmd) {
+        if (item.badge) {
+          const kbdSpan = document.createElement("span");
+          kbdSpan.className = "quick-open-kbd-badge code-font";
+          kbdSpan.textContent = item.badge;
+          metaSpan.appendChild(kbdSpan);
+        }
+      } else {
+        const vis = getLanguageVisualMeta(item.path || item.file?.lang);
+        const langMetaSpan = document.createElement("span");
+        langMetaSpan.className = "file-tree-lang";
+        langMetaSpan.textContent = item.badge || vis.shortBadge;
+        metaSpan.appendChild(langMetaSpan);
+      }
+
+      btn.append(mainSpan, metaSpan);
 
       renderedButtons.push(btn);
       li.appendChild(btn);

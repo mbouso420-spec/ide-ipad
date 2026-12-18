@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v56";
+const SHELL_CACHE = "studio-ide-shell-v57";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -107,6 +107,7 @@ const APP_SHELL_URLS = [
   "./js/storage/workspaceDb.js",
   "./js/storage/zipExporter.js",
   "./js/ui/binaryPreview.js",
+  "./js/ui/bottomDrawer.js",
   "./js/ui/confirmDialog.js",
   "./js/ui/diagnosticsPanel.js",
   "./js/ui/diffModal.js",

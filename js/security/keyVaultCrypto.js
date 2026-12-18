@@ -20,7 +20,7 @@ export const LEGACY_MIN_PASSPHRASE_LENGTH = 6;
 const MIN_PASSPHRASE_UNIQUE_CHARS = 5;
 export const MAX_PASSPHRASE_LENGTH = 512;
 export const MAX_VAULT_JSON_BYTES = 1024 * 1024; // 1 MB límite seguro antes de JSON.parse
-export const MAX_VAULT_PLAINTEXT_BYTES = Math.floor(((MAX_VAULT_JSON_BYTES - 2048) * 3) / 4); // Reserva expansión Base64 + envoltura JSON para garantizar ida y vuelta <= 1 MB
+const MAX_VAULT_PLAINTEXT_BYTES = Math.floor(((MAX_VAULT_JSON_BYTES - 2048) * 3) / 4); // Reserva expansión Base64 + envoltura JSON para garantizar ida y vuelta <= 1 MB
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
 

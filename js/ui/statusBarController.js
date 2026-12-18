@@ -7,7 +7,8 @@ import { isBinaryFile } from "../storage/fileImport.js";
 export function createStatusBarController({
   editor,
   getActiveFile,
-  getActiveSelection
+  getActiveSelection,
+  onDiagnosticsCountChange = null
 }) {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = controller ? { signal: controller.signal } : undefined;
@@ -28,11 +29,69 @@ export function createStatusBarController({
   const statusNetworkEl = document.getElementById("status-network-state");
   const statusDiagnosticsBtn = document.getElementById("status-diagnostics-btn");
   const statusDiagnosticsLabel = document.getElementById("status-diagnostics-label");
+  const btnToggleConsole = document.getElementById("btn-toggle-console");
+
+  function setConsoleDrawerState({
+    open = false,
+    activeTab = "console",
+    unreadCount = 0,
+    errorCount = 0
+  } = {}) {
+    if (!btnToggleConsole) return;
+    const isOpen = Boolean(open);
+    const unread = Math.max(0, Number(unreadCount) || 0);
+    const errors = Math.max(0, Number(errorCount) || 0);
+
+    btnToggleConsole.setAttribute("aria-expanded", String(isOpen));
+    btnToggleConsole.classList?.toggle?.("is-active", isOpen);
+    btnToggleConsole.classList?.toggle?.("has-errors", errors > 0);
+    btnToggleConsole.classList?.toggle?.("has-unread", errors === 0 && unread > 0);
+    if (btnToggleConsole.dataset) {
+      btnToggleConsole.dataset.errorCount = String(errors);
+      btnToggleConsole.dataset.unreadCount = String(unread);
+      btnToggleConsole.dataset.activeTab = String(activeTab || "console");
+    }
+
+    let badgeEl = btnToggleConsole.querySelector?.("#status-console-badge, .status-console-badge") || null;
+    if (!badgeEl && (errors > 0 || unread > 0) && typeof document !== "undefined") {
+      badgeEl = document.createElement("span");
+      badgeEl.className = "status-console-badge code-font";
+      badgeEl.setAttribute("aria-hidden", "true");
+      btnToggleConsole.appendChild(badgeEl);
+    }
+    if (badgeEl) {
+      if (errors > 0) {
+        badgeEl.hidden = false;
+        badgeEl.textContent = String(errors);
+        badgeEl.classList?.add?.("is-error", "has-errors");
+      } else if (unread > 0) {
+        badgeEl.hidden = false;
+        badgeEl.textContent = String(unread);
+        badgeEl.classList?.remove?.("is-error", "has-errors");
+      } else {
+        badgeEl.hidden = true;
+        badgeEl.textContent = "";
+        badgeEl.classList?.remove?.("is-error", "has-errors");
+      }
+    }
+
+    const baseLabel = isOpen ? "Ocultar consola inferior" : "Mostrar consola inferior";
+    const suffix =
+      errors > 0
+        ? `, ${errors} error(es)`
+        : unread > 0
+          ? `, ${unread} mensaje(s) nuevos`
+          : "";
+    btnToggleConsole.setAttribute("aria-label", `${baseLabel}${suffix}`);
+  }
 
   function setDiagnosticsCount(errors = 0, warnings = 0) {
-    if (!statusDiagnosticsBtn) return;
     const errCount = Math.max(0, Number(errors) || 0);
     const warnCount = Math.max(0, Number(warnings) || 0);
+    if (typeof onDiagnosticsCountChange === "function") {
+      onDiagnosticsCountChange(errCount, warnCount);
+    }
+    if (!statusDiagnosticsBtn) return;
     if (errCount === 0 && warnCount === 0) {
       statusDiagnosticsBtn.hidden = true;
       statusDiagnosticsBtn.classList?.remove("has-errors", "has-warnings");
@@ -160,6 +219,7 @@ export function createStatusBarController({
     updateStatusBar,
     updateAssistantContextLabel,
     setDiagnosticsCount,
+    setConsoleDrawerState,
     syncToolbarState,
     setEditorToolbarDisabled,
     syncWordWrapPressed,

@@ -52,18 +52,6 @@
   <div class="ide-shell">
     <header class="ide-topbar surface-glass-bar">
       <div class="ide-topbar-left">
-        <button
-          type="button"
-          id="btn-toggle-left"
-          class="btn btn-ghost"
-          aria-expanded="true"
-          aria-controls="panel-explorer"
-          title="Alternar explorador (Cmd/Ctrl + B)"
-        >
-          <span data-icon="panelLeft"></span>
-          <span class="topbar-label-collapsible">Explorador</span>
-        </button>
-
         <div class="ide-brand">
           <span class="ide-brand-mark" data-icon="code"></span>
           <span class="ide-brand-text">Studio IDE</span>
@@ -71,16 +59,6 @@
       </div>
 
       <div class="ide-topbar-right">
-        <button
-          type="button"
-          id="btn-live-preview"
-          class="btn btn-ghost"
-          title="Ejecutar vista previa web en vivo con consola JS integrada"
-        >
-          <span data-icon="play"></span>
-          <span class="topbar-label-collapsible">Vista previa</span>
-        </button>
-
         <button
           type="button"
           id="btn-toggle-right"
@@ -93,35 +71,86 @@
           <span class="topbar-label-collapsible">Asistente</span>
         </button>
 
-        <button type="button" id="btn-open-github" class="btn btn-ghost gh-topbar-btn" title="Sincronizar repositorios de GitHub y publicar commits">
-          <span data-icon="gitBranch"></span>
-          <span id="topbar-repo-label" class="topbar-label-collapsible">Repositorio</span>
+        <button
+          type="button"
+          id="btn-live-preview"
+          class="btn btn-primary"
+          title="Ejecutar vista previa web en vivo con consola JS integrada"
+        >
+          <span data-icon="play"></span>
+          <span class="topbar-label-collapsible">Vista previa</span>
         </button>
       </div>
     </header>
 
     <div class="ide-workspace">
+      <nav id="ide-activity-rail" class="ide-rail" aria-label="Navegación principal">
+        <div class="ide-rail-group">
+          <button
+            type="button"
+            id="btn-toggle-left"
+            class="ide-rail-btn"
+            aria-expanded="true"
+            aria-controls="panel-explorer"
+            aria-label="Archivos (Cmd/Ctrl + B)"
+            title="Archivos — Alternar explorador (Cmd/Ctrl + B)"
+          >
+            <span data-icon="folderOpen"></span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-global-search"
+            class="ide-rail-btn"
+            aria-label="Buscar texto en todo el proyecto (Cmd/Ctrl + Shift + F)"
+            title="Buscar en archivos (Cmd/Ctrl + Shift + F)"
+          >
+            <span data-icon="search"></span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-open-github"
+            class="ide-rail-btn gh-topbar-btn"
+            aria-label="Sincronizar repositorios de GitHub y publicar commits"
+            title="Sincronizar repositorios de GitHub y publicar commits"
+          >
+            <span data-icon="gitBranch"></span>
+            <span id="topbar-repo-label" class="visually-hidden">Repositorio</span>
+          </button>
+        </div>
+
+        <div class="ide-rail-group ide-rail-bottom">
+          <button
+            type="button"
+            id="btn-open-settings"
+            class="ide-rail-btn"
+            aria-label="Configuración y atajos de teclado (Cmd/Ctrl + ,)"
+            aria-haspopup="dialog"
+            title="Configuración y atajos de teclado (Cmd/Ctrl + ,)"
+          >
+            <span data-icon="settings"></span>
+          </button>
+        </div>
+      </nav>
+
       <div id="drawer-backdrop" class="ide-drawer-backdrop" aria-hidden="true"></div>
 
       <!-- Isla Izquierda: Explorador jerárquico en IndexedDB + Importar/Exportar -->
       <aside id="panel-explorer" class="ide-panel ide-panel-left surface-glass-panel" aria-label="Explorador de archivos">
         <div class="panel-header">
           <div class="panel-title-group">
-            <span data-icon="folderOpen"></span>
             <h2 class="panel-title">Explorador</h2>
           </div>
           <div class="panel-actions">
-            <button type="button" id="btn-quick-open" class="btn btn-ghost btn-sm btn-icon" aria-label="Buscar archivo en el proyecto" title="Abrir archivo rápido (Cmd/Ctrl + P)">
-              <span data-icon="search"></span>
-            </button>
-            <button type="button" id="btn-global-search" class="btn btn-ghost btn-sm btn-icon" aria-label="Buscar texto en todo el proyecto" title="Buscar en archivos (Cmd/Ctrl + Shift + F)">
-              <span data-icon="fileSearch"></span>
-            </button>
             <button type="button" id="btn-new-file" class="btn btn-ghost btn-sm btn-icon" aria-label="Nuevo archivo" title="Nuevo archivo">
               <span data-icon="plus"></span>
             </button>
             <button type="button" id="btn-new-folder" class="btn btn-ghost btn-sm btn-icon" aria-label="Nueva carpeta" title="Nueva carpeta">
               <span data-icon="folderPlus"></span>
+            </button>
+            <button type="button" id="btn-quick-open" class="btn btn-ghost btn-sm btn-icon" aria-label="Buscar archivo en el proyecto" title="Abrir archivo rápido (Cmd/Ctrl + P)">
+              <span data-icon="search"></span>
             </button>
             <button type="button" id="btn-close-left" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar explorador" title="Ocultar explorador">
               <span data-icon="x"></span>
@@ -136,48 +165,66 @@
             <button type="button" id="btn-new-project" class="btn btn-ghost btn-sm btn-icon" aria-label="Nuevo proyecto local" title="Nuevo proyecto local">
               <span data-icon="layers"></span>
             </button>
-            <button type="button" id="btn-delete-project" class="btn btn-ghost btn-sm btn-icon" aria-label="Eliminar proyecto actual" title="Eliminar proyecto actual">
-              <span data-icon="trash"></span>
-            </button>
+            <div class="ide-popover-anchor">
+              <button
+                type="button"
+                id="btn-explorer-more"
+                class="btn btn-ghost btn-sm btn-icon"
+                aria-label="Más acciones del proyecto"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="explorer-more-menu"
+                title="Más acciones del proyecto (importar, exportar, respaldo)"
+              >
+                <span data-icon="moreHorizontal"></span>
+              </button>
+              <div id="explorer-more-menu" class="ide-overflow-menu" role="menu" aria-label="Acciones del proyecto" hidden>
+                <button type="button" id="btn-import-files" class="ide-overflow-item" role="menuitem" aria-label="Importar archivos desde el iPad" title="Importar archivos">
+                  <span data-icon="upload"></span>
+                  <span>Importar archivos</span>
+                </button>
+                <button type="button" id="btn-export-file" class="ide-overflow-item" role="menuitem" aria-label="Descargar archivo activo" title="Descargar archivo activo">
+                  <span data-icon="download"></span>
+                  <span>Descargar archivo</span>
+                </button>
+                <button type="button" id="btn-export-zip" class="ide-overflow-item" role="menuitem" aria-label="Descargar proyecto completo como archivo ZIP" title="Descargar proyecto (.zip)">
+                  <span data-icon="layers"></span>
+                  <span>Exportar ZIP</span>
+                </button>
+                <hr class="ide-overflow-sep">
+                <button
+                  type="button"
+                  id="btn-cloud-backup"
+                  class="ide-overflow-item"
+                  role="menuitem"
+                  aria-label="Respaldar proyecto en Gist Privado de GitHub"
+                  title="Respaldar en Gist Privado de GitHub"
+                >
+                  <span data-icon="cloudUpload"></span>
+                  <span>Respaldar en Gist</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-offline-repo"
+                  class="ide-overflow-item"
+                  role="menuitem"
+                  aria-label="Guardar copia completa del repositorio para usar sin internet"
+                  title="Guardar copia offline en el iPad"
+                  hidden
+                >
+                  <span data-icon="cloudDownload"></span>
+                  <span class="explorer-menu-label">Guardar copia offline</span>
+                </button>
+                <hr class="ide-overflow-sep">
+                <button type="button" id="btn-delete-project" class="ide-overflow-item is-danger" role="menuitem" aria-label="Eliminar proyecto actual" title="Eliminar proyecto actual">
+                  <span data-icon="trash"></span>
+                  <span>Eliminar proyecto</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div class="explorer-io-row">
-            <div class="explorer-status-group">
-              <span id="explorer-autosave-status" class="explorer-autosave-note">Autoguardado en IndexedDB</span>
-              <span id="explorer-storage-status" class="explorer-storage-note code-font" title="Almacenamiento del navegador"></span>
-            </div>
-            <div class="panel-actions explorer-io-actions">
-              <button
-                type="button"
-                id="btn-cloud-backup"
-                class="btn btn-ghost btn-sm btn-icon"
-                aria-label="Respaldar proyecto en Gist Privado de GitHub"
-                title="Respaldar en Gist Privado de GitHub"
-              >
-                <span data-icon="cloudUpload"></span>
-              </button>
-              <button
-                type="button"
-                id="btn-offline-repo"
-                class="btn btn-ghost btn-sm btn-icon"
-                aria-label="Guardar copia completa del repositorio para usar sin internet"
-                title="Guardar copia offline en el iPad"
-                hidden
-              >
-                <span data-icon="cloudDownload"></span>
-              </button>
-              <input type="file" id="explorer-import-input" multiple hidden>
-              <button type="button" id="btn-import-files" class="btn btn-ghost btn-sm btn-icon" aria-label="Importar archivos desde el iPad" title="Importar archivos">
-                <span data-icon="upload"></span>
-              </button>
-              <button type="button" id="btn-export-file" class="btn btn-ghost btn-sm btn-icon" aria-label="Descargar archivo activo" title="Descargar archivo activo">
-                <span data-icon="download"></span>
-              </button>
-              <button type="button" id="btn-export-zip" class="btn btn-ghost btn-sm btn-icon" aria-label="Descargar proyecto completo como archivo ZIP" title="Descargar proyecto (.zip)">
-                <span data-icon="layers"></span>
-              </button>
-            </div>
-          </div>
+          <input type="file" id="explorer-import-input" multiple hidden>
 
           <div id="explorer-token-warning" class="explorer-token-warning" role="status" hidden>
             <span id="explorer-token-warning-text">Tu token de GitHub venció o fue revocado.</span>
@@ -190,6 +237,11 @@
         <div class="panel-body">
           <ul id="file-tree" class="file-tree"></ul>
         </div>
+
+        <footer class="explorer-footer" aria-label="Estado del espacio de trabajo">
+          <span id="explorer-autosave-status" class="explorer-autosave-note">Autoguardado</span>
+          <span id="explorer-storage-status" class="explorer-storage-note code-font" title="Almacenamiento del navegador" hidden></span>
+        </footer>
       </aside>
 
       <div
@@ -221,26 +273,6 @@
             </button>
             <button
               type="button"
-              id="btn-toggle-symbols"
-              class="btn btn-ghost btn-sm btn-icon"
-              aria-pressed="false"
-              aria-label="Alternar teclado táctil en pantalla y barra de símbolos"
-              title="Modo Teclado Físico activo: sin barra flotante de teclado virtual en iPad (tocá para abrir teclado en pantalla)"
-            >
-              <span data-icon="keyboard"></span>
-            </button>
-            <button
-              type="button"
-              id="btn-editor-minimap"
-              class="btn btn-ghost btn-sm btn-icon"
-              aria-pressed="true"
-              aria-label="Alternar minimapa"
-              title="Alternar vista previa en minimapa"
-            >
-              <span data-icon="layout"></span>
-            </button>
-            <button
-              type="button"
               id="btn-editor-split"
               class="btn btn-ghost btn-sm btn-icon"
               aria-pressed="false"
@@ -249,23 +281,87 @@
             >
               <span data-icon="columns"></span>
             </button>
-            <button
-              type="button"
-              id="btn-editor-wrap"
-              class="btn btn-ghost btn-sm btn-icon"
-              aria-pressed="true"
-              aria-label="Alternar ajuste de línea"
-              title="Ajuste automático de línea (Word Wrap)"
-            >
-              <span data-icon="wrapText"></span>
-            </button>
-            <button type="button" id="btn-font-down" class="btn btn-ghost btn-sm btn-icon" aria-label="Reducir tamaño de fuente" title="Reducir fuente">
-              <span data-icon="minus"></span>
-            </button>
-            <span id="editor-zoom-readout" class="editor-zoom-readout">14px</span>
-            <button type="button" id="btn-font-up" class="btn btn-ghost btn-sm btn-icon" aria-label="Aumentar tamaño de fuente" title="Aumentar fuente">
-              <span data-icon="plus"></span>
-            </button>
+            <div class="ide-popover-anchor editor-more-anchor">
+              <button
+                type="button"
+                id="btn-editor-more"
+                class="btn btn-ghost btn-sm btn-icon"
+                aria-label="Más opciones del editor"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="editor-more-menu"
+                title="Más opciones del editor (ajuste, minimapa, fuente, consola)"
+              >
+                <span data-icon="moreHorizontal"></span>
+              </button>
+              <div id="editor-more-menu" class="ide-overflow-menu editor-more-menu" role="menu" aria-label="Opciones del editor" hidden>
+                <button
+                  type="button"
+                  id="btn-editor-wrap"
+                  class="ide-overflow-item"
+                  role="menuitem"
+                  aria-pressed="true"
+                  aria-label="Alternar ajuste de línea"
+                  title="Ajuste automático de línea (Word Wrap)"
+                >
+                  <span data-icon="wrapText"></span>
+                  <span>Ajuste de línea</span>
+                  <span class="ide-overflow-state" aria-hidden="true"></span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-editor-minimap"
+                  class="ide-overflow-item"
+                  role="menuitem"
+                  aria-pressed="true"
+                  aria-label="Alternar minimapa"
+                  title="Alternar vista previa en minimapa"
+                >
+                  <span data-icon="layout"></span>
+                  <span>Minimapa</span>
+                  <span class="ide-overflow-state" aria-hidden="true"></span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-toggle-symbols"
+                  class="ide-overflow-item"
+                  role="menuitem"
+                  aria-pressed="false"
+                  aria-label="Alternar teclado táctil en pantalla y barra de símbolos"
+                  title="Modo Teclado Físico activo: sin barra flotante de teclado virtual en iPad (tocá para abrir teclado en pantalla)"
+                >
+                  <span data-icon="keyboard"></span>
+                  <span>Barra de símbolos</span>
+                  <span class="ide-overflow-state" aria-hidden="true"></span>
+                </button>
+                <hr class="ide-overflow-sep">
+                <div class="ide-overflow-zoom-row" role="group" aria-label="Tamaño de fuente del editor">
+                  <span class="ide-overflow-zoom-label">Fuente</span>
+                  <div class="ide-overflow-zoom-controls">
+                    <button type="button" id="btn-font-down" class="btn btn-ghost btn-sm btn-icon" aria-label="Reducir tamaño de fuente" title="Reducir fuente">
+                      <span data-icon="minus"></span>
+                    </button>
+                    <span id="editor-zoom-readout" class="editor-zoom-readout">14px</span>
+                    <button type="button" id="btn-font-up" class="btn btn-ghost btn-sm btn-icon" aria-label="Aumentar tamaño de fuente" title="Aumentar fuente">
+                      <span data-icon="plus"></span>
+                    </button>
+                  </div>
+                </div>
+                <hr class="ide-overflow-sep">
+                <button
+                  type="button"
+                  id="btn-drawer-menu-toggle"
+                  class="ide-overflow-item"
+                  role="menuitem"
+                  aria-label="Alternar consola y problemas (Cmd/Ctrl + `)"
+                  title="Consola y problemas (Cmd/Ctrl + `)"
+                >
+                  <span data-icon="terminal"></span>
+                  <span>Consola y problemas</span>
+                  <kbd class="ide-overflow-kbd code-font">Ctrl+`</kbd>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -310,12 +406,84 @@
           <div id="symbol-keys-track" class="symbol-keys-track"></div>
         </div>
 
-        <section id="diagnostics-panel" class="diagnostics-panel" hidden role="region" aria-label="Diagnósticos del editor"></section>
+        <section id="editor-bottom-drawer" class="editor-bottom-drawer" hidden aria-label="Consola y problemas">
+          <div
+            id="resizer-bottom-drawer"
+            class="drawer-resizer"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Redimensionar panel inferior"
+            tabindex="0"
+          ></div>
+          <div class="drawer-header">
+            <div class="drawer-tabs" role="tablist" aria-label="Vistas del panel inferior">
+              <button
+                type="button"
+                id="drawer-tab-console"
+                class="drawer-tab is-active"
+                role="tab"
+                aria-selected="true"
+                aria-controls="drawer-pane-console"
+                tabindex="0"
+              >
+                <span data-icon="terminal"></span>
+                <span>Consola</span>
+                <span id="drawer-console-badge" class="drawer-badge code-font" hidden>0</span>
+              </button>
+              <button
+                type="button"
+                id="drawer-tab-problems"
+                class="drawer-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="drawer-pane-problems"
+                tabindex="-1"
+              >
+                <span data-icon="alertCircle"></span>
+                <span>Problemas</span>
+                <span id="drawer-problems-count" class="drawer-badge code-font" hidden>0</span>
+              </button>
+            </div>
+            <div class="drawer-actions">
+              <button type="button" id="btn-drawer-run" class="btn btn-ghost btn-sm" aria-label="Ejecutar archivo activo" title="Ejecutar archivo activo">
+                <span data-icon="play"></span>
+                <span class="drawer-action-label">Ejecutar</span>
+              </button>
+              <button type="button" id="btn-drawer-clear" class="btn btn-ghost btn-sm" aria-label="Limpiar salida de consola" title="Limpiar consola">
+                <span>Limpiar</span>
+              </button>
+              <button type="button" id="btn-drawer-close" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar panel inferior" title="Cerrar panel inferior (Cmd/Ctrl + `)">
+                <span data-icon="x"></span>
+              </button>
+            </div>
+          </div>
+          <div class="drawer-body">
+            <div id="drawer-pane-console" class="drawer-pane" role="tabpanel" aria-labelledby="drawer-tab-console">
+              <div id="drawer-console-meta" class="drawer-console-meta code-font">Listo para ejecutar</div>
+              <div id="drawer-console-list" class="drawer-console-list code-font" role="log" aria-live="polite"></div>
+            </div>
+            <div id="drawer-pane-problems" class="drawer-pane" role="tabpanel" aria-labelledby="drawer-tab-problems" hidden>
+              <section id="diagnostics-panel" class="diagnostics-panel" hidden role="region" aria-label="Diagnósticos del editor"></section>
+            </div>
+          </div>
+        </section>
 
         <footer id="editor-status-bar" class="editor-status-bar" aria-label="Estado del editor y conexión">
           <div class="status-bar-group">
             <span id="status-file-path" class="status-bar-path code-font">src/main.cpp</span>
             <span id="status-file-lang" class="status-bar-tag">C++</span>
+            <button
+              type="button"
+              id="btn-toggle-console"
+              class="status-console-btn"
+              aria-expanded="false"
+              aria-controls="editor-bottom-drawer"
+              title="Consola y problemas (Cmd/Ctrl + `)"
+            >
+              <span data-icon="terminal"></span>
+              <span>Consola</span>
+              <span id="status-console-badge" class="status-console-badge code-font" hidden>0</span>
+            </button>
             <button id="status-diagnostics-btn" class="status-diagnostics-btn" type="button" hidden aria-expanded="false" aria-controls="diagnostics-panel" title="Diagnósticos del archivo activo"><span id="status-diagnostics-label">0</span></button>
           </div>
           <div class="status-bar-group">
@@ -330,16 +498,6 @@
               title="Modo Zen (Cmd/Ctrl + Alt + Z)"
             >
               <span data-icon="maximize"></span>
-            </button>
-            <button
-              type="button"
-              id="btn-open-settings"
-              class="btn-status-action"
-              aria-label="Configuración y atajos de teclado"
-              aria-haspopup="dialog"
-              title="Configuración y atajos de teclado (Cmd/Ctrl + ,)"
-            >
-              <span data-icon="settings"></span>
             </button>
           </div>
         </footer>

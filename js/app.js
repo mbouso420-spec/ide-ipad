@@ -10,6 +10,7 @@ import { initSettingsModal } from "./ui/settingsModal.js";
 import { confirmDialogAsync } from "./ui/confirmDialog.js";
 import { createStatusBarController } from "./ui/statusBarController.js";
 import { initDiagnosticsPanel } from "./ui/diagnosticsPanel.js";
+import { initBottomDrawer } from "./ui/bottomDrawer.js";
 import { initTooltipController } from "./ui/tooltipController.js";
 import { applyDocumentEdit, createEditorManager } from "./editor/editorManager.js";
 import { createSplitEditorController } from "./editor/splitEditorController.js";
@@ -90,7 +91,6 @@ async function initApp() {
   const appListenOpts = appListeners ? { signal: appListeners.signal } : undefined;
 
   initSavedTheme({
-    selectThemeEl: document.getElementById("select-theme"),
     readStoredValue
   });
 
@@ -134,6 +134,10 @@ async function initApp() {
   const btnFontDown = document.getElementById("btn-font-down");
   const btnFontUp = document.getElementById("btn-font-up");
   const btnToggleSymbols = document.getElementById("btn-toggle-symbols");
+  const btnEditorMore = document.getElementById("btn-editor-more");
+  const editorMoreMenu = document.getElementById("editor-more-menu");
+  const btnDrawerMenuToggle = document.getElementById("btn-drawer-menu-toggle");
+  const btnToggleConsole = document.getElementById("btn-toggle-console");
 
   const editorStageEl = document.getElementById("editor-stage");
   const splitDividerEl = document.getElementById("editor-split-divider");
@@ -148,6 +152,7 @@ async function initApp() {
   let github = null;
   let settingsModal = null;
   let statusBar = null;
+  let bottomDrawer = null;
   let tabManager = null;
   let projectLifecycle = null;
   let explorerActions = null;
@@ -307,6 +312,9 @@ async function initApp() {
     },
     onAskAiFix(payload) {
       void handleAskAiFix(payload);
+    },
+    onVisibilityChange(opened) {
+      bottomDrawer?.syncDiagnosticsVisibility?.(opened);
     }
   });
 
@@ -463,8 +471,41 @@ async function initApp() {
   statusBar = createStatusBarController({
     editor,
     getActiveFile: () => (activeFileId ? filesOnly.find((f) => f.id === activeFileId) : null),
-    getActiveSelection: () => activeSelection
+    getActiveSelection: () => activeSelection,
+    onDiagnosticsCountChange(errors, warnings) {
+      bottomDrawer?.setProblemsCount?.(errors, warnings);
+    }
   });
+
+  bottomDrawer = initBottomDrawer({
+    diagnosticsPanel,
+    getWorkspaceSnapshot() {
+      return {
+        files: filesOnly,
+        activeFileId,
+        projectId: activeProject?.id || null
+      };
+    },
+    onRun() {
+      void livePreviewModal.openPreview();
+    },
+    onClearDiagnostics() {
+      editor?.clearErrorMarkers?.();
+    },
+    onOpenFileAtLine(filePath, lineNum, colNum) {
+      void openFileAtLine(filePath, lineNum, colNum);
+    },
+    onGoToLine(lineNum) {
+      editor?.goToLine?.(lineNum);
+    },
+    onAskAiFix(payload) {
+      void handleAskAiFix(payload);
+    },
+    onStateChange(state) {
+      statusBar?.setConsoleDrawerState?.(state);
+    }
+  });
+  statusBar.setConsoleDrawerState(bottomDrawer.getState());
 
   tabManager = createTabManager({
     tabStripEl,
@@ -621,6 +662,7 @@ async function initApp() {
         formatActiveDocument: () => projectLifecycle.formatActiveDocument(),
         getGlobalSearchModal: () => globalSearchModal,
         getSettingsModal: () => settingsModal,
+        getBottomDrawer: () => bottomDrawer,
         removeStoredValue,
         saveStoredValue,
         themeStorageKey: THEME_STORAGE_KEY
@@ -818,6 +860,9 @@ async function initApp() {
             },
             onAskAiFix(payload) {
               void handleAskAiFix(payload);
+            },
+            onConsoleEvent(evt) {
+              bottomDrawer?.handleConsoleEvent?.(evt);
             },
             async onBeforePreview() {
               await autosaveManager.flushPendingSaves();
@@ -1086,6 +1131,72 @@ async function initApp() {
   });
 
   keyboardRouter.registerGlobalShortcut("alt+shift+f", () => void projectLifecycle.formatActiveDocument());
+  const toggleBottomDrawerShortcut = () => bottomDrawer?.toggle?.();
+  keyboardRouter.registerGlobalShortcut("ctrl+`", toggleBottomDrawerShortcut);
+  keyboardRouter.registerGlobalShortcut("meta+`", toggleBottomDrawerShortcut);
+
+  let editorMoreOpen = false;
+  function closeEditorMoreMenu({ restoreFocus = false } = {}) {
+    if (!editorMoreOpen && (!editorMoreMenu || editorMoreMenu.hidden)) return;
+    editorMoreOpen = false;
+    if (editorMoreMenu) {
+      editorMoreMenu.hidden = true;
+    }
+    btnEditorMore?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      btnEditorMore?.focus?.();
+    }
+  }
+  function openEditorMoreMenu() {
+    if (!editorMoreMenu) return;
+    editorMoreOpen = true;
+    editorMoreMenu.hidden = false;
+    btnEditorMore?.setAttribute("aria-expanded", "true");
+  }
+
+  btnEditorMore?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (editorMoreOpen) {
+      closeEditorMoreMenu();
+    } else {
+      openEditorMoreMenu();
+    }
+  }, appListenOpts);
+
+  const appPassiveOpts = appListeners ? { passive: true, signal: appListeners.signal } : { passive: true };
+  const appCaptureOpts = appListeners ? { capture: true, signal: appListeners.signal } : { capture: true };
+
+  document?.addEventListener?.("pointerdown", (event) => {
+    if (!editorMoreOpen) return;
+    const target = event.target;
+    if (editorMoreMenu?.contains?.(target) || btnEditorMore?.contains?.(target)) {
+      return;
+    }
+    closeEditorMoreMenu();
+  }, appPassiveOpts);
+
+  window?.addEventListener?.("keydown", (event) => {
+    if (editorMoreOpen && event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeEditorMoreMenu({ restoreFocus: true });
+    }
+  }, appCaptureOpts);
+
+  window?.addEventListener?.("blur", () => {
+    if (editorMoreOpen) {
+      closeEditorMoreMenu();
+    }
+  }, appListenOpts);
+
+  btnToggleConsole?.addEventListener("click", () => {
+    bottomDrawer?.toggle?.("console");
+  }, appListenOpts);
+
+  btnDrawerMenuToggle?.addEventListener("click", () => {
+    closeEditorMoreMenu();
+    bottomDrawer?.toggle?.("console");
+  }, appListenOpts);
 
   window?.addEventListener?.(
     "studio-pwa-before-reload",
@@ -1126,12 +1237,16 @@ async function initApp() {
   return {
     destroy() {
       appDestroyed = true;
+      closeEditorMoreMenu();
       appListeners?.abort();
       keyboardRouter?.unregisterGlobalShortcut?.("alt+shift+f");
+      keyboardRouter?.unregisterGlobalShortcut?.("ctrl+`");
+      keyboardRouter?.unregisterGlobalShortcut?.("meta+`");
       broadcastSync?.destroy?.();
       closeWorkspaceBroadcast();
       autosaveManager?.destroy?.();
       tabManager?.destroy?.();
+      bottomDrawer?.destroy?.();
       diagnosticsPanel?.destroy?.();
       statusBar?.destroy?.();
       splitController?.destroy?.();

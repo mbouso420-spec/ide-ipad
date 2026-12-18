@@ -78,6 +78,7 @@ const mountedRunnerInstances = new WeakMap();
  *   companionFiles?: Array<{ path: string, shortName?: string, content: string }>,
  *   onCompilerResult?: (res: { success: boolean, errors: Array<{ line: number, column: number, severity: string, message: string }> }) => void,
  *   onGoToLine?: (lineNum: number) => void,
+ *   onOutputEvent?: ((evt: { type: "meta" | "clear" | "log", level?: string, text?: string, source?: string, filePath?: string }) => void) | null,
  *   fetchFn?: typeof fetch
  * }} options
  * @returns {{ destroy: () => void, run: () => Promise<void> }}
@@ -88,6 +89,7 @@ export function mountCRunnerView(containerEl, {
   onCompilerResult = () => {},
   onGoToLine = () => {},
   onAskAiFix = null,
+  onOutputEvent = null,
   fetchFn = (typeof window !== "undefined" ? window.fetch : fetch),
   initialMode = COMPILER_MODES.AUTO,
   wasmFn = null,
@@ -171,7 +173,7 @@ export function mountCRunnerView(containerEl, {
 
   const btnStop = document.createElement("button");
   btnStop.type = "button";
-  btnStop.className = "btn btn-subtle btn-sm btn-c-stop";
+  btnStop.className = "btn btn-ghost btn-sm btn-c-stop";
   btnStop.title = "Detener la compilación o ejecución actual";
   btnStop.textContent = "Detener";
   btnStop.hidden = true;
@@ -257,7 +259,7 @@ export function mountCRunnerView(containerEl, {
     for (const entry of stdinHistoryEntries) {
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.className = "btn btn-subtle btn-xs c-stdin-history-chip code-font";
+      chip.className = "btn btn-ghost btn-xs c-stdin-history-chip code-font";
       const singleLine = entry.replace(/\r?\n/g, " ↵ ");
       chip.textContent = singleLine.length > 36 ? `${singleLine.slice(0, 35)}…` : singleLine;
       chip.title = entry;
@@ -276,7 +278,7 @@ export function mountCRunnerView(containerEl, {
 
   const btnClearStdin = document.createElement("button");
   btnClearStdin.type = "button";
-  btnClearStdin.className = "btn btn-subtle btn-sm btn-c-clear-stdin";
+  btnClearStdin.className = "btn btn-ghost btn-sm btn-c-clear-stdin";
   btnClearStdin.textContent = "Limpiar";
 
   const btnSendStdin = document.createElement("button");
@@ -341,7 +343,7 @@ export function mountCRunnerView(containerEl, {
 
   const btnReset = document.createElement("button");
   btnReset.type = "button";
-  btnReset.className = "btn btn-subtle btn-sm btn-c-reset-step";
+  btnReset.className = "btn btn-ghost btn-sm btn-c-reset-step";
   btnReset.title = "Reiniciar la terminal interactiva desde el principio";
   btnReset.textContent = "Reiniciar";
 
@@ -362,6 +364,19 @@ export function mountCRunnerView(containerEl, {
   let isDestroyed = false;
   let activeRequestController = null;
 
+  function emitOutput(payload) {
+    if (typeof onOutputEvent !== "function" || !payload) return;
+    try {
+      onOutputEvent({
+        source: langLabel,
+        filePath: activeFile?.path || "",
+        ...payload
+      });
+    } catch {
+      /* callback externo opcional */
+    }
+  }
+
   function appendTermNode(node) {
     termBody.appendChild(node);
     while (termBody.children.length > MAX_TERM_BODY_NODES && termBody.firstChild) {
@@ -380,10 +395,17 @@ export function mountCRunnerView(containerEl, {
         limitDiv.textContent = `Se alcanzó el límite de ${MAX_SESSION_INPUTS} entradas interactivas consecutivas. Tocá 'Reiniciar' para comenzar una sesión nueva.`;
         appendTermNode(limitDiv);
         termBody.scrollTop = termBody.scrollHeight;
+        emitOutput({ type: "log", level: "error", text: limitDiv.textContent });
         return;
       }
       sessionInputs.push(String(userInput));
       pushedInput = true;
+    } else if (sessionInputs.length === 0) {
+      emitOutput({ type: "clear" });
+      emitOutput({
+        type: "meta",
+        text: `${langLabel} · ${activeFile.path || activeFile.shortName || ""}`
+      });
     }
 
     isCompiling = true;
@@ -659,12 +681,20 @@ export function mountCRunnerView(containerEl, {
         }
 
         if (cleanResStdout.trim()) {
+          const sanitizedOut = sanitizeLoopOutput(cleanResStdout);
           const outDiv = document.createElement("div");
           outDiv.className = "c-term-stdout";
-          outDiv.textContent = sanitizeLoopOutput(cleanResStdout);
+          outDiv.textContent = sanitizedOut;
           termBody.appendChild(outDiv);
+          emitOutput({ type: "log", level: "log", text: sanitizedOut });
         }
         termBody.appendChild(compBlock);
+        emitOutput({ type: "meta", text: `${langLabel} · ${termStatus.textContent}` });
+        emitOutput({
+          type: "log",
+          level: "error",
+          text: rawErrText || "Error de compilación desconocido"
+        });
         onCompilerResult({ success: false, errors: compilerErrors });
         return;
       }
@@ -684,16 +714,21 @@ export function mountCRunnerView(containerEl, {
           outDiv.className = "c-term-stdout";
           outDiv.textContent = cleanStdout;
           termBody.appendChild(outDiv);
+          emitOutput({ type: "log", level: "log", text: cleanStdout });
         } else if (waitingForInput) {
           const waitDiv = document.createElement("div");
           waitDiv.className = "c-term-hint";
           waitDiv.textContent = "(El programa espera que ingreses un valor abajo...)";
           termBody.appendChild(waitDiv);
+          emitOutput({ type: "log", level: "info", text: waitDiv.textContent });
         } else {
           const emptyDiv = document.createElement("div");
           emptyDiv.className = "c-term-hint";
           emptyDiv.textContent = "(El programa terminó sin producir salida en stdout ni stderr).";
           termBody.appendChild(emptyDiv);
+          if (!res.stderr) {
+            emitOutput({ type: "log", level: "info", text: emptyDiv.textContent });
+          }
         }
 
         if (res.stderr) {
@@ -701,6 +736,7 @@ export function mountCRunnerView(containerEl, {
           errDiv.className = "c-term-stderr";
           errDiv.textContent = res.stderr;
           termBody.appendChild(errDiv);
+          emitOutput({ type: "log", level: "error", text: res.stderr });
         }
       } else {
         // PASO N: Interacción del usuario
@@ -708,6 +744,7 @@ export function mountCRunnerView(containerEl, {
         userLine.className = "c-term-user-line";
         userLine.innerHTML = `<span class="c-term-user-prompt">&gt;</span> <span class="c-term-user-text">${escapeHtml(userInput)}</span>`;
         appendTermNode(userLine);
+        emitOutput({ type: "log", level: "info", text: `> ${userInput}` });
 
         const fullStdout = cleanResStdout;
         const newChunk = extractNewOutputDelta(lastRawStdout, fullStdout);
@@ -722,6 +759,7 @@ export function mountCRunnerView(containerEl, {
           outDiv.className = "c-term-stdout";
           outDiv.textContent = cleanNewChunk;
           appendTermNode(outDiv);
+          emitOutput({ type: "log", level: "log", text: cleanNewChunk });
         }
 
         if (res.stderr) {
@@ -729,6 +767,7 @@ export function mountCRunnerView(containerEl, {
           errDiv.className = "c-term-stderr";
           errDiv.textContent = res.stderr;
           appendTermNode(errDiv);
+          emitOutput({ type: "log", level: "error", text: res.stderr });
         }
       }
 
@@ -759,6 +798,7 @@ export function mountCRunnerView(containerEl, {
         termInput.placeholder = "Programa finalizado. Tocá 'Reiniciar' para volver a ejecutar.";
         scheduleFocus();
       }
+      emitOutput({ type: "meta", text: `${langLabel} · ${termStatus.textContent}` });
       if (res.usedFallback && sessionInputs.length === 0) {
         const fallbackNote = document.createElement("div");
         fallbackNote.className = "c-term-hint";
@@ -786,6 +826,8 @@ export function mountCRunnerView(containerEl, {
         stopDiv.className = "c-term-hint";
         stopDiv.textContent = "Ejecución detenida manualmente.";
         appendTermNode(stopDiv);
+        emitOutput({ type: "meta", text: `${langLabel} · Detenido por el usuario` });
+        emitOutput({ type: "log", level: "info", text: stopDiv.textContent });
         return;
       }
       termStatus.className = "c-term-status is-err";
@@ -794,6 +836,8 @@ export function mountCRunnerView(containerEl, {
       errDiv.className = "c-term-stderr";
       errDiv.textContent = `Error al conectar con la API de compilación: ${err.message}`;
       termBody.appendChild(errDiv);
+      emitOutput({ type: "meta", text: `${langLabel} · Error de red / API` });
+      emitOutput({ type: "log", level: "error", text: errDiv.textContent });
       onCompilerResult({ success: false, errors: [] });
     } finally {
       activeRequestController = null;

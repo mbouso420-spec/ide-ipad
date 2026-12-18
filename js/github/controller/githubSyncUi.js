@@ -8,7 +8,7 @@ export const CHANGE_STATUS_MAP = {
   deleted: { label: "Borrado", cls: "is-deleted" }
 };
 
-export function getChangeStatusMeta(status) {
+function getChangeStatusMeta(status) {
   return Object.hasOwn(CHANGE_STATUS_MAP, status) ? CHANGE_STATUS_MAP[status] : CHANGE_STATUS_MAP.modified;
 }
 
@@ -140,7 +140,7 @@ export function formatConflictBannerMessage(expectedSha, remoteSha) {
   return `Push bloqueado: GitHub avanzó a ${remoteShort} desde tu última versión (${baseShort}). Podés traer e integrar cambios sin perder los tuyos, inspeccionar el Diff o forzar el envío.`;
 }
 
-export function createDiffPreviewButton(file, onOpenDiffPreview) {
+function createDiffPreviewButton(file, onOpenDiffPreview) {
   const viewBtn = document.createElement("button");
   viewBtn.type = "button";
   viewBtn.className = "btn btn-ghost btn-sm";
@@ -412,13 +412,17 @@ export function updateTopbarRepoBadge({ topbarRepoLabel, openDialogBtn, isGithub
   if (!topbarRepoLabel) return;
   if (!isGithubProject) {
     topbarRepoLabel.textContent = "Repositorio";
-    openDialogBtn?.classList.remove("has-pending-commits");
+    openDialogBtn?.classList?.remove("has-pending-commits");
+    openDialogBtn?.removeAttribute?.("data-pending-count");
     return;
   }
-  topbarRepoLabel.textContent = count > 0 ? `Commit (${count})` : "Repositorio";
-  if (count > 0) {
-    openDialogBtn?.classList.add("has-pending-commits");
+  const safeCount = Math.max(0, Number(count) || 0);
+  topbarRepoLabel.textContent = safeCount > 0 ? `Commit (${safeCount})` : "Repositorio";
+  if (safeCount > 0) {
+    openDialogBtn?.classList?.add("has-pending-commits");
+    openDialogBtn?.setAttribute?.("data-pending-count", safeCount > 99 ? "99+" : String(safeCount));
   } else {
-    openDialogBtn?.classList.remove("has-pending-commits");
+    openDialogBtn?.classList?.remove("has-pending-commits");
+    openDialogBtn?.removeAttribute?.("data-pending-count");
   }
 }
