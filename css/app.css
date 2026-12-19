@@ -181,26 +181,29 @@
   flex-shrink: 0;
 }
 
-/* Badges de color por lenguaje (paridad 14+ lenguajes en Explorador, Pestañas y Quick Open) */
+/* Badges / iconos vectoriales a color por lenguaje (paridad 14+ lenguajes en Explorador, Pestañas y Quick Open) */
 .lang-badge {
   --lang-badge-color: var(--lang-text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 24px;
+  width: 18px;
   height: 18px;
-  padding-inline: 4px;
-  border-radius: 4px;
-  background: color-mix(in oklab, var(--lang-badge-color) 16%, transparent);
-  color: var(--lang-badge-color);
-  border: var(--rule-hair) solid color-mix(in oklab, var(--lang-badge-color) 32%, transparent);
-  font-family: var(--font-outlier);
-  font-size: 0.65rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1;
   flex-shrink: 0;
   user-select: none;
+  line-height: 1;
+}
+
+.lang-badge .lang-icon-svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  filter: drop-shadow(0 0 2px color-mix(in oklab, var(--lang-badge-color) 28%, transparent));
+}
+
+.editor-tab-item.is-active .lang-badge .lang-icon-svg,
+.tree-row.is-active .lang-badge .lang-icon-svg {
+  filter: drop-shadow(0 0 5px color-mix(in oklab, var(--lang-badge-color) 50%, transparent));
 }
 
 .lang-badge-c { --lang-badge-color: var(--lang-c); }

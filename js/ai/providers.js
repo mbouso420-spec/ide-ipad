@@ -116,31 +116,29 @@ export const AI_PROVIDERS = {
     consoleUrl: "https://aistudio.google.com/usage",
     consoleLabel: "Google AI Studio",
     models: [
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Recomendado, cuota gratuita)", contextWindow: 1000000 },
-      { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite (Rápido, cuota amplia)", contextWindow: 1000000 },
-      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Última generación)", contextWindow: 1000000 },
-      { id: "gemma-3-27b-it", label: "Gemma 3 27B IT (Abierto, cuota gratuita)", contextWindow: 128000 }
+      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Recomendado, cuota gratuita)", contextWindow: 1000000 },
+      { id: "gemma-4-31b-it", label: "Gemma 4 31B IT (Abierto, 256K, cuota gratuita)", contextWindow: 256000 },
+      { id: "gemma-4-26b-a4b-it", label: "Gemma 4 26B A4B IT (Abierto MoE, rápido, 256K)", contextWindow: 256000 },
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Legado, en transición automática)", contextWindow: 1000000 }
     ]
   },
   groq: {
     id: "groq",
-    name: "Groq (GPT-OSS, Llama 3.3 y Qwen 3.8)",
+    name: "Groq (GPT-OSS y Qwen 3.8)",
     protocol: "openai",
     endpoint: "https://api.groq.com/openai/v1/chat/completions",
     supportsLiveModels: true,
     keyPlaceholder: "gsk_…",
-    helpText: "100% gratis sin tarjeta en console.groq.com/keys. Incluye GPT-OSS 120B, Llama 3.3 70B y Qwen 3.8.",
-    contextWindow: 128000,
+    helpText: "100% gratis sin tarjeta en console.groq.com/keys. Incluye GPT-OSS 120B, GPT-OSS 20B y Qwen 3.8.",
+    contextWindow: 131072,
     freeQuota: "30 req/min · Modelos abiertos de producción ultrarrápidos",
     resetCadence: "Tokens/min (TPM) cada 60 s · cuota diaria (RPD/TPD) cada 24 h (en vivo)",
     consoleUrl: "https://console.groq.com/settings/limits",
     consoleLabel: "Consola Groq",
     models: [
-      { id: "openai/gpt-oss-120b", label: "OpenAI GPT-OSS 120B (Gratis y ultrarrápido)", contextWindow: 128000 },
-      { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B Versatile (Potente y gratuito)", contextWindow: 128000 },
-      { id: "qwen/qwen3.8-27b", label: "Qwen 3.8 27B (Código y razonamiento)", contextWindow: 128000 },
-      { id: "openai/gpt-oss-20b", label: "OpenAI GPT-OSS 20B (Instantáneo, cuota amplia)", contextWindow: 128000 },
-      { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B Instant (Ultrarrápido)", contextWindow: 128000 }
+      { id: "openai/gpt-oss-120b", label: "OpenAI GPT-OSS 120B (Gratis y ultrarrápido)", contextWindow: 131072 },
+      { id: "openai/gpt-oss-20b", label: "OpenAI GPT-OSS 20B (Instantáneo, cuota amplia)", contextWindow: 131072 },
+      { id: "qwen/qwen3.8-27b", label: "Qwen 3.8 27B (Código y razonamiento)", contextWindow: 131072 }
     ]
   },
   openrouter: {
@@ -159,9 +157,11 @@ export const AI_PROVIDERS = {
     models: [
       { id: "openrouter/free", label: "Auto-Router Gratis (Elige un modelo :free activo)", contextWindow: 16000 },
       { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "NVIDIA Nemotron 3 Ultra (:free)", contextWindow: 32000 },
-      { id: "baidu/ernie-5.5-flash-preview:free", label: "Baidu ERNIE 5.5 Flash Preview (:free, código)", contextWindow: 32000 },
-      { id: "google/gemma-4-31b-it:free", label: "Google Gemma 4 31B (:free)", contextWindow: 16000 },
-      { id: "cohere/north-mini-code:free", label: "Cohere North Mini Code (:free)", contextWindow: 16000 }
+      { id: "nvidia/nemotron-3.5-super-vl:free", label: "NVIDIA Nemotron 3.5 Super VL (:free)", contextWindow: 32000 },
+      { id: "nvidia/nemotron-3.5-lightning:free", label: "NVIDIA Nemotron 3.5 Lightning (:free, rápido)", contextWindow: 32000 },
+      { id: "google/gemma-4-31b-it:free", label: "Google Gemma 4 31B (:free)", contextWindow: 32000 },
+      { id: "google/gemma-4-26b-a4b-it:free", label: "Google Gemma 4 26B A4B (:free)", contextWindow: 32000 },
+      { id: "z-ai/glm-5.3:free", label: "Z.ai GLM 5.3 (:free)", contextWindow: 32000 }
     ]
   },
   mistral: {

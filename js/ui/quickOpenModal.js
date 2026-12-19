@@ -1,6 +1,6 @@
 import { icon } from "./icons.js";
 import { keyboardRouter } from "./keyboardRouter.js";
-import { getLanguageVisualMeta } from "../editor/languageConfig.js";
+import { getLanguageIconSvg, getLanguageVisualMeta } from "../editor/languageConfig.js";
 
 /**
  * Parsea una consulta de apertura rápida separando el nombre de archivo de la línea de salto opcional.
@@ -351,7 +351,7 @@ export function initQuickOpenModal({
         const langBadge = document.createElement("span");
         langBadge.className = `lang-badge ${vis.cssClass}`;
         langBadge.setAttribute("aria-hidden", "true");
-        langBadge.textContent = vis.shortBadge;
+        langBadge.innerHTML = getLanguageIconSvg(vis.id);
         mainSpan.appendChild(langBadge);
       }
 

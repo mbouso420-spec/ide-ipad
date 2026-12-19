@@ -1,5 +1,5 @@
 import { icon } from "./icons.js";
-import { getLanguageVisualMeta } from "../editor/languageConfig.js";
+import { getLanguageIconSvg, getLanguageVisualMeta } from "../editor/languageConfig.js";
 import { inferFileMeta, normalizePath, validateUserPath } from "../storage/workspaceDb.js";
 import { decodeImportedFile, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
 import { getStorageQuotaEstimate } from "../storage/storageQuota.js";
@@ -1291,8 +1291,8 @@ export function initExplorerController({
         const meta = inferFileMeta(node.path);
         const vis = typeof getLanguageVisualMeta === "function" ? getLanguageVisualMeta(node.path) : null;
         const langId = vis?.id ? String(vis.id).replace(/[^a-z0-9-]/gi, "") : "";
-        const leadingVisual = vis?.shortBadge
-          ? `<span class="lang-badge lang-badge-${escapeHtml(langId || "text")}" aria-hidden="true">${escapeHtml(vis.shortBadge)}</span>`
+        const leadingVisual = vis?.id
+          ? `<span class="lang-badge lang-badge-${escapeHtml(langId || "text")}" aria-hidden="true">${getLanguageIconSvg(vis.id)}</span>`
           : icon(meta.icon);
         mainBtn.dataset.treeAction = "select-file";
         mainBtn.innerHTML = `

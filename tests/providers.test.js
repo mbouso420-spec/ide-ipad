@@ -297,7 +297,7 @@ describe("Streaming SSE OpenAI-compatible", () => {
 
       // 2. Migración automática de modelo Gemini obsoleto guardado en localStorage
       localStorage.setItem("ide.ai.model.gemini", "gemini-3.8-flash");
-      assert.equal(p.getSavedModel("gemini"), "gemini-2.5-flash");
+      assert.equal(p.getSavedModel("gemini"), "gemini-3-flash-preview");
 
       // 3. 403 por región/cuota sin rechazo de clave no debe marcar "invalid" ni envenenar la sesión
       globalThis.fetch = async () =>

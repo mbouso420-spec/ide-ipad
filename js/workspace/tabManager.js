@@ -1,5 +1,5 @@
 import { icon } from "../ui/icons.js";
-import { getLanguageVisualMeta } from "../editor/languageConfig.js";
+import { getLanguageIconSvg, getLanguageVisualMeta } from "../editor/languageConfig.js";
 import { readStoredValue, saveStoredValue } from "../utils/storage.js";
 
 const SESSION_TABS_KEY_PREFIX = "ide.workspace.sessionTabs.";
@@ -213,7 +213,7 @@ export function createTabManager({
       const langBadge = document.createElement("span");
       langBadge.className = `lang-badge ${vis.cssClass}`;
       langBadge.setAttribute("aria-hidden", "true");
-      langBadge.textContent = vis.shortBadge;
+      langBadge.innerHTML = getLanguageIconSvg(vis.id);
 
       const nameSpan = document.createElement("span");
       nameSpan.className = "editor-tab-name";
@@ -273,7 +273,7 @@ export function createTabManager({
       const langBadge = document.createElement("span");
       langBadge.className = `lang-badge ${vis.cssClass}`;
       langBadge.setAttribute("aria-hidden", "true");
-      langBadge.textContent = vis.shortBadge;
+      langBadge.innerHTML = getLanguageIconSvg(vis.id);
 
       const nameSpan = document.createElement("span");
       nameSpan.textContent = file.shortName;
