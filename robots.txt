@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://mbouso420-spec.github.io/ide-ipad/sitemap.xml
