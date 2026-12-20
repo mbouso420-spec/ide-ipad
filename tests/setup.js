@@ -17,6 +17,12 @@ if (typeof globalThis.window.removeEventListener !== "function") globalThis.wind
 globalThis.localStorage = new MemoryStorage();
 globalThis.sessionStorage = new MemoryStorage();
 if (!globalThis.navigator) globalThis.navigator = {};
+try {
+  Object.defineProperty(globalThis.navigator, "language", { value: "es-ES", configurable: true });
+  Object.defineProperty(globalThis.navigator, "languages", { value: ["es-ES", "es"], configurable: true });
+} catch {
+  // Entornos donde navigator no permite redefinir propiedades
+}
 
 if (!globalThis.Event) {
   globalThis.Event = class Event {
