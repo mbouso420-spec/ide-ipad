@@ -1,4 +1,5 @@
 import { isBinaryFile } from "../storage/fileImport.js";
+import { t } from "../i18n/i18n.js";
 
 /**
  * Controlador de la barra de estado inferior, indicador de red, etiqueta de contexto del asistente
@@ -75,12 +76,12 @@ export function createStatusBarController({
       }
     }
 
-    const baseLabel = isOpen ? "Ocultar consola inferior" : "Mostrar consola inferior";
+    const baseLabel = isOpen ? t("status.console.hide") : t("status.console.show");
     const suffix =
       errors > 0
-        ? `, ${errors} error(es)`
+        ? t("status.console.errorsSuffix", { count: errors })
         : unread > 0
-          ? `, ${unread} mensaje(s) nuevos`
+          ? t("status.console.unreadSuffix", { count: unread })
           : "";
     btnToggleConsole.setAttribute("aria-label", `${baseLabel}${suffix}`);
   }
@@ -98,7 +99,7 @@ export function createStatusBarController({
       if (statusDiagnosticsLabel) {
         statusDiagnosticsLabel.textContent = "0";
       }
-      statusDiagnosticsBtn.setAttribute("aria-label", "Sin diagnósticos en el archivo activo");
+      statusDiagnosticsBtn.setAttribute("aria-label", t("status.diagnostics.none"));
       return;
     }
     statusDiagnosticsBtn.hidden = false;
@@ -109,7 +110,7 @@ export function createStatusBarController({
     }
     statusDiagnosticsBtn.setAttribute(
       "aria-label",
-      `${errCount} error(es) y ${warnCount} advertencia(s) en el archivo activo`
+      t("status.diagnostics.summary", { errors: errCount, warnings: warnCount })
     );
   }
 
@@ -149,7 +150,7 @@ export function createStatusBarController({
   function updateNetworkIndicator() {
     if (!statusNetworkEl) return;
     const isOnline = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
-    statusNetworkEl.textContent = isOnline ? "En línea" : "Sin conexión";
+    statusNetworkEl.textContent = isOnline ? t("status.online") : t("status.offline");
     statusNetworkEl.classList.toggle("is-offline", !isOnline);
   }
 
@@ -158,22 +159,22 @@ export function createStatusBarController({
     const activeSelection = getActiveSelection?.() || { lineCount: 0, cursorLine: 1, cursorCol: 1 };
 
     if (!activeFile) {
-      if (statusFilePathEl) statusFilePathEl.textContent = "Sin archivo abierto";
+      if (statusFilePathEl) statusFilePathEl.textContent = t("status.noFile");
       if (statusFileLangEl) statusFileLangEl.textContent = "—";
       if (statusCursorPosEl) statusCursorPosEl.textContent = "—";
     } else if (isBinaryFile(activeFile)) {
       if (statusFilePathEl) statusFilePathEl.textContent = activeFile.path;
       if (statusFileLangEl) statusFileLangEl.textContent = activeFile.badge || "BIN";
-      if (statusCursorPosEl) statusCursorPosEl.textContent = "Binario (Solo lectura)";
+      if (statusCursorPosEl) statusCursorPosEl.textContent = t("status.binary");
     } else {
       if (statusFilePathEl) statusFilePathEl.textContent = activeFile.path;
       if (statusFileLangEl) statusFileLangEl.textContent = activeFile.badge;
       const line = activeSelection.cursorLine || 1;
       const col = activeSelection.cursorCol || 1;
       const selSuffix =
-        activeSelection.lineCount > 0 ? ` (${activeSelection.lineCount} sel.)` : "";
+        activeSelection.lineCount > 0 ? t("status.cursorSel", { count: activeSelection.lineCount }) : "";
       if (statusCursorPosEl) {
-        statusCursorPosEl.textContent = `Línea ${line}, Col ${col}${selSuffix}`;
+        statusCursorPosEl.textContent = `${t("status.cursor", { line, col })}${selSuffix}`;
       }
     }
     updateNetworkIndicator();
@@ -184,13 +185,13 @@ export function createStatusBarController({
     const activeSelection = getActiveSelection?.() || { lineCount: 0 };
 
     if (!activeFile) {
-      if (contextStatusEl) contextStatusEl.textContent = "Sin archivo activo";
-      if (contextFileEl) contextFileEl.textContent = "Ninguno";
+      if (contextStatusEl) contextStatusEl.textContent = t("status.context.noFile");
+      if (contextFileEl) contextFileEl.textContent = t("common.none");
       return;
     }
 
     if (isBinaryFile(activeFile)) {
-      if (contextStatusEl) contextStatusEl.textContent = "Recurso binario (no editable)";
+      if (contextStatusEl) contextStatusEl.textContent = t("status.context.binary");
       if (contextFileEl) contextFileEl.textContent = activeFile.shortName;
       return;
     }
@@ -198,11 +199,11 @@ export function createStatusBarController({
     if (activeSelection.lineCount > 0) {
       const label =
         activeSelection.lineCount === 1
-          ? "1 línea seleccionada"
-          : `${activeSelection.lineCount} líneas seleccionadas`;
+          ? t("status.context.oneLine")
+          : t("status.context.manyLines", { count: activeSelection.lineCount });
       if (contextStatusEl) contextStatusEl.textContent = label;
     } else {
-      if (contextStatusEl) contextStatusEl.textContent = "Leyendo archivo activo";
+      if (contextStatusEl) contextStatusEl.textContent = t("status.context.reading");
     }
 
     if (contextFileEl) {
@@ -213,6 +214,10 @@ export function createStatusBarController({
   if (typeof window !== "undefined") {
     window.addEventListener("online", updateNetworkIndicator, listenOpts);
     window.addEventListener("offline", updateNetworkIndicator, listenOpts);
+    window.addEventListener("studio:language-change", () => {
+      updateStatusBar();
+      updateAssistantContextLabel();
+    }, listenOpts);
   }
 
   return {

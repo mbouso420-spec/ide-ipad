@@ -5,6 +5,7 @@
  */
 
 import { icon } from "../ui/icons.js";
+import { t } from "../i18n/i18n.js";
 import { escapeHtml } from "../utils/dom.js";
 import {
   copyToClipboardSafe,
@@ -182,8 +183,8 @@ export function createChatMessageView({
     renameThreadBtn.id = "btn-chat-rename-thread";
     renameThreadBtn.type = "button";
     renameThreadBtn.className = "btn btn-xs chat-thread-btn chat-thread-rename-btn";
-    renameThreadBtn.title = "Renombrar conversación";
-    renameThreadBtn.setAttribute("aria-label", "Renombrar conversación");
+    renameThreadBtn.title = t("assistant.threads.renameTitle");
+    renameThreadBtn.setAttribute("aria-label", t("assistant.threads.renameTitle"));
     renameThreadBtn.innerHTML = icon("edit");
     renameThreadBtn.addEventListener(
       "click",
@@ -198,9 +199,9 @@ export function createChatMessageView({
     newThreadBtn.id = "btn-chat-new-thread";
     newThreadBtn.type = "button";
     newThreadBtn.className = "btn btn-xs chat-thread-btn chat-thread-new-btn";
-    newThreadBtn.title = "Nuevo chat";
-    newThreadBtn.setAttribute("aria-label", "Nuevo chat");
-    newThreadBtn.innerHTML = `${icon("plus")}<span>Nuevo</span>`;
+    newThreadBtn.title = t("assistant.threads.newBtnTitle");
+    newThreadBtn.setAttribute("aria-label", t("assistant.threads.newBtnTitle"));
+    newThreadBtn.innerHTML = `${icon("plus")}<span>${escapeHtml(t("assistant.threads.newBtn"))}</span>`;
     newThreadBtn.addEventListener(
       "click",
       () => {
@@ -215,8 +216,8 @@ export function createChatMessageView({
     deleteThreadBtn.id = "btn-chat-delete-thread";
     deleteThreadBtn.type = "button";
     deleteThreadBtn.className = "btn btn-xs chat-thread-btn chat-thread-delete-btn";
-    deleteThreadBtn.title = "Eliminar conversación";
-    deleteThreadBtn.setAttribute("aria-label", "Eliminar conversación");
+    deleteThreadBtn.title = t("assistant.threads.deleteTitle");
+    deleteThreadBtn.setAttribute("aria-label", t("assistant.threads.deleteTitle"));
     deleteThreadBtn.innerHTML = icon("trash");
     deleteThreadBtn.addEventListener(
       "click",
@@ -254,14 +255,26 @@ export function createChatMessageView({
     for (const thread of list) {
       const opt = document.createElement("option");
       opt.value = thread.id;
-      opt.textContent = thread.title || "Nueva conversación";
+      const isDefaultTitle = !thread.title || thread.title === "Nueva conversación";
+      opt.textContent = isDefaultTitle ? t("assistant.threads.newTitle") : thread.title;
       threadSelectEl.appendChild(opt);
     }
     if (activeThreadId) {
       threadSelectEl.value = activeThreadId;
     }
+    if (renameThreadBtn) {
+      const renameLbl = t("assistant.threads.renameTitle");
+      renameThreadBtn.title = renameLbl;
+      renameThreadBtn.setAttribute("aria-label", renameLbl);
+    }
+    if (newThreadBtn) {
+      const newTitle = t("assistant.threads.newBtnTitle");
+      newThreadBtn.title = newTitle;
+      newThreadBtn.setAttribute("aria-label", newTitle);
+      newThreadBtn.innerHTML = `${icon("plus")}<span>${escapeHtml(t("assistant.threads.newBtn"))}</span>`;
+    }
     if (deleteThreadBtn) {
-      const actionLabel = list.length > 1 ? "Eliminar conversación" : "Limpiar conversación";
+      const actionLabel = list.length > 1 ? t("assistant.threads.deleteTitle") : t("assistant.threads.clearTitle");
       deleteThreadBtn.title = actionLabel;
       deleteThreadBtn.setAttribute("aria-label", actionLabel);
     }
@@ -744,12 +757,16 @@ export function createChatMessageView({
     if (conversation.length === 0) {
       const welcome = document.createElement("div");
       welcome.className = "chat-empty-welcome";
+      const descText = escapeHtml(t("assistant.welcome.desc", { max: MAX_AI_ATTACHMENTS })).replace(
+        /@([a-zA-Z0-9áéíóúñ]+)/,
+        "<code>@$1</code>"
+      );
       welcome.innerHTML = `
-        <div class="chat-empty-title">Asistente contextual listo</div>
-        <p>Configurado exclusivamente con proveedores y modelos gratuitos. Leo automáticamente el archivo abierto y podés sumar hasta ${MAX_AI_ATTACHMENTS} archivos con <code>@archivo</code>.</p>
+        <div class="chat-empty-title">${escapeHtml(t("assistant.welcome.title"))}</div>
+        <p>${descText}</p>
         <div class="chat-quick-prompts">
-          <button type="button" class="btn btn-sm" data-quick-prompt="Revisá este archivo y sugerí mejoras concretas.">Revisar archivo</button>
-          <button type="button" class="btn btn-sm" data-quick-prompt="Explicame paso a paso cómo funciona este código.">Explicar código</button>
+          <button type="button" class="btn btn-sm" data-quick-prompt="${escapeHtml(t("assistant.welcome.reviewPrompt"))}">${escapeHtml(t("assistant.welcome.reviewBtn"))}</button>
+          <button type="button" class="btn btn-sm" data-quick-prompt="${escapeHtml(t("assistant.welcome.explainPrompt"))}">${escapeHtml(t("assistant.welcome.explainBtn"))}</button>
         </div>
       `;
       welcome.querySelectorAll("[data-quick-prompt]").forEach((btn) => {
@@ -820,6 +837,17 @@ export function createChatMessageView({
     }
   }
 
+  const handleLanguageChange = () => {
+    if (destroyed) return;
+    renderThreadsBar(lastRenderedThreads, lastRenderedActiveThreadId);
+    if (streamContainer && streamContainer.querySelector?.(".chat-empty-welcome")) {
+      renderConversation([], false);
+    }
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio:language-change", handleLanguageChange);
+  }
+
   return {
     appendConversationTurnToDom,
     renderConversation,
@@ -836,6 +864,9 @@ export function createChatMessageView({
     },
     destroy() {
       destroyed = true;
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("studio:language-change", handleLanguageChange);
+      }
       clearTransientTimers();
       threadsBarEl?.remove?.();
       threadsBarEl = null;

@@ -5,6 +5,7 @@
  */
 
 import { icon } from "../ui/icons.js";
+import { t } from "../i18n/i18n.js";
 import {
   AI_PROVIDERS,
   PROVIDER_SHORT_NAMES,
@@ -226,23 +227,23 @@ export function createChatSettingsPanel({
 
     if (keyStatusBtn) {
       const current = getCurrentKeyCheck(provider.id, key);
-      let label = "Falta clave";
+      let label = t("assistant.keyStatus.missing");
       let state = "missing";
       if (lock.locked) {
-        label = `Bloqueada (${formatRemainingCooldown(lock.remainingMs)})`;
+        label = t("assistant.keyStatus.locked", { time: formatRemainingCooldown(lock.remainingMs) });
         state = "invalid";
       } else if (key) {
         if (current?.status === "checking") {
-          label = "Verificando…";
+          label = t("assistant.keyStatus.checking");
           state = "checking";
         } else if (current?.status === "valid") {
-          label = "Clave válida";
+          label = t("assistant.keyStatus.valid");
           state = "valid";
         } else if (current?.status === "invalid") {
-          label = "Clave inválida";
+          label = t("assistant.keyStatus.invalid");
           state = "invalid";
         } else {
-          label = "Clave sin verificar";
+          label = t("assistant.keyStatus.unverified");
           state = "unverified";
         }
       }
@@ -250,9 +251,16 @@ export function createChatSettingsPanel({
       keyStatusBtn.classList.toggle("is-invalid", state === "invalid");
       keyStatusBtn.classList.toggle("is-unverified", state === "unverified" || state === "checking");
       keyStatusBtn.dataset.keyState = state;
-      keyStatusBtn.title = redactSensitiveTokens(current?.message || "Abrir configuración de API Key", [key]);
+      keyStatusBtn.title = redactSensitiveTokens(current?.message || t("assistant.keyStatus.openTitle"), [key]);
       keyStatusBtn.innerHTML = `${icon("key")}<span>${label}</span>`;
     }
+  }
+
+  const handleLanguageChange = () => {
+    updateModelStrip();
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio:language-change", handleLanguageChange);
   }
 
   function syncSettingsForm() {
@@ -855,6 +863,9 @@ export function createChatSettingsPanel({
       }
     },
     destroy() {
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("studio:language-change", handleLanguageChange);
+      }
       clearKeyCheckTimer();
       abortKeyCheck();
       abortLiveModels();

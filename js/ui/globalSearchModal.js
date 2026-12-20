@@ -6,6 +6,7 @@ import {
 import { icon } from "./icons.js";
 import { keyboardRouter } from "./keyboardRouter.js";
 import { escapeHtml } from "../utils/dom.js";
+import { t } from "../i18n/i18n.js";
 
 /**
  * Controlador del Diálogo de Búsqueda Global en Archivos (Cmd/Ctrl + Shift + F)
@@ -73,8 +74,10 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
         includeInput.type = "text";
         includeInput.id = "global-search-include";
         includeInput.className = "field-control search-filter-input";
-        includeInput.setAttribute("aria-label", "Incluir archivos");
-        includeInput.placeholder = "Incluir archivos (ej. *.js, src/)";
+        includeInput.setAttribute("aria-label", t("search.include.aria"));
+        includeInput.setAttribute("data-i18n-aria-label", "search.include.aria");
+        includeInput.setAttribute("data-i18n-placeholder", "search.include.placeholder");
+        includeInput.placeholder = t("search.include.placeholder");
         includeInput.autocomplete = "off";
         includeInput.spellcheck = false;
       }
@@ -84,8 +87,10 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
         excludeInput.type = "text";
         excludeInput.id = "global-search-exclude";
         excludeInput.className = "field-control search-filter-input";
-        excludeInput.setAttribute("aria-label", "Excluir archivos");
-        excludeInput.placeholder = "Excluir archivos (ej. dist/, tests/, *.min.js)";
+        excludeInput.setAttribute("aria-label", t("search.exclude.aria"));
+        excludeInput.setAttribute("data-i18n-aria-label", "search.exclude.aria");
+        excludeInput.setAttribute("data-i18n-placeholder", "search.exclude.placeholder");
+        excludeInput.placeholder = t("search.exclude.placeholder");
         excludeInput.autocomplete = "off";
         excludeInput.spellcheck = false;
       }
@@ -109,8 +114,10 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
         replaceInput.type = "text";
         replaceInput.id = "global-search-replace-input";
         replaceInput.className = "field-control search-replace-input";
-        replaceInput.setAttribute("aria-label", "Reemplazar por");
-        replaceInput.placeholder = "Reemplazar por…";
+        replaceInput.setAttribute("aria-label", t("search.replace.aria"));
+        replaceInput.setAttribute("data-i18n-aria-label", "search.replace.aria");
+        replaceInput.setAttribute("data-i18n-placeholder", "search.replace.placeholder");
+        replaceInput.placeholder = t("search.replace.placeholder");
         replaceInput.autocomplete = "off";
         replaceInput.spellcheck = false;
         if (replaceInput.style) {

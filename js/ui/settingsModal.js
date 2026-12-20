@@ -2,6 +2,7 @@ import { keyboardRouter } from "./keyboardRouter.js";
 import { getStorageQuotaEstimate, getPersistentStorageStatus, formatStorageBytes } from "../storage/storageQuota.js";
 import { broadcastWorkspaceChange } from "../storage/workspaceDb.js";
 import { escapeHtml, downloadBlob } from "../utils/dom.js";
+import { getLanguage, setLanguage, t } from "../i18n/i18n.js";
 import { readStoredValue, saveStoredValue, removeStoredValue } from "../utils/storage.js";
 import { estimateTokens } from "../ai/markdownRenderer.js";
 import { THEME_STORAGE_KEY, THEME_CATALOG, applyTheme, normalizeThemeId } from "./themeManager.js";
@@ -97,8 +98,8 @@ export async function resolveInstalledAppVersionInfo(
     }
   }
   const label = swCacheVersion
-    ? `Studio IDE v${APP_VERSION} · Caché SW ${swCacheVersion}`
-    : `Studio IDE v${APP_VERSION}`;
+    ? t("settings.pwa.versionWithCache", { version: APP_VERSION, cache: swCacheVersion })
+    : t("settings.pwa.version", { version: APP_VERSION });
   return { version: APP_VERSION, swCacheVersion, label };
 }
 
@@ -338,6 +339,7 @@ export function initSettingsModal({
   const closeBtn = document.getElementById("btn-close-settings");
 
   const selectTheme = document.getElementById("select-theme");
+  const selectLanguage = document.getElementById("setting-language");
   const themeGridEl = document.getElementById("settings-theme-grid");
   const chkWordWrap = document.getElementById("setting-word-wrap");
   const chkMinimap = document.getElementById("setting-minimap");
@@ -474,12 +476,12 @@ export function initSettingsModal({
     banner.setAttribute("role", "status");
     const bannerText = document.createElement("span");
     bannerText.className = "models-sim-banner-text";
-    bannerText.textContent = "Vista previa simulada (sin consumo real ni cambios guardados)";
+    bannerText.textContent = t("settings.models.simBanner");
     const exitBtn = document.createElement("button");
     exitBtn.type = "button";
     exitBtn.className = "btn btn-ghost btn-sm";
     exitBtn.setAttribute("data-sim-action", "exit");
-    exitBtn.textContent = "Salir";
+    exitBtn.textContent = t("settings.models.simExit");
     exitBtn.addEventListener("click", () => exitSimulationMode(true));
     banner.appendChild(bannerText);
     banner.appendChild(exitBtn);
@@ -487,7 +489,7 @@ export function initSettingsModal({
     const presetsRow = document.createElement("div");
     presetsRow.className = "models-sim-presets";
     presetsRow.setAttribute("role", "group");
-    presetsRow.setAttribute("aria-label", "Escenarios de simulación de cuota");
+    presetsRow.setAttribute("aria-label", t("settings.models.simGroupAria"));
 
     for (const preset of QUOTA_SIMULATION_PRESETS) {
       const btn = document.createElement("button");
@@ -496,7 +498,7 @@ export function initSettingsModal({
       btn.className = isSelected ? "models-sim-pill is-active" : "models-sim-pill";
       btn.setAttribute("data-sim-preset", preset.id);
       btn.setAttribute("aria-pressed", String(isSelected));
-      btn.textContent = preset.label;
+      btn.textContent = t(`settings.models.simPreset.${preset.id}`);
       btn.addEventListener("click", () => activateSimulationPreset(preset.id));
       presetsRow.appendChild(btn);
     }
@@ -506,8 +508,8 @@ export function initSettingsModal({
       advanceBtn.type = "button";
       advanceBtn.className = "models-sim-pill models-sim-advance";
       advanceBtn.setAttribute("data-sim-action", "advance-reset");
-      advanceBtn.textContent = "Avanzar reset";
-      advanceBtn.title = "Adelanta el reloj simulado para comprobar el restablecimiento automático";
+      advanceBtn.textContent = t("settings.models.simAdvance");
+      advanceBtn.title = t("settings.models.simAdvance.title");
       advanceBtn.addEventListener("click", () => advanceSimulationReset());
       presetsRow.appendChild(advanceBtn);
     }
@@ -614,7 +616,7 @@ export function initSettingsModal({
     const normalized = normalizeThemeId(activeId);
     themeGridEl.innerHTML = "";
     themeGridEl.setAttribute("role", "radiogroup");
-    themeGridEl.setAttribute("aria-label", "Temas visuales del IDE");
+    themeGridEl.setAttribute("aria-label", t("settings.theme.groupAria"));
 
     for (const theme of THEME_CATALOG) {
       const btn = document.createElement("button");
@@ -643,7 +645,7 @@ export function initSettingsModal({
 
       const badgeEl = document.createElement("span");
       badgeEl.className = "theme-swatch-group";
-      badgeEl.textContent = theme.isLight ? "Claro" : "Oscuro";
+      badgeEl.textContent = theme.isLight ? t("settings.theme.light") : t("settings.theme.dark");
 
       btn.appendChild(dotsWrap);
       btn.appendChild(nameEl);
@@ -735,7 +737,7 @@ export function initSettingsModal({
         ? Math.max(0, Math.min(100, Math.round((remainingTokens / maxModelTokens) * 100)))
         : 100;
       if (pctEl) {
-        pctEl.textContent = "Vista previa simulada (sin consumo real)";
+        pctEl.textContent = t("settings.models.simPct");
         pctEl.className = "models-tokens-badge badge-sim";
       }
       if (fillEl) {
@@ -746,14 +748,14 @@ export function initSettingsModal({
         trackEl.setAttribute("aria-valuenow", String(availablePct));
       }
       if (detailEl) {
-        detailEl.textContent = `~${usedTokens.toLocaleString()} tokens en contexto actual (modo simulación)`;
+        detailEl.textContent = t("settings.models.simDetail", { used: usedTokens.toLocaleString() });
       }
       if (remainingEl) {
-        remainingEl.textContent = "Vista previa simulada sin modificar tus claves ni cuotas reales";
+        remainingEl.textContent = t("settings.models.simRemaining");
       }
     } else if (!hasKey) {
       if (pctEl) {
-        pctEl.textContent = "Sin API key configurada";
+        pctEl.textContent = t("settings.models.noKeyBadge");
         pctEl.className = "models-tokens-badge badge-neutral";
       }
       if (fillEl) {
@@ -764,10 +766,10 @@ export function initSettingsModal({
         trackEl.setAttribute("aria-valuenow", "0");
       }
       if (detailEl) {
-        detailEl.textContent = `~${usedTokens.toLocaleString()} tokens en contexto actual (esperando API key)`;
+        detailEl.textContent = t("settings.models.noKeyDetail", { used: usedTokens.toLocaleString() });
       }
       if (remainingEl) {
-        remainingEl.textContent = "Elegí y configurá una API key de algún proveedor para activar el Asistente";
+        remainingEl.textContent = t("settings.models.noKeyRemaining");
       }
     } else {
       const activeQuota = getProviderQuotaStatus(effectiveProviderId, nowMs);
@@ -778,10 +780,14 @@ export function initSettingsModal({
 
       if (pctEl) {
         if (activeQuota?.state === "limited") {
-          pctEl.textContent = `Límite temporal alcanzado (${provider.name.split(" ")[0]})`;
+          pctEl.textContent = t("settings.models.limitedBadge", { provider: provider.name.split(" ")[0] });
           pctEl.className = "models-tokens-badge badge-limited";
         } else {
-          pctEl.textContent = `${connectedProviders.length}/${allProviders.length} conectados · ${provider.name.split(" ")[0]}`;
+          pctEl.textContent = t("settings.models.connectedBadge", {
+            connected: connectedProviders.length,
+            total: allProviders.length,
+            provider: provider.name.split(" ")[0]
+          });
           pctEl.className = "models-tokens-badge";
         }
       }
@@ -799,10 +805,16 @@ export function initSettingsModal({
         trackEl.setAttribute("aria-valuenow", String(availablePct));
       }
       if (detailEl) {
-        detailEl.textContent = `~${usedTokens.toLocaleString()} / ${maxModelTokens.toLocaleString()} tokens en contexto`;
+        detailEl.textContent = t("settings.models.contextDetail", {
+          used: usedTokens.toLocaleString(),
+          max: maxModelTokens.toLocaleString()
+        });
       }
       if (remainingEl) {
-        remainingEl.textContent = `${remainingTokens.toLocaleString()} tokens de contexto libres en ${provider.name.split(" ")[0]}`;
+        remainingEl.textContent = t("settings.models.contextRemaining", {
+          remaining: remainingTokens.toLocaleString(),
+          provider: provider.name.split(" ")[0]
+        });
       }
     }
 
@@ -812,7 +824,7 @@ export function initSettingsModal({
 
   function formatQuotaSummary(quota, localUsage = null, isSimulated = false, nowMs = Date.now()) {
     if (!quota) {
-      return { state: "ready", main: "Cuota lista", reset: "", pct: 100, showBar: false };
+      return { state: "ready", main: t("settings.models.quotaReady"), reset: "", pct: 100, showBar: false };
     }
     const safePct = Number.isFinite(quota.availablePct)
       ? Math.max(0, Math.min(100, Math.round(quota.availablePct)))
@@ -822,13 +834,13 @@ export function initSettingsModal({
       (localUsage?.periodResetAt && localUsage.periodResetAt > nowMs
         ? formatQuotaResetLabel(localUsage.periodResetAt, nowMs)
         : quota.resetKind === "rolling24h"
-          ? "Ventana móvil 24 h (se calcula al enviar)"
+          ? t("settings.models.quotaRolling24h")
           : quota.resetCadence);
 
     if (quota.state === "limited") {
       return {
         state: "limited",
-        main: "Límite temporal alcanzado (0% disponible)",
+        main: t("settings.models.quotaLimited"),
         reset: quota.resetLabel || dynamicResetFallback,
         pct: 0,
         showBar: true
@@ -842,7 +854,9 @@ export function initSettingsModal({
       if (Number.isFinite(quota.limitTokens) && Number.isFinite(quota.remainingTokens)) {
         parts.push(`${quota.remainingTokens.toLocaleString()} / ${quota.limitTokens.toLocaleString()} tok/min`);
       }
-      const prefix = quota.state === "warning" ? `Cerca del límite (${safePct}% libre)` : `Cuota API en vivo (${safePct}% libre)`;
+      const prefix = quota.state === "warning"
+        ? t("settings.models.quotaWarning", { pct: safePct })
+        : t("settings.models.quotaActive", { pct: safePct });
       const detail = parts.length > 0 ? `${prefix}: ${parts.join(" · ")}` : prefix;
       return {
         state: quota.state,
@@ -855,7 +869,7 @@ export function initSettingsModal({
     if (quota.state === "reset") {
       return {
         state: "reset",
-        main: "Cuota restablecida · 100% disponible",
+        main: t("settings.models.quotaReset"),
         reset: isSimulated ? quota.resetCadence : dynamicResetFallback,
         pct: 100,
         showBar: true
@@ -864,16 +878,16 @@ export function initSettingsModal({
     const orUsage = quota.openRouterUsage;
     if (orUsage && (Number.isFinite(orUsage.limitRemaining) || Number.isFinite(orUsage.usageDaily))) {
       const parts = [];
-      if (Number.isFinite(orUsage.limitRemaining)) parts.push(`Saldo: ${formatUsdAmount(orUsage.limitRemaining)}`);
-      if (Number.isFinite(orUsage.usageDaily)) parts.push(`Uso hoy: ${formatUsdAmount(orUsage.usageDaily)}`);
+      if (Number.isFinite(orUsage.limitRemaining)) parts.push(t("settings.models.quotaBalance", { amount: formatUsdAmount(orUsage.limitRemaining) }));
+      if (Number.isFinite(orUsage.usageDaily)) parts.push(t("settings.models.quotaUsedToday", { amount: formatUsdAmount(orUsage.usageDaily) }));
       return {
         state: "active",
-        main: `Cuota OpenRouter: ${parts.join(" · ")}`,
+        main: t("settings.models.quotaOpenRouter", { parts: parts.join(" · ") }),
         reset: isSimulated
           ? orUsage.limitReset
-            ? `Restablecimiento: ${orUsage.limitReset}`
+            ? t("settings.models.quotaResetLabel", { label: orUsage.limitReset })
             : quota.resetCadence
-          : quota.scheduledResetLabel || (orUsage.limitReset ? `Restablecimiento: ${orUsage.limitReset}` : quota.resetCadence),
+          : quota.scheduledResetLabel || (orUsage.limitReset ? t("settings.models.quotaResetLabel", { label: orUsage.limitReset }) : quota.resetCadence),
         pct: safePct,
         showBar: false
       };
@@ -881,21 +895,21 @@ export function initSettingsModal({
     if (isSimulated) {
       return {
         state: "ready",
-        main: "Cuota API disponible (sin límite activo)",
+        main: t("settings.models.quotaAvailableNoLimit"),
         reset: quota.resetCadence,
         pct: 100,
         showBar: false
       };
     }
     const readyLabels = {
-      gemini: "Cuota API activa (Google no expone saldo por API)",
-      groq: "Cuota API activa (saldo en vivo al enviar un mensaje)",
-      openrouter: "Cuota API activa (modelos :free)",
-      mistral: "Cuota API activa (saldo en vivo al enviar un mensaje)"
+      gemini: t("settings.models.quotaReadyGemini"),
+      groq: t("settings.models.quotaReadyGroq"),
+      openrouter: t("settings.models.quotaReadyOpenRouter"),
+      mistral: t("settings.models.quotaReadyMistral")
     };
     return {
       state: "ready",
-      main: readyLabels[quota.providerId] || "Cuota API disponible (sin límite activo)",
+      main: readyLabels[quota.providerId] || t("settings.models.quotaAvailableNoLimit"),
       reset: dynamicResetFallback,
       pct: 100,
       showBar: false
@@ -919,7 +933,7 @@ export function initSettingsModal({
         const hasKey = Boolean(key && key.trim());
         const showConnectedLook = hasKey || isSimulated;
         const isCurrentActive = p.id === activeProviderId;
-        const savedModel = getSavedModel(p.id) || p.models?.[0]?.id || "Predeterminado";
+        const savedModel = getSavedModel(p.id) || p.models?.[0]?.id || t("common.default");
         const maxTokens = getModelContextWindow(p.id, savedModel);
         const verifyInfo = !isSimulated ? verifyFeedbackByProvider.get(p.id) || null : null;
         const keyFailedVerify = Boolean(
@@ -946,15 +960,15 @@ export function initSettingsModal({
         lastRenderedUsageRequests.set(p.id, localUsage ? localUsage.requests : 0);
 
         const contextLineText = showConnectedLook
-          ? `Archivos abiertos: ~${safeUsedTokens.toLocaleString()} / ${maxTokens.toLocaleString()} tokens por mensaje`
-          : `Capacidad por mensaje: ${maxTokens.toLocaleString()} tokens`;
+          ? t("settings.models.providerContextOpen", { used: safeUsedTokens.toLocaleString(), max: maxTokens.toLocaleString() })
+          : t("settings.models.providerContextCap", { max: maxTokens.toLocaleString() });
 
         let quotaHtml = "";
         if (!keyFailedVerify) {
           if (showConnectedLook && quotaInfo) {
             const barHtml = quotaInfo.showBar
               ? `
-            <div class="models-quota-bar" role="progressbar" aria-label="Cuota API disponible en ${escapeHtml(p.name)}" aria-valuenow="${quotaInfo.pct}" aria-valuemin="0" aria-valuemax="100">
+            <div class="models-quota-bar" role="progressbar" aria-label="${escapeHtml(t("settings.models.quotaBarAria", { name: p.name }))}" aria-valuenow="${quotaInfo.pct}" aria-valuemin="0" aria-valuemax="100">
               <div class="models-quota-bar-fill" style="--quota-val: ${quotaInfo.pct};" data-quota-state="${escapeHtml(quotaInfo.state)}"></div>
             </div>`
               : "";
@@ -963,13 +977,13 @@ export function initSettingsModal({
                 ? p.consoleUrl
                 : "";
             const consoleLinkHtml = safeConsoleUrl
-              ? `<a class="models-quota-console-link" href="${escapeHtml(safeConsoleUrl)}" target="_blank" rel="noopener noreferrer">Ver en ${escapeHtml(p.consoleLabel || p.name)} ↗</a>`
+              ? `<a class="models-quota-console-link" href="${escapeHtml(safeConsoleUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t("settings.models.consoleLink", { label: p.consoleLabel || p.name }))}</a>`
               : "";
             const usageHtml =
               localUsage || consoleLinkHtml
                 ? `
             <div class="models-quota-usage"${localUsage ? ` data-local-usage-el="${escapeHtml(p.id)}"` : ""}>
-              ${localUsage ? `<span>Uso en este dispositivo (${escapeHtml(localUsage.periodLabel)}): ${localUsage.requests.toLocaleString()} ${localUsage.requests === 1 ? "consulta" : "consultas"} · ${localUsage.tokens.toLocaleString()} tokens</span>` : ""}
+              ${localUsage ? `<span>${escapeHtml(t("settings.models.localUsage", { period: localUsage.periodLabel, requests: localUsage.requests.toLocaleString(), unit: localUsage.requests === 1 ? t("settings.models.reqSingular") : t("settings.models.reqPlural"), tokens: localUsage.tokens.toLocaleString() }))}</span>` : ""}
               ${consoleLinkHtml}
             </div>`
                 : "";
@@ -1011,7 +1025,11 @@ export function initSettingsModal({
           : hasKey
             ? "badge-connected"
             : "badge-disconnected";
-        const statusBadgeLabel = isSimulated ? "Simulado" : hasKey ? "Conectado" : "Sin API key";
+        const statusBadgeLabel = isSimulated
+          ? t("settings.models.badgeSimulated")
+          : hasKey
+            ? t("settings.models.badgeConnected")
+            : t("settings.models.badgeDisconnected");
         const isCheckingThis = verifyInfo?.status === "checking";
 
         return `
@@ -1019,24 +1037,24 @@ export function initSettingsModal({
           <div class="models-provider-top">
             <div class="models-provider-header">
               <span class="models-provider-name">${escapeHtml(p.name)}</span>
-              ${isCurrentActive ? '<span class="models-active-pill">En uso en chat</span>' : ""}
+              ${isCurrentActive ? `<span class="models-active-pill">${escapeHtml(t("settings.models.inUsePill"))}</span>` : ""}
               <span class="models-status-badge ${statusBadgeClass}">
-                ${statusBadgeLabel}
+                ${escapeHtml(statusBadgeLabel)}
               </span>
             </div>
             <div class="models-provider-actions">
               ${
                 hasKey && !isSimulated
-                  ? `<button type="button" class="btn btn-ghost btn-sm btn-provider-verify" data-verify-provider="${escapeHtml(p.id)}" ${isCheckingThis ? "disabled" : ""} title="Comprobar validez de la API key y actualizar estado de cuota">${isCheckingThis ? "Verificando…" : "Verificar"}</button>`
+                  ? `<button type="button" class="btn btn-ghost btn-sm btn-provider-verify" data-verify-provider="${escapeHtml(p.id)}" ${isCheckingThis ? "disabled" : ""} title="${escapeHtml(t("settings.models.verify.title"))}">${escapeHtml(isCheckingThis ? t("settings.models.verifying") : t("settings.models.verify"))}</button>`
                   : ""
               }
               <button
                 type="button"
                 class="btn ${isCurrentActive ? "btn-secondary" : "btn-ghost"} btn-sm btn-provider-action"
                 data-provider-id="${escapeHtml(p.id)}"
-                title="${hasKey ? (isCurrentActive ? "Proveedor actualmente seleccionado en el chat" : "Activar este proveedor en el chat") : "Configurar API key"}"
+                title="${escapeHtml(hasKey ? (isCurrentActive ? t("settings.models.activeTitle") : t("settings.models.useTitle")) : t("settings.models.configureTitle"))}"
               >
-                ${hasKey ? (isCurrentActive ? "Activo ✓" : "Usar en chat") : "Configurar"}
+                ${escapeHtml(hasKey ? (isCurrentActive ? t("settings.models.activeBtn") : t("settings.models.useBtn")) : t("settings.models.configureBtn"))}
               </button>
             </div>
           </div>
@@ -1072,7 +1090,7 @@ export function initSettingsModal({
           verifyControllers.set(pid, ctrl);
           verifyFeedbackByProvider.set(pid, {
             status: "checking",
-            message: "Verificando clave y estado de cuota en vivo…"
+            message: t("settings.models.verifyingMsg")
           });
           refreshTokensMeter();
           try {
@@ -1093,7 +1111,7 @@ export function initSettingsModal({
             if (verifyControllers.get(pid) !== ctrl) return;
             verifyFeedbackByProvider.set(pid, {
               status: "unknown",
-              message: formatSafeErrorMessage(err, [key], "No se pudo verificar la clave en este momento.")
+              message: formatSafeErrorMessage(err, [key], t("settings.models.verifyError"))
             });
           } finally {
             if (verifyControllers.get(pid) === ctrl) {
@@ -1132,6 +1150,9 @@ export function initSettingsModal({
   }
 
   function syncControlsWithState() {
+    if (selectLanguage) {
+      selectLanguage.value = getLanguage();
+    }
     const savedTheme = normalizeThemeId(readStoredValue(THEME_STORAGE_KEY, "default") || "default");
     if (selectTheme) {
       selectTheme.value = savedTheme;
@@ -1222,17 +1243,21 @@ export function initSettingsModal({
       const quota = estimate?.quotaBytes ?? estimate?.quota ?? 0;
       const usage = estimate?.usageBytes ?? estimate?.usage ?? 0;
       const persistSuffix = persistStatus?.persisted
-        ? " · Persistencia protegida"
+        ? t("settings.storage.persistedSuffix")
         : "";
       if (estimate && quota > 0) {
-        quotaTextEl.textContent = `${formatStorageBytes(usage)} usados de ${formatStorageBytes(quota)} disponibles${persistSuffix}`;
+        quotaTextEl.textContent = t("settings.storage.usage", {
+          used: formatStorageBytes(usage),
+          quota: formatStorageBytes(quota),
+          suffix: persistSuffix
+        });
       } else {
         quotaTextEl.textContent = persistStatus?.persisted
-          ? "Almacenamiento persistente protegido en IndexedDB"
-          : "Almacenamiento persistente activo en IndexedDB";
+          ? t("settings.storage.persistedActive")
+          : t("settings.storage.active");
       }
     } catch (_) {
-      quotaTextEl.textContent = "IndexedDB activo";
+      quotaTextEl.textContent = t("settings.storage.fallback");
     }
   }
 
@@ -1240,12 +1265,43 @@ export function initSettingsModal({
     if (!shortcutsListEl) return;
     const clean = String(query || "").trim().toLowerCase();
 
-    const filtered = KEYBOARD_SHORTCUTS.filter(
+    const categoryKeys = {
+      "Navegación": "settings.shortcuts.cat.navigation",
+      "Búsqueda": "settings.shortcuts.cat.search",
+      "Archivo": "settings.shortcuts.cat.file",
+      "Editor": "settings.shortcuts.cat.editor",
+      "Paneles": "settings.shortcuts.cat.panels",
+      "General": "settings.shortcuts.cat.general"
+    };
+    const descKeys = {
+      "Cmd/Ctrl + P": "settings.shortcuts.desc.quickOpen",
+      "Cmd/Ctrl + K": "settings.shortcuts.desc.commandPalette",
+      "Cmd/Ctrl + Shift + F": "settings.shortcuts.desc.globalSearch",
+      "Cmd/Ctrl + S": "settings.shortcuts.desc.save",
+      "Cmd/Ctrl + \\": "settings.shortcuts.desc.split",
+      "Shift + Alt + F": "settings.shortcuts.desc.format",
+      "Cmd/Ctrl + W / Alt + W": "settings.shortcuts.desc.closeTab",
+      "Cmd/Ctrl + Alt + Z": "settings.shortcuts.desc.zen",
+      "Cmd/Ctrl + B": "settings.shortcuts.desc.explorer",
+      "Cmd/Ctrl + J": "settings.shortcuts.desc.assistant",
+      "Cmd/Ctrl + `": "settings.shortcuts.desc.console",
+      "Cmd/Ctrl + ,": "settings.shortcuts.desc.settings",
+      "Escape": "settings.shortcuts.desc.escape",
+      "Enter": "settings.shortcuts.desc.enter"
+    };
+
+    const localized = KEYBOARD_SHORTCUTS.map((item) => ({
+      combo: item.combo,
+      category: categoryKeys[item.category] ? t(categoryKeys[item.category]) : item.category,
+      desc: descKeys[item.combo] ? t(descKeys[item.combo]) : item.desc
+    }));
+
+    const filtered = localized.filter(
       (s) => s.combo.toLowerCase().includes(clean) || s.desc.toLowerCase().includes(clean) || s.category.toLowerCase().includes(clean)
     );
 
     if (filtered.length === 0) {
-      shortcutsListEl.innerHTML = '<div class="settings-empty-note">No se encontraron atajos de teclado coincidentes.</div>';
+      shortcutsListEl.innerHTML = `<div class="settings-empty-note">${escapeHtml(t("settings.shortcuts.empty"))}</div>`;
       return;
     }
 
@@ -1351,6 +1407,25 @@ export function initSettingsModal({
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
   }, listenOpts);
 
+  selectLanguage?.addEventListener("change", (e) => {
+    const chosen = (e?.target ? e.target.value : selectLanguage?.value) || "es";
+    setLanguage(chosen, { persist: true, apply: true });
+  }, listenOpts);
+
+  window?.addEventListener?.("studio:language-change", () => {
+    if (selectLanguage) {
+      selectLanguage.value = getLanguage();
+    }
+    if (themeGridEl) {
+      renderThemeSwatchGrid(normalizeThemeId(readStoredValue(THEME_STORAGE_KEY, "default") || "default"));
+    }
+    renderShortcutsList(shortcutsFilter?.value || "");
+    refreshTokensMeter();
+    refreshStorageInfo();
+    refreshAppVersionInfo();
+    syncPwaUpdateControls();
+  }, listenOpts);
+
   selectTheme?.addEventListener("change", (e) => {
     const chosen = (e?.target ? e.target.value : selectTheme?.value) || "default";
     applySelectedTheme(chosen);
@@ -1408,8 +1483,8 @@ export function initSettingsModal({
     }
     notice.textContent =
       mode === "session"
-        ? "Modo solo sesión activo: se limpió el respaldo persistente y las pestañas abiertas se sincronizaron."
-        : "Modo almacenamiento local activo: credenciales sincronizadas localmente entre pestañas (usá Exportar bóveda AES-GCM para respaldo cifrado).";
+        ? t("settings.keyStorage.noticeSession")
+        : t("settings.keyStorage.noticeLocal");
   }
 
   selectKeyStorage?.addEventListener("change", async (e) => {
@@ -1450,7 +1525,7 @@ export function initSettingsModal({
     if (pending && pwaUpdateStatusEl && (forceMessage || pwaUpdateStatusEl.hidden)) {
       pwaUpdateStatusEl.hidden = false;
       pwaUpdateStatusEl.className = "gh-status-msg is-ok";
-      pwaUpdateStatusEl.textContent = "Nueva versión lista: tocá «Aplicar actualización ahora» para actualizar sin perder cambios.";
+      pwaUpdateStatusEl.textContent = t("settings.pwa.ready");
     }
   }
 
@@ -1464,7 +1539,7 @@ export function initSettingsModal({
     if (pwaUpdateStatusEl) {
       pwaUpdateStatusEl.hidden = false;
       pwaUpdateStatusEl.className = "gh-status-msg is-ok";
-      pwaUpdateStatusEl.textContent = "Aplicando nueva versión y recargando…";
+      pwaUpdateStatusEl.textContent = t("settings.pwa.applying");
     }
     const applied = applyPendingPwaUpdate();
     if (!applied) {
@@ -1477,7 +1552,7 @@ export function initSettingsModal({
     if (pwaUpdateStatusEl) {
       pwaUpdateStatusEl.hidden = false;
       pwaUpdateStatusEl.className = "gh-status-msg";
-      pwaUpdateStatusEl.textContent = "Buscando actualizaciones…";
+      pwaUpdateStatusEl.textContent = t("settings.pwa.checking");
     }
     try {
       const res = await checkForPwaUpdate();
@@ -1519,7 +1594,7 @@ export function initSettingsModal({
 
   async function readSelectedFileText(file) {
     if (typeof file?.size === "number" && file.size > MAX_VAULT_FILE_BYTES) {
-      throw new Error("El archivo de bóveda supera el límite seguro de 1 MB.");
+      throw new Error(t("settings.vault.tooLarge"));
     }
     if (file && typeof file.text === "function") {
       return file.text();
@@ -1527,27 +1602,27 @@ export function initSettingsModal({
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(new Error("No se pudo leer el archivo seleccionado."));
+      reader.onerror = () => reject(new Error(t("settings.vault.readError")));
       reader.readAsText(file);
     });
   }
 
   btnExportVault?.addEventListener("click", async () => {
     if (!hasStoredCredentials()) {
-      setVaultStatus("No hay API keys ni token de GitHub guardados para exportar.", "error");
+      setVaultStatus(t("settings.vault.noCredentials"), "error");
       return;
     }
     const passphrase = vaultPassphraseInput?.value || "";
     if (btnExportVault) btnExportVault.disabled = true;
-    setVaultStatus("Cifrando credenciales con AES-GCM 256…", "neutral");
+    setVaultStatus(t("settings.vault.encrypting"), "neutral");
     try {
       const bundleJson = exportKeysBundle();
       const encryptedJson = await encryptKeysPayload(bundleJson, passphrase);
       triggerVaultDownload(encryptedJson);
       if (vaultPassphraseInput) vaultPassphraseInput.value = "";
-      setVaultStatus("Bóveda cifrada descargada correctamente (studio-ide-claves.vault.json).", "ok");
+      setVaultStatus(t("settings.vault.exported"), "ok");
     } catch (err) {
-      setVaultStatus(formatSafeErrorMessage(err, [passphrase], "No se pudo cifrar la bóveda."), "error");
+      setVaultStatus(formatSafeErrorMessage(err, [passphrase], t("settings.vault.exportError")), "error");
     } finally {
       if (btnExportVault) btnExportVault.disabled = false;
     }
@@ -1557,7 +1632,7 @@ export function initSettingsModal({
 
   async function importVaultText(rawText, passphrase) {
     if (typeof rawText === "string" && rawText.length > MAX_VAULT_FILE_BYTES) {
-      throw new Error("El archivo de bóveda supera el límite seguro de 1 MB.");
+      throw new Error(t("settings.vault.tooLarge"));
     }
     assertNotLockedOut(VAULT_LOCKOUT_SCOPE);
 
@@ -1577,7 +1652,7 @@ export function initSettingsModal({
           throw err;
         }
       }
-      throw new Error("Solo se admite importar archivos cifrados de bóveda Studio IDE (.vault.json).");
+      throw new Error(t("settings.vault.onlyVault"));
     });
     const count = importKeysBundle(payloadJson);
     syncCredentialsBackup();
@@ -1587,12 +1662,12 @@ export function initSettingsModal({
     }
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
     const legacyWarn = legacyNoAad
-      ? " Advertencia: bóveda legado sin AAD; re-exportala con una contraseña nueva para reforzarla."
+      ? t("settings.vault.legacyWarn")
       : "";
     setVaultStatus(
       count > 0
-        ? `Se restauraron ${count} credencial(es) desde la bóveda cifrada.${legacyWarn}`
-        : `Bóveda descifrada sin credenciales activas.${legacyWarn}`,
+        ? t("settings.vault.restored", { count, warn: legacyWarn })
+        : t("settings.vault.restoredEmpty", { warn: legacyWarn }),
       count > 0 ? "ok" : "neutral"
     );
   }
@@ -1601,13 +1676,13 @@ export function initSettingsModal({
     try {
       assertNotLockedOut(VAULT_LOCKOUT_SCOPE);
     } catch (lockErr) {
-      setVaultStatus(formatSafeErrorMessage(lockErr, [], "Demasiados intentos fallidos."), "error");
+      setVaultStatus(formatSafeErrorMessage(lockErr, [], t("settings.vault.lockoutError")), "error");
       return;
     }
     const passphrase = vaultPassphraseInput?.value || "";
     if (!passphrase || passphrase.length < LEGACY_MIN_PASSPHRASE_LENGTH) {
       setVaultStatus(
-        `Ingresá la contraseña maestra (mínimo ${LEGACY_MIN_PASSPHRASE_LENGTH} caracteres para bóvedas legado o ${MIN_PASSPHRASE_LENGTH} para nuevas) antes de elegir el archivo cifrado.`,
+        t("settings.vault.passphraseMin", { legacy: LEGACY_MIN_PASSPHRASE_LENGTH, modern: MIN_PASSPHRASE_LENGTH }),
         "error"
       );
       vaultPassphraseInput?.focus();
@@ -1624,12 +1699,12 @@ export function initSettingsModal({
     if (!file) return;
     const passphrase = vaultPassphraseInput?.value || "";
     if (btnImportVault) btnImportVault.disabled = true;
-    setVaultStatus("Descifrando bóveda de credenciales…", "neutral");
+    setVaultStatus(t("settings.vault.decrypting"), "neutral");
     try {
       const rawText = await readSelectedFileText(file);
       await importVaultText(rawText, passphrase);
     } catch (err) {
-      setVaultStatus(formatSafeErrorMessage(err, [passphrase], "No se pudo importar la bóveda."), "error");
+      setVaultStatus(formatSafeErrorMessage(err, [passphrase], t("settings.vault.importError")), "error");
     } finally {
       vaultFileInput.value = "";
       if (btnImportVault) btnImportVault.disabled = false;

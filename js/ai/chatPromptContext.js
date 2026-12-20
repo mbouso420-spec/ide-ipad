@@ -5,6 +5,7 @@
  */
 
 import { icon } from "../ui/icons.js";
+import { t } from "../i18n/i18n.js";
 import { escapeHtml } from "../utils/dom.js";
 import {
   AI_PROVIDERS,
@@ -283,8 +284,8 @@ export function createChatPromptContext({
     const countLabel = totalCount > 0 ? ` (${totalCount}/${MAX_AI_ATTACHMENTS})` : "";
     const barLabel =
       otherOpenFiles.length > 0 || extraMentioned.length > 0
-        ? `Adjuntar${countLabel}:`
-        : "Contexto:";
+        ? t("assistant.attach.label", { count: countLabel })
+        : t("assistant.attach.context");
     extraTabsBar.innerHTML = `<span class="chat-extra-label">${escapeHtml(barLabel)}</span>`;
 
     for (const file of otherOpenFiles) {
@@ -569,6 +570,13 @@ export function createChatPromptContext({
     listenOpts
   });
 
+  const handleLanguageChange = () => {
+    renderExtraTabChips();
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio:language-change", handleLanguageChange);
+  }
+
   return {
     getTotalAttachedCount,
     showAttachmentNotice,
@@ -589,6 +597,9 @@ export function createChatPromptContext({
       return mentionPopover.isOpen();
     },
     destroy() {
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("studio:language-change", handleLanguageChange);
+      }
       if (attachmentNoticeTimer) {
         window.clearTimeout(attachmentNoticeTimer);
         attachmentNoticeTimer = 0;

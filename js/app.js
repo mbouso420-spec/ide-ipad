@@ -1,4 +1,5 @@
 import { hydrateIcons } from "./ui/icons.js";
+import { initI18n, t } from "./i18n/i18n.js";
 import { initLayoutController } from "./ui/layout.js";
 import { initSymbolBar } from "./ui/symbolBar.js";
 import { initExplorerController } from "./ui/explorerController.js";
@@ -81,6 +82,7 @@ import { createAiApplyBridge } from "./workspace/aiApplyBridge.js";
 import { createProjectLifecycle } from "./workspace/projectLifecycle.js";
 
 async function initApp() {
+  initI18n();
   hydrateIcons(document);
   registerPwaServiceWorker();
   void requestPersistentStorage();
@@ -194,7 +196,7 @@ async function initApp() {
       if (updated) {
         binaryPreview.render(updated);
       }
-      explorer.setAutosaveStatus("Imagen guardada en el proyecto");
+      explorer.setAutosaveStatus(t("explorer.status.imageSaved"));
       await github.refreshTopbarBadge();
     }
   });
@@ -322,7 +324,7 @@ async function initApp() {
     if (!activeProject || !file) return null;
     const sourceProjectId = activeProject.id;
     if (typeof file.size === "number" && file.size > MAX_IMPORT_FILE_BYTES) {
-      explorer?.setAutosaveStatus?.("La imagen supera el límite seguro de 5 MB");
+      explorer?.setAutosaveStatus?.(t("explorer.status.imageTooLarge"));
       return null;
     }
 
@@ -350,7 +352,7 @@ async function initApp() {
       safeBase = `${safeBase}.${fallbackExt}`;
     }
     if (!isImageFile(safeBase)) {
-      explorer?.setAutosaveStatus?.("Formato de imagen no soportado");
+      explorer?.setAutosaveStatus?.(t("explorer.status.imageUnsupported"));
       return null;
     }
 
@@ -364,13 +366,13 @@ async function initApp() {
         return null;
       }
     } catch {
-      explorer?.setAutosaveStatus?.("No se pudo leer la imagen");
+      explorer?.setAutosaveStatus?.(t("explorer.status.imageReadError"));
       return null;
     }
 
     const decoded = decodeImportedFile(bytes, safeBase, { allowBinaryAssets: true });
     if (!decoded.ok) {
-      explorer?.setAutosaveStatus?.(`Imagen rechazada: ${decoded.reason}`);
+      explorer?.setAutosaveStatus?.(t("explorer.status.imageRejected", { reason: decoded.reason }));
       return null;
     }
 
@@ -381,7 +383,7 @@ async function initApp() {
     if (ext === "svg") {
       const safeSvg = sanitizeSvgMarkup(decoded.text || "");
       if (!safeSvg) {
-        explorer?.setAutosaveStatus?.("SVG inválido o rechazado por seguridad");
+        explorer?.setAutosaveStatus?.(t("explorer.status.svgInvalid"));
         return null;
       }
       content = safeSvg;
@@ -404,7 +406,7 @@ async function initApp() {
     try {
       targetPath = validateUserPath(candidate);
     } catch (err) {
-      explorer?.setAutosaveStatus?.(err instanceof Error ? err.message : "Ruta de imagen inválida");
+      explorer?.setAutosaveStatus?.(err instanceof Error ? err.message : t("explorer.status.imageInvalidPath"));
       return null;
     }
 
@@ -422,7 +424,7 @@ async function initApp() {
     await projectLifecycle.reloadProjectEntries();
     if (activeProject?.id !== sourceProjectId) return null;
 
-    explorer?.setAutosaveStatus?.(`Imagen guardada en ${targetPath}`);
+    explorer?.setAutosaveStatus?.(t("explorer.status.imageSavedAt", { path: targetPath }));
     void github?.refreshTopbarBadge?.();
     return targetPath;
   }
@@ -772,8 +774,8 @@ async function initApp() {
       void github?.refreshTopbarBadge?.();
       explorer?.setAutosaveStatus?.(
         mode === "session"
-          ? "Claves solo en esta sesión"
-          : "Claves persistentes en este dispositivo"
+          ? t("explorer.status.keysSession")
+          : t("explorer.status.keysLocal")
       );
     },
     onSelectProvider(providerId) {
@@ -1012,7 +1014,7 @@ async function initApp() {
         } else {
           projectLifecycle.renderWorkspaceView();
         }
-        explorer.setAutosaveStatus(`Restaurado "${fresh.path}" desde historial`);
+        explorer.setAutosaveStatus(t("explorer.status.restoredFromHistory", { path: fresh.path }));
       } else {
         projectLifecycle.renderWorkspaceView();
       }
@@ -1035,7 +1037,7 @@ async function initApp() {
     void (async () => {
       const ok = await autosaveManager.flushPendingSaves();
       if (ok) {
-        explorer.setAutosaveStatus("Guardado en IndexedDB");
+        explorer.setAutosaveStatus(t("explorer.status.savedIndexedDb"));
       }
     })();
   };
@@ -1082,8 +1084,8 @@ async function initApp() {
       void github.refreshTopbarBadge();
       explorer?.setAutosaveStatus(
         mode === "session"
-          ? "Claves solo en esta sesión (sincronizado)"
-          : "Claves persistentes en este dispositivo"
+          ? t("explorer.status.keysSessionSynced")
+          : t("explorer.status.keysLocal")
       );
     }
   });
@@ -1228,8 +1230,8 @@ async function initApp() {
   if (restoredFromBackup > 0) {
     explorer.setAutosaveStatus(
       restoredFromBackup === 1
-        ? "Se recuperó 1 archivo con cambios sin guardar"
-        : `Se recuperaron ${restoredFromBackup} archivos con cambios sin guardar`
+        ? t("explorer.status.recoveredOne")
+        : t("explorer.status.recoveredMany", { count: restoredFromBackup })
     );
   }
   void github.syncExplorerReposInBackground();

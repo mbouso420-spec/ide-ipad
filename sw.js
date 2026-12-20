@@ -1,4 +1,4 @@
-const SHELL_CACHE = "studio-ide-shell-v57";
+const SHELL_CACHE = "studio-ide-shell-v58";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
@@ -65,6 +65,13 @@ const APP_SHELL_URLS = [
   "./js/github/githubService.js",
   "./js/github/service/githubGistService.js",
   "./js/github/service/githubSecurityAndAuth.js",
+  "./js/i18n/i18n.js",
+  "./js/i18n/locales/de.js",
+  "./js/i18n/locales/en.js",
+  "./js/i18n/locales/es.js",
+  "./js/i18n/locales/fr.js",
+  "./js/i18n/locales/it.js",
+  "./js/i18n/locales/pt.js",
   "./js/net/networkErrors.js",
   "./js/preview/bundler/liveBindingsRewriter.js",
   "./js/preview/bundler/moduleAstScanner.js",

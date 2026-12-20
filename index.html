@@ -114,6 +114,8 @@
           rel="noopener noreferrer"
           aria-label="Abrir repositorio de Studio IDE en GitHub"
           title="Ver repositorio de Studio IDE en GitHub"
+          data-i18n-aria-label="topbar.githubRepo.aria"
+          data-i18n-title="topbar.githubRepo.title"
         >
           <span data-icon="github"></span>
         </a>
@@ -127,9 +129,10 @@
           aria-expanded="true"
           aria-controls="panel-assistant"
           title="Alternar asistente IA (Cmd/Ctrl + J)"
+          data-i18n-title="topbar.assistant.title"
         >
           <span data-icon="panelRight"></span>
-          <span class="topbar-label-collapsible">Asistente</span>
+          <span class="topbar-label-collapsible" data-i18n="topbar.assistant">Asistente</span>
         </button>
 
         <button
@@ -137,15 +140,16 @@
           id="btn-live-preview"
           class="btn btn-primary"
           title="Ejecutar vista previa web en vivo con consola JS integrada"
+          data-i18n-title="topbar.preview.title"
         >
           <span data-icon="play"></span>
-          <span class="topbar-label-collapsible">Vista previa</span>
+          <span class="topbar-label-collapsible" data-i18n="topbar.preview">Vista previa</span>
         </button>
       </div>
     </header>
 
     <div class="ide-workspace">
-      <nav id="ide-activity-rail" class="ide-rail" aria-label="Navegación principal">
+      <nav id="ide-activity-rail" class="ide-rail" aria-label="Navegación principal" data-i18n-aria-label="rail.nav.aria">
         <div class="ide-rail-group">
           <button
             type="button"
@@ -155,6 +159,8 @@
             aria-controls="panel-explorer"
             aria-label="Archivos (Cmd/Ctrl + B)"
             title="Archivos — Alternar explorador (Cmd/Ctrl + B)"
+            data-i18n-aria-label="rail.files.aria"
+            data-i18n-title="rail.files.title"
           >
             <span data-icon="folderOpen"></span>
           </button>
@@ -165,6 +171,8 @@
             class="ide-rail-btn"
             aria-label="Buscar texto en todo el proyecto (Cmd/Ctrl + Shift + F)"
             title="Buscar en archivos (Cmd/Ctrl + Shift + F)"
+            data-i18n-aria-label="rail.search.aria"
+            data-i18n-title="rail.search.title"
           >
             <span data-icon="search"></span>
           </button>
@@ -175,9 +183,11 @@
             class="ide-rail-btn gh-topbar-btn"
             aria-label="Sincronizar repositorios de GitHub y publicar commits"
             title="Sincronizar repositorios de GitHub y publicar commits"
+            data-i18n-aria-label="rail.github.aria"
+            data-i18n-title="rail.github.title"
           >
             <span data-icon="gitBranch"></span>
-            <span id="topbar-repo-label" class="visually-hidden">Repositorio</span>
+            <span id="topbar-repo-label" class="visually-hidden" data-i18n="rail.repo.label">Repositorio</span>
           </button>
         </div>
 
@@ -189,6 +199,8 @@
             aria-label="Configuración y atajos de teclado (Cmd/Ctrl + ,)"
             aria-haspopup="dialog"
             title="Configuración y atajos de teclado (Cmd/Ctrl + ,)"
+            data-i18n-aria-label="rail.settings.aria"
+            data-i18n-title="rail.settings.title"
           >
             <span data-icon="settings"></span>
           </button>
@@ -198,22 +210,22 @@
       <div id="drawer-backdrop" class="ide-drawer-backdrop" aria-hidden="true"></div>
 
       <!-- Isla Izquierda: Explorador jerárquico en IndexedDB + Importar/Exportar -->
-      <aside id="panel-explorer" class="ide-panel ide-panel-left surface-glass-panel" aria-label="Explorador de archivos">
+      <aside id="panel-explorer" class="ide-panel ide-panel-left surface-glass-panel" aria-label="Explorador de archivos" data-i18n-aria-label="explorer.panel.aria">
         <div class="panel-header">
           <div class="panel-title-group">
-            <h2 class="panel-title">Explorador</h2>
+            <h2 class="panel-title" data-i18n="explorer.title">Explorador</h2>
           </div>
           <div class="panel-actions">
-            <button type="button" id="btn-new-file" class="btn btn-ghost btn-sm btn-icon" aria-label="Nuevo archivo" title="Nuevo archivo">
+            <button type="button" id="btn-new-file" class="btn btn-ghost btn-sm btn-icon" aria-label="Nuevo archivo" title="Nuevo archivo" data-i18n-aria-label="explorer.newFile.aria" data-i18n-title="explorer.newFile.title">
               <span data-icon="plus"></span>
             </button>
-            <button type="button" id="btn-new-folder" class="btn btn-ghost btn-sm btn-icon" aria-label="Nueva carpeta" title="Nueva carpeta">
+            <button type="button" id="btn-new-folder" class="btn btn-ghost btn-sm btn-icon" aria-label="Nueva carpeta" title="Nueva carpeta" data-i18n-aria-label="explorer.newFolder.aria" data-i18n-title="explorer.newFolder.title">
               <span data-icon="folderPlus"></span>
             </button>
-            <button type="button" id="btn-quick-open" class="btn btn-ghost btn-sm btn-icon" aria-label="Buscar archivo en el proyecto" title="Abrir archivo rápido (Cmd/Ctrl + P)">
+            <button type="button" id="btn-quick-open" class="btn btn-ghost btn-sm btn-icon" aria-label="Buscar archivo en el proyecto" title="Abrir archivo rápido (Cmd/Ctrl + P)" data-i18n-aria-label="explorer.quickOpen.aria" data-i18n-title="explorer.quickOpen.title">
               <span data-icon="search"></span>
             </button>
-            <button type="button" id="btn-close-left" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar explorador" title="Ocultar explorador">
+            <button type="button" id="btn-close-left" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar explorador" title="Ocultar explorador" data-i18n-aria-label="explorer.close.aria" data-i18n-title="explorer.close.title">
               <span data-icon="x"></span>
             </button>
           </div>
@@ -221,9 +233,9 @@
 
         <div class="explorer-project-bar">
           <div class="explorer-project-row">
-            <label for="explorer-project-select" class="visually-hidden">Proyecto activo</label>
+            <label for="explorer-project-select" class="visually-hidden" data-i18n="explorer.activeProject.label">Proyecto activo</label>
             <select id="explorer-project-select" class="explorer-project-select"></select>
-            <button type="button" id="btn-new-project" class="btn btn-ghost btn-sm btn-icon" aria-label="Nuevo proyecto local" title="Nuevo proyecto local">
+            <button type="button" id="btn-new-project" class="btn btn-ghost btn-sm btn-icon" aria-label="Nuevo proyecto local" title="Nuevo proyecto local" data-i18n-aria-label="explorer.newProject.aria" data-i18n-title="explorer.newProject.title">
               <span data-icon="layers"></span>
             </button>
             <div class="ide-popover-anchor">
@@ -236,21 +248,23 @@
                 aria-expanded="false"
                 aria-controls="explorer-more-menu"
                 title="Más acciones del proyecto (importar, exportar, respaldo)"
+                data-i18n-aria-label="explorer.more.aria"
+                data-i18n-title="explorer.more.title"
               >
                 <span data-icon="moreHorizontal"></span>
               </button>
-              <div id="explorer-more-menu" class="ide-overflow-menu" role="menu" aria-label="Acciones del proyecto" hidden>
-                <button type="button" id="btn-import-files" class="ide-overflow-item" role="menuitem" aria-label="Importar archivos desde el iPad" title="Importar archivos">
+              <div id="explorer-more-menu" class="ide-overflow-menu" role="menu" aria-label="Acciones del proyecto" data-i18n-aria-label="explorer.moreMenu.aria" hidden>
+                <button type="button" id="btn-import-files" class="ide-overflow-item" role="menuitem" aria-label="Importar archivos desde el iPad" title="Importar archivos" data-i18n-aria-label="explorer.importFiles.aria" data-i18n-title="explorer.importFiles.title">
                   <span data-icon="upload"></span>
-                  <span>Importar archivos</span>
+                  <span data-i18n="explorer.importFiles">Importar archivos</span>
                 </button>
-                <button type="button" id="btn-export-file" class="ide-overflow-item" role="menuitem" aria-label="Descargar archivo activo" title="Descargar archivo activo">
+                <button type="button" id="btn-export-file" class="ide-overflow-item" role="menuitem" aria-label="Descargar archivo activo" title="Descargar archivo activo" data-i18n-aria-label="explorer.exportFile.aria" data-i18n-title="explorer.exportFile.title">
                   <span data-icon="download"></span>
-                  <span>Descargar archivo</span>
+                  <span data-i18n="explorer.exportFile">Descargar archivo</span>
                 </button>
-                <button type="button" id="btn-export-zip" class="ide-overflow-item" role="menuitem" aria-label="Descargar proyecto completo como archivo ZIP" title="Descargar proyecto (.zip)">
+                <button type="button" id="btn-export-zip" class="ide-overflow-item" role="menuitem" aria-label="Descargar proyecto completo como archivo ZIP" title="Descargar proyecto (.zip)" data-i18n-aria-label="explorer.exportZip.aria" data-i18n-title="explorer.exportZip.title">
                   <span data-icon="layers"></span>
-                  <span>Exportar ZIP</span>
+                  <span data-i18n="explorer.exportZip">Exportar ZIP</span>
                 </button>
                 <hr class="ide-overflow-sep">
                 <button
@@ -260,9 +274,11 @@
                   role="menuitem"
                   aria-label="Respaldar proyecto en Gist Privado de GitHub"
                   title="Respaldar en Gist Privado de GitHub"
+                  data-i18n-aria-label="explorer.cloudBackup.aria"
+                  data-i18n-title="explorer.cloudBackup.title"
                 >
                   <span data-icon="cloudUpload"></span>
-                  <span>Respaldar en Gist</span>
+                  <span data-i18n="explorer.cloudBackup">Respaldar en Gist</span>
                 </button>
                 <button
                   type="button"
@@ -271,15 +287,17 @@
                   role="menuitem"
                   aria-label="Guardar copia completa del repositorio para usar sin internet"
                   title="Guardar copia offline en el iPad"
+                  data-i18n-aria-label="explorer.offlineRepo.aria"
+                  data-i18n-title="explorer.offlineRepo.title"
                   hidden
                 >
                   <span data-icon="cloudDownload"></span>
-                  <span class="explorer-menu-label">Guardar copia offline</span>
+                  <span class="explorer-menu-label" data-i18n="explorer.offlineRepo">Guardar copia offline</span>
                 </button>
                 <hr class="ide-overflow-sep">
-                <button type="button" id="btn-delete-project" class="ide-overflow-item is-danger" role="menuitem" aria-label="Eliminar proyecto actual" title="Eliminar proyecto actual">
+                <button type="button" id="btn-delete-project" class="ide-overflow-item is-danger" role="menuitem" aria-label="Eliminar proyecto actual" title="Eliminar proyecto actual" data-i18n-aria-label="explorer.deleteProject.aria" data-i18n-title="explorer.deleteProject.title">
                   <span data-icon="trash"></span>
-                  <span>Eliminar proyecto</span>
+                  <span data-i18n="explorer.deleteProject">Eliminar proyecto</span>
                 </button>
               </div>
             </div>
@@ -288,8 +306,8 @@
           <input type="file" id="explorer-import-input" multiple hidden>
 
           <div id="explorer-token-warning" class="explorer-token-warning" role="status" hidden>
-            <span id="explorer-token-warning-text">Tu token de GitHub venció o fue revocado.</span>
-            <button type="button" id="btn-token-reconnect" class="btn btn-ghost btn-sm">Reconectar</button>
+            <span id="explorer-token-warning-text" data-i18n="explorer.tokenWarning">Tu token de GitHub venció o fue revocado.</span>
+            <button type="button" id="btn-token-reconnect" class="btn btn-ghost btn-sm" data-i18n="explorer.tokenReconnect">Reconectar</button>
           </div>
 
           <div id="explorer-inline-slot" hidden></div>
@@ -299,9 +317,9 @@
           <ul id="file-tree" class="file-tree"></ul>
         </div>
 
-        <footer class="explorer-footer" aria-label="Estado del espacio de trabajo">
-          <span id="explorer-autosave-status" class="explorer-autosave-note">Autoguardado</span>
-          <span id="explorer-storage-status" class="explorer-storage-note code-font" title="Almacenamiento del navegador" hidden></span>
+        <footer class="explorer-footer" aria-label="Estado del espacio de trabajo" data-i18n-aria-label="explorer.footer.aria">
+          <span id="explorer-autosave-status" class="explorer-autosave-note" data-i18n="explorer.autosave">Autoguardado</span>
+          <span id="explorer-storage-status" class="explorer-storage-note code-font" title="Almacenamiento del navegador" data-i18n-title="explorer.storage.title" hidden></span>
         </footer>
       </aside>
 
@@ -311,25 +329,26 @@
         role="separator"
         aria-orientation="vertical"
         aria-label="Redimensionar explorador"
+        data-i18n-aria-label="explorer.resizer.aria"
         tabindex="0"
       ></div>
 
       <!-- Isla Central: Motor CodeMirror 6, pestañas cerrables, herramientas táctiles y barra de símbolos -->
-      <main class="ide-panel ide-panel-center surface-editor-solid" aria-label="Editor de código">
+      <main class="ide-panel ide-panel-center surface-editor-solid" aria-label="Editor de código" data-i18n-aria-label="editor.panel.aria">
         <div class="editor-header-bar">
-          <div id="editor-tabs" class="editor-tabs-scroll" role="tablist" aria-label="Archivos abiertos"></div>
+          <div id="editor-tabs" class="editor-tabs-scroll" role="tablist" aria-label="Archivos abiertos" data-i18n-aria-label="editor.tabs.aria"></div>
 
-          <div class="editor-toolbar-actions" role="toolbar" aria-label="Herramientas táctiles del editor">
-            <button type="button" id="btn-editor-undo" class="btn btn-ghost btn-sm btn-icon" aria-label="Deshacer" title="Deshacer">
+          <div class="editor-toolbar-actions" role="toolbar" aria-label="Herramientas táctiles del editor" data-i18n-aria-label="editor.toolbar.aria">
+            <button type="button" id="btn-editor-undo" class="btn btn-ghost btn-sm btn-icon" aria-label="Deshacer" title="Deshacer" data-i18n-aria-label="editor.undo.aria" data-i18n-title="editor.undo.title">
               <span data-icon="undo"></span>
             </button>
-            <button type="button" id="btn-editor-redo" class="btn btn-ghost btn-sm btn-icon" aria-label="Rehacer" title="Rehacer">
+            <button type="button" id="btn-editor-redo" class="btn btn-ghost btn-sm btn-icon" aria-label="Rehacer" title="Rehacer" data-i18n-aria-label="editor.redo.aria" data-i18n-title="editor.redo.title">
               <span data-icon="redo"></span>
             </button>
-            <button type="button" id="btn-editor-search" class="btn btn-ghost btn-sm btn-icon" aria-label="Buscar en archivo" title="Buscar y reemplazar (Cmd/Ctrl + F)">
+            <button type="button" id="btn-editor-search" class="btn btn-ghost btn-sm btn-icon" aria-label="Buscar en archivo" title="Buscar y reemplazar (Cmd/Ctrl + F)" data-i18n-aria-label="editor.search.aria" data-i18n-title="editor.search.title">
               <span data-icon="search"></span>
             </button>
-            <button type="button" id="btn-editor-format" class="btn btn-ghost btn-sm btn-icon" aria-label="Formatear código" title="Formatear documento (Shift + Alt + F)">
+            <button type="button" id="btn-editor-format" class="btn btn-ghost btn-sm btn-icon" aria-label="Formatear código" title="Formatear documento (Shift + Alt + F)" data-i18n-aria-label="editor.format.aria" data-i18n-title="editor.format.title">
               <span data-icon="alignLeft"></span>
             </button>
             <button
@@ -339,6 +358,8 @@
               aria-pressed="false"
               aria-label="Dividir editor en dos paneles (Split View)"
               title="Dividir editor en dos paneles (Cmd/Ctrl + \)"
+              data-i18n-aria-label="editor.split.aria"
+              data-i18n-title="editor.split.title"
             >
               <span data-icon="columns"></span>
             </button>
@@ -352,10 +373,12 @@
                 aria-expanded="false"
                 aria-controls="editor-more-menu"
                 title="Más opciones del editor (ajuste, minimapa, fuente, consola)"
+                data-i18n-aria-label="editor.more.aria"
+                data-i18n-title="editor.more.title"
               >
                 <span data-icon="moreHorizontal"></span>
               </button>
-              <div id="editor-more-menu" class="ide-overflow-menu editor-more-menu" role="menu" aria-label="Opciones del editor" hidden>
+              <div id="editor-more-menu" class="ide-overflow-menu editor-more-menu" role="menu" aria-label="Opciones del editor" data-i18n-aria-label="editor.moreMenu.aria" hidden>
                 <button
                   type="button"
                   id="btn-editor-wrap"
@@ -364,9 +387,11 @@
                   aria-pressed="true"
                   aria-label="Alternar ajuste de línea"
                   title="Ajuste automático de línea (Word Wrap)"
+                  data-i18n-aria-label="editor.wrap.aria"
+                  data-i18n-title="editor.wrap.title"
                 >
                   <span data-icon="wrapText"></span>
-                  <span>Ajuste de línea</span>
+                  <span data-i18n="editor.wrap">Ajuste de línea</span>
                   <span class="ide-overflow-state" aria-hidden="true"></span>
                 </button>
                 <button
@@ -377,9 +402,11 @@
                   aria-pressed="true"
                   aria-label="Alternar minimapa"
                   title="Alternar vista previa en minimapa"
+                  data-i18n-aria-label="editor.minimap.aria"
+                  data-i18n-title="editor.minimap.title"
                 >
                   <span data-icon="layout"></span>
-                  <span>Minimapa</span>
+                  <span data-i18n="editor.minimap">Minimapa</span>
                   <span class="ide-overflow-state" aria-hidden="true"></span>
                 </button>
                 <button
@@ -390,20 +417,22 @@
                   aria-pressed="false"
                   aria-label="Alternar teclado táctil en pantalla y barra de símbolos"
                   title="Modo Teclado Físico activo: sin barra flotante de teclado virtual en iPad (tocá para abrir teclado en pantalla)"
+                  data-i18n-aria-label="editor.symbolBar.aria"
+                  data-i18n-title="editor.symbolBar.title"
                 >
                   <span data-icon="keyboard"></span>
-                  <span>Barra de símbolos</span>
+                  <span data-i18n="editor.symbolBar">Barra de símbolos</span>
                   <span class="ide-overflow-state" aria-hidden="true"></span>
                 </button>
                 <hr class="ide-overflow-sep">
-                <div class="ide-overflow-zoom-row" role="group" aria-label="Tamaño de fuente del editor">
-                  <span class="ide-overflow-zoom-label">Fuente</span>
+                <div class="ide-overflow-zoom-row" role="group" aria-label="Tamaño de fuente del editor" data-i18n-aria-label="editor.fontSize.aria">
+                  <span class="ide-overflow-zoom-label" data-i18n="editor.fontSize.label">Fuente</span>
                   <div class="ide-overflow-zoom-controls">
-                    <button type="button" id="btn-font-down" class="btn btn-ghost btn-sm btn-icon" aria-label="Reducir tamaño de fuente" title="Reducir fuente">
+                    <button type="button" id="btn-font-down" class="btn btn-ghost btn-sm btn-icon" aria-label="Reducir tamaño de fuente" title="Reducir fuente" data-i18n-aria-label="editor.fontDown.aria" data-i18n-title="editor.fontDown.title">
                       <span data-icon="minus"></span>
                     </button>
                     <span id="editor-zoom-readout" class="editor-zoom-readout">14px</span>
-                    <button type="button" id="btn-font-up" class="btn btn-ghost btn-sm btn-icon" aria-label="Aumentar tamaño de fuente" title="Aumentar fuente">
+                    <button type="button" id="btn-font-up" class="btn btn-ghost btn-sm btn-icon" aria-label="Aumentar tamaño de fuente" title="Aumentar fuente" data-i18n-aria-label="editor.fontUp.aria" data-i18n-title="editor.fontUp.title">
                       <span data-icon="plus"></span>
                     </button>
                   </div>
@@ -416,9 +445,11 @@
                   role="menuitem"
                   aria-label="Alternar consola y problemas (Cmd/Ctrl + `)"
                   title="Consola y problemas (Cmd/Ctrl + `)"
+                  data-i18n-aria-label="editor.drawerToggle.aria"
+                  data-i18n-title="editor.drawerToggle.title"
                 >
                   <span data-icon="terminal"></span>
-                  <span>Consola y problemas</span>
+                  <span data-i18n="editor.drawerToggle">Consola y problemas</span>
                   <kbd class="ide-overflow-kbd code-font">Ctrl+`</kbd>
                 </button>
               </div>
@@ -428,56 +459,57 @@
 
         <div class="editor-stage" id="editor-stage">
           <div id="editor-mount" class="editor-mount"></div>
-          <div id="editor-split-divider" class="editor-split-divider" hidden role="separator" aria-orientation="vertical" tabindex="0" aria-label="Divisor de paneles del editor" title="Arrastrar para redimensionar paneles"></div>
+          <div id="editor-split-divider" class="editor-split-divider" hidden role="separator" aria-orientation="vertical" tabindex="0" aria-label="Divisor de paneles del editor" title="Arrastrar para redimensionar paneles" data-i18n-aria-label="editor.splitDivider.aria" data-i18n-title="editor.splitDivider.title"></div>
           <div id="editor-mount-split" class="editor-mount editor-mount-split" hidden>
             <div class="editor-split-header" id="editor-split-header">
               <span class="editor-split-title" id="editor-split-title">
                 <span data-icon="fileCode"></span>
-                <span id="editor-split-title-text">Sin archivo</span>
+                <span id="editor-split-title-text" data-i18n="editor.splitNoFile">Sin archivo</span>
               </span>
               <div class="editor-split-actions">
-                <select id="editor-split-file-select" class="editor-split-select" aria-label="Cambiar archivo del panel dividido"></select>
-                <button type="button" id="btn-close-split" class="btn btn-ghost btn-sm btn-icon" title="Cerrar panel dividido" aria-label="Cerrar panel dividido">
+                <select id="editor-split-file-select" class="editor-split-select" aria-label="Cambiar archivo del panel dividido" data-i18n-aria-label="editor.splitSelect.aria"></select>
+                <button type="button" id="btn-close-split" class="btn btn-ghost btn-sm btn-icon" title="Cerrar panel dividido" aria-label="Cerrar panel dividido" data-i18n-title="editor.splitClose.title" data-i18n-aria-label="editor.splitClose.aria">
                   <span data-icon="x"></span>
                 </button>
               </div>
             </div>
             <div id="editor-split-body" class="editor-split-body"></div>
           </div>
-          <div id="editor-error-ruler" class="editor-error-ruler" hidden aria-label="Indicadores de error en el código"></div>
+          <div id="editor-error-ruler" class="editor-error-ruler" hidden aria-label="Indicadores de error en el código" data-i18n-aria-label="editor.errorRuler.aria"></div>
 
           <div id="editor-empty-state" class="editor-empty-state" hidden>
             <div class="editor-empty-mark">
               <span data-icon="code"></span>
             </div>
-            <h2 class="editor-empty-title">Ningún archivo abierto</h2>
-            <p class="editor-empty-desc">Elegí un archivo del explorador, creá uno nuevo con el botón más o abrí rápidamente uno de tu proyecto activo.</p>
+            <h2 class="editor-empty-title" data-i18n="editor.empty.title">Ningún archivo abierto</h2>
+            <p class="editor-empty-desc" data-i18n="editor.empty.desc">Elegí un archivo del explorador, creá uno nuevo con el botón más o abrí rápidamente uno de tu proyecto activo.</p>
             <div id="editor-empty-quicklist" class="editor-empty-quicklist"></div>
           </div>
           <div id="editor-binary-preview" class="editor-binary-preview" hidden></div>
         </div>
 
-        <div id="editor-autocomplete-bar" class="editor-autocomplete-bar" role="region" aria-label="Sugerencias de autocompletado" hidden>
-          <span class="editor-autocomplete-hint">Sugerencias</span>
+        <div id="editor-autocomplete-bar" class="editor-autocomplete-bar" role="region" aria-label="Sugerencias de autocompletado" data-i18n-aria-label="editor.autocomplete.aria" hidden>
+          <span class="editor-autocomplete-hint" data-i18n="editor.autocomplete.hint">Sugerencias</span>
           <div id="editor-autocomplete-track" class="editor-autocomplete-track"></div>
         </div>
 
-        <div id="symbol-bar" class="symbol-bar" role="toolbar" aria-label="Símbolos rápidos de programación">
+        <div id="symbol-bar" class="symbol-bar" role="toolbar" aria-label="Símbolos rápidos de programación" data-i18n-aria-label="editor.symbols.aria">
           <span id="symbol-lang-pill" class="symbol-lang-pill">C / C++</span>
           <div id="symbol-keys-track" class="symbol-keys-track"></div>
         </div>
 
-        <section id="editor-bottom-drawer" class="editor-bottom-drawer" hidden aria-label="Consola y problemas">
+        <section id="editor-bottom-drawer" class="editor-bottom-drawer" hidden aria-label="Consola y problemas" data-i18n-aria-label="drawer.aria">
           <div
             id="resizer-bottom-drawer"
             class="drawer-resizer"
             role="separator"
             aria-orientation="horizontal"
             aria-label="Redimensionar panel inferior"
+            data-i18n-aria-label="drawer.resizer.aria"
             tabindex="0"
           ></div>
           <div class="drawer-header">
-            <div class="drawer-tabs" role="tablist" aria-label="Vistas del panel inferior">
+            <div class="drawer-tabs" role="tablist" aria-label="Vistas del panel inferior" data-i18n-aria-label="drawer.tabs.aria">
               <button
                 type="button"
                 id="drawer-tab-console"
@@ -488,7 +520,7 @@
                 tabindex="0"
               >
                 <span data-icon="terminal"></span>
-                <span>Consola</span>
+                <span data-i18n="drawer.tab.console">Consola</span>
                 <span id="drawer-console-badge" class="drawer-badge code-font" hidden>0</span>
               </button>
               <button
@@ -501,35 +533,35 @@
                 tabindex="-1"
               >
                 <span data-icon="alertCircle"></span>
-                <span>Problemas</span>
+                <span data-i18n="drawer.tab.problems">Problemas</span>
                 <span id="drawer-problems-count" class="drawer-badge code-font" hidden>0</span>
               </button>
             </div>
             <div class="drawer-actions">
-              <button type="button" id="btn-drawer-run" class="btn btn-ghost btn-sm" aria-label="Ejecutar archivo activo" title="Ejecutar archivo activo">
+              <button type="button" id="btn-drawer-run" class="btn btn-ghost btn-sm" aria-label="Ejecutar archivo activo" title="Ejecutar archivo activo" data-i18n-aria-label="drawer.run.aria" data-i18n-title="drawer.run.title">
                 <span data-icon="play"></span>
-                <span class="drawer-action-label">Ejecutar</span>
+                <span class="drawer-action-label" data-i18n="drawer.run">Ejecutar</span>
               </button>
-              <button type="button" id="btn-drawer-clear" class="btn btn-ghost btn-sm" aria-label="Limpiar salida de consola" title="Limpiar consola">
-                <span>Limpiar</span>
+              <button type="button" id="btn-drawer-clear" class="btn btn-ghost btn-sm" aria-label="Limpiar salida de consola" title="Limpiar consola" data-i18n-aria-label="drawer.clear.aria" data-i18n-title="drawer.clear.title">
+                <span data-i18n="drawer.clear">Limpiar</span>
               </button>
-              <button type="button" id="btn-drawer-close" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar panel inferior" title="Cerrar panel inferior (Cmd/Ctrl + `)">
+              <button type="button" id="btn-drawer-close" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar panel inferior" title="Cerrar panel inferior (Cmd/Ctrl + `)" data-i18n-aria-label="drawer.close.aria" data-i18n-title="drawer.close.title">
                 <span data-icon="x"></span>
               </button>
             </div>
           </div>
           <div class="drawer-body">
             <div id="drawer-pane-console" class="drawer-pane" role="tabpanel" aria-labelledby="drawer-tab-console">
-              <div id="drawer-console-meta" class="drawer-console-meta code-font">Listo para ejecutar</div>
+              <div id="drawer-console-meta" class="drawer-console-meta code-font" data-i18n="drawer.console.ready">Listo para ejecutar</div>
               <div id="drawer-console-list" class="drawer-console-list code-font" role="log" aria-live="polite"></div>
             </div>
             <div id="drawer-pane-problems" class="drawer-pane" role="tabpanel" aria-labelledby="drawer-tab-problems" hidden>
-              <section id="diagnostics-panel" class="diagnostics-panel" hidden role="region" aria-label="Diagnósticos del editor"></section>
+              <section id="diagnostics-panel" class="diagnostics-panel" hidden role="region" aria-label="Diagnósticos del editor" data-i18n-aria-label="drawer.diagnostics.aria"></section>
             </div>
           </div>
         </section>
 
-        <footer id="editor-status-bar" class="editor-status-bar" aria-label="Estado del editor y conexión">
+        <footer id="editor-status-bar" class="editor-status-bar" aria-label="Estado del editor y conexión" data-i18n-aria-label="status.bar.aria">
           <div class="status-bar-group">
             <span id="status-file-path" class="status-bar-path code-font">src/main.cpp</span>
             <span id="status-file-lang" class="status-bar-tag">C++</span>
@@ -540,16 +572,17 @@
               aria-expanded="false"
               aria-controls="editor-bottom-drawer"
               title="Consola y problemas (Cmd/Ctrl + `)"
+              data-i18n-title="status.console.title"
             >
               <span data-icon="terminal"></span>
-              <span>Consola</span>
+              <span data-i18n="status.console">Consola</span>
               <span id="status-console-badge" class="status-console-badge code-font" hidden>0</span>
             </button>
-            <button id="status-diagnostics-btn" class="status-diagnostics-btn" type="button" hidden aria-expanded="false" aria-controls="diagnostics-panel" title="Diagnósticos del archivo activo"><span id="status-diagnostics-label">0</span></button>
+            <button id="status-diagnostics-btn" class="status-diagnostics-btn" type="button" hidden aria-expanded="false" aria-controls="diagnostics-panel" title="Diagnósticos del archivo activo" data-i18n-title="status.diagnostics.title"><span id="status-diagnostics-label">0</span></button>
           </div>
           <div class="status-bar-group">
             <span id="status-cursor-pos" class="status-bar-cursor num">Línea 1, Col 1</span>
-            <span id="status-network-state" class="status-bar-net" aria-live="polite">En línea</span>
+            <span id="status-network-state" class="status-bar-net" aria-live="polite" data-i18n="status.online">En línea</span>
             <button
               type="button"
               id="btn-toggle-zen"
@@ -557,6 +590,8 @@
               aria-label="Alternar modo Zen / Enfoque total (Cmd/Ctrl + Alt + Z)"
               aria-pressed="false"
               title="Modo Zen (Cmd/Ctrl + Alt + Z)"
+              data-i18n-aria-label="status.zen.aria"
+              data-i18n-title="status.zen.title"
             >
               <span data-icon="maximize"></span>
             </button>
@@ -569,10 +604,12 @@
           class="btn-exit-zen"
           aria-label="Salir de modo Zen (Esc o Cmd/Ctrl + Alt + Z)"
           title="Salir de modo Zen (Esc)"
+          data-i18n-aria-label="status.exitZen.aria"
+          data-i18n-title="status.exitZen.title"
           hidden
         >
           <span data-icon="minimize"></span>
-          <span>Salir de Zen (Esc)</span>
+          <span data-i18n="status.exitZen">Salir de Zen (Esc)</span>
         </button>
       </main>
 
@@ -582,10 +619,11 @@
         role="separator"
         aria-orientation="vertical"
         aria-label="Redimensionar vista previa acoplada"
+        data-i18n-aria-label="previewDock.resizer.aria"
         tabindex="0"
         hidden
       ></div>
-      <aside id="preview-dock-panel" class="preview-dock-panel" aria-label="Vista previa acoplada" hidden></aside>
+      <aside id="preview-dock-panel" class="preview-dock-panel" aria-label="Vista previa acoplada" data-i18n-aria-label="previewDock.panel.aria" hidden></aside>
 
       <div
         id="resizer-right"
@@ -593,15 +631,16 @@
         role="separator"
         aria-orientation="vertical"
         aria-label="Redimensionar asistente"
+        data-i18n-aria-label="assistant.resizer.aria"
         tabindex="0"
       ></div>
 
       <!-- Isla Derecha: Chat con IA Multi-Proveedor estilo Antigravity -->
-      <aside id="panel-assistant" class="ide-panel ide-panel-right surface-glass-panel" aria-label="Asistente de inteligencia artificial">
+      <aside id="panel-assistant" class="ide-panel ide-panel-right surface-glass-panel" aria-label="Asistente de inteligencia artificial" data-i18n-aria-label="assistant.panel.aria">
         <div class="panel-header">
           <div class="panel-title-group">
             <span data-icon="sparkles"></span>
-            <h2 class="panel-title">Asistente</h2>
+            <h2 class="panel-title" data-i18n="assistant.title">Asistente</h2>
           </div>
           <div class="panel-actions">
             <button
@@ -610,6 +649,8 @@
               class="btn btn-ghost btn-sm btn-icon"
               aria-label="Nueva conversación"
               title="Limpiar conversación"
+              data-i18n-aria-label="assistant.clearChat.aria"
+              data-i18n-title="assistant.clearChat.title"
             >
               <span data-icon="trash"></span>
             </button>
@@ -621,10 +662,12 @@
               aria-controls="chat-settings-drawer"
               aria-label="Configurar proveedores y API Key"
               title="Configurar IA y API Key"
+              data-i18n-aria-label="assistant.settings.aria"
+              data-i18n-title="assistant.settings.title"
             >
               <span data-icon="settings"></span>
             </button>
-            <button type="button" id="btn-close-right" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar asistente" title="Ocultar asistente IA">
+            <button type="button" id="btn-close-right" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar asistente" title="Ocultar asistente IA" data-i18n-aria-label="assistant.close.aria" data-i18n-title="assistant.close.title">
               <span data-icon="x"></span>
             </button>
           </div>
@@ -632,31 +675,31 @@
 
         <div class="chat-model-strip">
           <span id="chat-current-model-label" class="chat-model-Current">Google Gemini (Gratis): gemini-3-flash-preview</span>
-          <button type="button" id="chat-key-status-btn" class="chat-key-badge" title="Abrir configuración de API Key">
+          <button type="button" id="chat-key-status-btn" class="chat-key-badge" title="Abrir configuración de API Key" data-i18n-title="assistant.keyStatus.title">
             <span data-icon="key"></span>
-            <span>Falta clave</span>
+            <span data-i18n="assistant.keyMissing">Falta clave</span>
           </button>
         </div>
 
         <div id="chat-settings-drawer" class="chat-settings-drawer" hidden>
           <div class="field-group">
-            <label for="ai-provider-select" class="field-label">Proveedor gratuito</label>
+            <label for="ai-provider-select" class="field-label" data-i18n="assistant.provider.label">Proveedor gratuito</label>
             <select id="ai-provider-select" class="field-control"></select>
           </div>
 
           <div class="field-group">
             <div class="field-label-row">
-              <label for="ai-model-select" class="field-label">Modelo gratuito</label>
-              <button type="button" id="ai-fetch-models-btn" class="btn btn-ghost btn-sm" title="Actualizar lista de modelos gratuitos disponibles">
+              <label for="ai-model-select" class="field-label" data-i18n="assistant.model.label">Modelo gratuito</label>
+              <button type="button" id="ai-fetch-models-btn" class="btn btn-ghost btn-sm" title="Actualizar lista de modelos gratuitos disponibles" data-i18n-title="assistant.refreshModels.title">
                 <span data-icon="refreshCw"></span>
-                <span>Actualizar</span>
+                <span data-i18n="assistant.refreshModels">Actualizar</span>
               </button>
             </div>
             <select id="ai-model-select" class="field-control"></select>
           </div>
 
           <div class="field-group">
-            <label for="ai-custom-model-input" class="field-label">ID del modelo activo</label>
+            <label for="ai-custom-model-input" class="field-label" data-i18n="assistant.customModel.label">ID del modelo activo</label>
             <input
               type="text"
               id="ai-custom-model-input"
@@ -667,7 +710,7 @@
           </div>
 
           <div class="field-group">
-            <label for="ai-api-key-input" class="field-label">API Key gratuita del proveedor</label>
+            <label for="ai-api-key-input" class="field-label" data-i18n="assistant.apiKey.label">API Key gratuita del proveedor</label>
             <div class="field-row">
               <input
                 type="password"
@@ -679,28 +722,30 @@
                 writingsuggestions="false"
                 autocomplete="off"
               >
-              <button type="button" id="ai-toggle-key-vis" class="btn btn-icon" aria-label="Mostrar u ocultar clave">
+              <button type="button" id="ai-toggle-key-vis" class="btn btn-icon" aria-label="Mostrar u ocultar clave" data-i18n-aria-label="assistant.toggleKey.aria">
                 <span data-icon="eye"></span>
               </button>
-              <button type="button" id="ai-clear-key-btn" class="btn btn-icon" aria-label="Borrar clave guardada" title="Borrar clave">
+              <button type="button" id="ai-clear-key-btn" class="btn btn-icon" aria-label="Borrar clave guardada" title="Borrar clave" data-i18n-aria-label="assistant.clearKey.aria" data-i18n-title="assistant.clearKey.title">
                 <span data-icon="trash"></span>
               </button>
             </div>
-            <p id="ai-provider-help" class="field-hint">Clave guardada únicamente en tu navegador; nunca se sube a GitHub.</p>
+            <p id="ai-provider-help" class="field-hint" data-i18n="assistant.providerHelp">Clave guardada únicamente en tu navegador; nunca se sube a GitHub.</p>
           </div>
 
           <div class="field-group">
-            <span class="field-label">Bóveda cifrada de claves (PC ↔ iPad)</span>
+            <span class="field-label" data-i18n="assistant.vault.label">Bóveda cifrada de claves (PC ↔ iPad)</span>
             <div class="storage-mode-switch">
               <button
                 type="button"
                 id="ai-export-keys-btn"
                 class="storage-mode-btn"
                 title="Abrir Configuración → Bóveda cifrada AES-GCM 256 para exportar tus claves con contraseña maestra"
+                data-i18n-title="assistant.vault.exportTitle"
+                data-i18n="assistant.vault.exportBtn"
               >
                 Bóveda cifrada AES-GCM
               </button>
-              <button type="button" id="ai-import-keys-btn" class="storage-mode-btn">
+              <button type="button" id="ai-import-keys-btn" class="storage-mode-btn" data-i18n="assistant.vault.importBtn">
                 Importar pack
               </button>
             </div>
@@ -708,12 +753,12 @@
           </div>
 
           <div class="field-group">
-            <span class="field-label">Dónde recordar mis claves y tokens</span>
-            <div class="storage-mode-switch" role="group" aria-label="Modo de almacenamiento de API Key">
-              <button type="button" id="ai-mode-local" class="storage-mode-btn" aria-pressed="true">
+            <span class="field-label" data-i18n="assistant.storageMode.label">Dónde recordar mis claves y tokens</span>
+            <div class="storage-mode-switch" role="group" aria-label="Modo de almacenamiento de API Key" data-i18n-aria-label="assistant.storageMode.aria">
+              <button type="button" id="ai-mode-local" class="storage-mode-btn" aria-pressed="true" data-i18n="assistant.storageMode.local">
                 Este dispositivo
               </button>
-              <button type="button" id="ai-mode-session" class="storage-mode-btn" aria-pressed="false">
+              <button type="button" id="ai-mode-session" class="storage-mode-btn" aria-pressed="false" data-i18n="assistant.storageMode.session">
                 Solo esta sesión
               </button>
             </div>
@@ -721,7 +766,7 @@
         </div>
 
         <div class="chat-context-bar">
-          <span id="chat-context-status">Leyendo archivo activo</span>
+          <span id="chat-context-status" data-i18n="assistant.context.reading">Leyendo archivo activo</span>
           <span class="chat-context-file">
             <span data-icon="fileCode"></span>
             <span id="chat-context-filename">main.cpp</span>
@@ -738,33 +783,33 @@
           <!-- Gaveta desplegable de herramientas y razonamiento (inicialmente oculta) -->
           <div id="chat-tools-drawer" class="chat-tools-drawer" hidden>
             <div class="chat-tools-section">
-              <span class="chat-tools-section-title">Comandos rápidos</span>
-              <div class="chat-quick-actions" role="toolbar" aria-label="Comandos rápidos">
-                <button type="button" class="chat-action-chip" data-command="/fix" title="Corregir errores del archivo activo">
+              <span class="chat-tools-section-title" data-i18n="assistant.tools.commandsTitle">Comandos rápidos</span>
+              <div class="chat-quick-actions" role="toolbar" aria-label="Comandos rápidos" data-i18n-aria-label="assistant.tools.commandsAria">
+                <button type="button" class="chat-action-chip" data-command="/fix" title="Corregir errores del archivo activo" data-i18n-title="assistant.cmd.fixTitle">
                   <span class="chat-chip-cmd">/fix</span>
-                  <span class="chat-chip-label">Corregir</span>
+                  <span class="chat-chip-label" data-i18n="assistant.cmd.fix">Corregir</span>
                 </button>
-                <button type="button" class="chat-action-chip" data-command="/explain" title="Explicar código paso a paso">
+                <button type="button" class="chat-action-chip" data-command="/explain" title="Explicar código paso a paso" data-i18n-title="assistant.cmd.explainTitle">
                   <span class="chat-chip-cmd">/explain</span>
-                  <span class="chat-chip-label">Explicar</span>
+                  <span class="chat-chip-label" data-i18n="assistant.cmd.explain">Explicar</span>
                 </button>
-                <button type="button" class="chat-action-chip" data-command="/test" title="Generar pruebas unitarias completas">
+                <button type="button" class="chat-action-chip" data-command="/test" title="Generar pruebas unitarias completas" data-i18n-title="assistant.cmd.testTitle">
                   <span class="chat-chip-cmd">/test</span>
-                  <span class="chat-chip-label">Pruebas</span>
+                  <span class="chat-chip-label" data-i18n="assistant.cmd.test">Pruebas</span>
                 </button>
               </div>
             </div>
 
             <div class="chat-tools-section">
-              <span class="chat-tools-section-title">Profundidad de razonamiento</span>
-              <div class="chat-thinking-segmented" role="radiogroup" aria-label="Profundidad de razonamiento">
-                <button type="button" class="chat-thinking-btn" data-speed="baja" role="radio" aria-checked="false" title="Directo: respuesta ágil y concisa">
+              <span class="chat-tools-section-title" data-i18n="assistant.tools.thinkingTitle">Profundidad de razonamiento</span>
+              <div class="chat-thinking-segmented" role="radiogroup" aria-label="Profundidad de razonamiento" data-i18n-aria-label="assistant.tools.thinkingAria">
+                <button type="button" class="chat-thinking-btn" data-speed="baja" role="radio" aria-checked="false" title="Directo: respuesta ágil y concisa" data-i18n-title="assistant.thinking.lowTitle" data-i18n="assistant.thinking.low">
                   Directo
                 </button>
-                <button type="button" class="chat-thinking-btn is-active" data-speed="media" role="radio" aria-checked="true" title="Equilibrado: razonamiento estándar recomendado">
+                <button type="button" class="chat-thinking-btn is-active" data-speed="media" role="radio" aria-checked="true" title="Equilibrado: razonamiento estándar recomendado" data-i18n-title="assistant.thinking.mediumTitle" data-i18n="assistant.thinking.medium">
                   Equilibrado
                 </button>
-                <button type="button" class="chat-thinking-btn" data-speed="alta" role="radio" aria-checked="false" title="Exhaustivo: análisis profundo y casos límite">
+                <button type="button" class="chat-thinking-btn" data-speed="alta" role="radio" aria-checked="false" title="Exhaustivo: análisis profundo y casos límite" data-i18n-title="assistant.thinking.highTitle" data-i18n="assistant.thinking.high">
                   Exhaustivo
                 </button>
               </div>
@@ -781,11 +826,13 @@
               aria-expanded="false"
               aria-controls="chat-tools-drawer"
               title="Desplegar comandos rápidos y modo de razonamiento"
+              data-i18n-aria-label="assistant.toolsToggle.aria"
+              data-i18n-title="assistant.toolsToggle.title"
             >
               <span data-icon="sparkles"></span>
             </button>
 
-            <label for="chat-prompt-input" class="visually-hidden">Consultar al asistente sobre el código</label>
+            <label for="chat-prompt-input" class="visually-hidden" data-i18n="assistant.prompt.label">Consultar al asistente sobre el código</label>
             <textarea
               id="chat-prompt-input"
               class="chat-input"
@@ -797,19 +844,20 @@
               writingsuggestions="false"
               enterkeyhint="send"
               placeholder="Preguntá sobre tu código o desplegá acciones (✦)…"
+              data-i18n-placeholder="assistant.prompt.placeholder"
             ></textarea>
 
-            <button type="submit" id="chat-submit-btn" class="btn btn-primary btn-icon" aria-label="Enviar consulta" title="Enviar consulta">
+            <button type="submit" id="chat-submit-btn" class="btn btn-primary btn-icon" aria-label="Enviar consulta" title="Enviar consulta" data-i18n-aria-label="assistant.send.aria" data-i18n-title="assistant.send.title">
               <span data-icon="send"></span>
             </button>
           </div>
 
           <!-- Pie del compositor: Tokens restantes y botón de regenerar -->
           <div class="chat-composer-footer">
-            <span id="chat-token-counter" class="chat-token-counter code-font" title="Tokens estimados de archivo y mensaje" hidden>~0 tokens</span>
-            <button type="button" id="btn-chat-regenerate" class="btn btn-ghost btn-xs" title="Regenerar última respuesta del asistente" hidden>
+            <span id="chat-token-counter" class="chat-token-counter code-font" title="Tokens estimados de archivo y mensaje" data-i18n-title="assistant.tokenCounter.title" hidden>~0 tokens</span>
+            <button type="button" id="btn-chat-regenerate" class="btn btn-ghost btn-xs" title="Regenerar última respuesta del asistente" data-i18n-title="assistant.regenerate.title" hidden>
               <span data-icon="refreshCw"></span>
-              <span>Regenerar</span>
+              <span data-i18n="assistant.regenerate">Regenerar</span>
             </button>
           </div>
         </form>
@@ -823,9 +871,9 @@
       <div class="dialog-header">
         <div class="panel-title-group">
           <span data-icon="gitBranch"></span>
-          <h2 id="github-dialog-title" class="dialog-title">Sincronización con GitHub</h2>
+          <h2 id="github-dialog-title" class="dialog-title" data-i18n="github.title">Sincronización con GitHub</h2>
         </div>
-        <button type="button" id="btn-close-github" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar ventana de GitHub">
+        <button type="button" id="btn-close-github" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar ventana de GitHub" data-i18n-aria-label="github.close.aria">
           <span data-icon="x"></span>
         </button>
       </div>
@@ -833,12 +881,12 @@
       <div class="dialog-body">
         <section class="gh-section" aria-labelledby="gh-auth-heading">
           <div class="gh-section-head">
-            <h3 id="gh-auth-heading" class="gh-section-title">1. Cuenta y Personal Access Token</h3>
-            <span id="gh-user-status" class="gh-user-tag">Sin sesión</span>
+            <h3 id="gh-auth-heading" class="gh-section-title" data-i18n="github.auth.heading">1. Cuenta y Personal Access Token</h3>
+            <span id="gh-user-status" class="gh-user-tag" data-i18n="github.auth.disconnected">Sin sesión</span>
           </div>
 
           <div class="field-group">
-            <label for="gh-token-input" class="field-label">Token de GitHub (Classic con 'repo' y 'gist', o Fine-Grained con Contents y Gists)</label>
+            <label for="gh-token-input" class="field-label" data-i18n="github.token.label">Token de GitHub (Classic con 'repo' y 'gist', o Fine-Grained con Contents y Gists)</label>
             <div class="field-row">
               <input
                 type="password"
@@ -851,41 +899,42 @@
                 writingsuggestions="false"
                 autocomplete="off"
               >
-              <button type="button" id="btn-gh-connect" class="btn">Conectar</button>
-              <button type="button" id="btn-gh-clear-token" class="btn btn-icon" aria-label="Borrar token de GitHub" title="Borrar token">
+              <button type="button" id="btn-gh-connect" class="btn" data-i18n="github.connect">Conectar</button>
+              <button type="button" id="btn-gh-clear-token" class="btn btn-icon" aria-label="Borrar token de GitHub" title="Borrar token" data-i18n-aria-label="github.clearToken.aria" data-i18n-title="github.clearToken.title">
                 <span data-icon="trash"></span>
               </button>
             </div>
-            <p id="gh-auth-msg" class="gh-status-msg">Tu token queda guardado solo en tu navegador siguiendo tu preferencia de privacidad.</p>
+            <p id="gh-auth-msg" class="gh-status-msg" data-i18n="github.auth.msg">Tu token queda guardado solo en tu navegador siguiendo tu preferencia de privacidad.</p>
           </div>
         </section>
 
         <section class="gh-section" aria-labelledby="gh-clone-heading">
           <div class="gh-section-head">
-            <h3 id="gh-clone-heading" class="gh-section-title">2. Abrir repositorio o Gist</h3>
+            <h3 id="gh-clone-heading" class="gh-section-title" data-i18n="github.clone.heading">2. Abrir repositorio o Gist</h3>
           </div>
 
           <div class="field-group">
-            <label for="gh-repo-select" class="field-label">Tus repositorios recientes</label>
+            <label for="gh-repo-select" class="field-label" data-i18n="github.repoSelect.label">Tus repositorios recientes</label>
             <select id="gh-repo-select" class="field-control">
-              <option value="">Conectá tu token para listar repositorios</option>
+              <option value="" data-i18n="github.repoSelect.empty">Conectá tu token para listar repositorios</option>
             </select>
           </div>
 
           <div class="field-row">
             <div class="field-group field-grow-2">
-              <label for="gh-manual-repo" class="field-label">Repositorio (usuario/nombre)</label>
+              <label for="gh-manual-repo" class="field-label" data-i18n="github.manualRepo.label">Repositorio (usuario/nombre)</label>
               <input
                 type="text"
                 id="gh-manual-repo"
                 class="field-control code-font"
                 placeholder="usuario/mi-repo"
+                data-i18n-placeholder="github.manualRepo.placeholder"
                 spellcheck="false"
                 autocomplete="off"
               >
             </div>
             <div class="field-group field-grow-1">
-              <label for="gh-branch-select" class="field-label">Rama</label>
+              <label for="gh-branch-select" class="field-label" data-i18n="github.branch.label">Rama</label>
               <select id="gh-branch-select" class="field-control">
                 <option value="main">main</option>
                 <option value="master">master</option>
@@ -896,49 +945,50 @@
           <div class="field-row gh-open-actions">
             <button type="button" id="btn-gh-open-live" class="btn">
               <span data-icon="folderOpen"></span>
-              <span>Abrir sin descargar</span>
+              <span data-i18n="github.openLive">Abrir sin descargar</span>
             </button>
             <button type="button" id="btn-gh-clone" class="btn">
               <span data-icon="cloudDownload"></span>
-              <span>Guardar copia offline</span>
+              <span data-i18n="github.clone">Guardar copia offline</span>
             </button>
           </div>
-          <p id="gh-clone-status" class="gh-status-msg">También podés elegir tus repositorios directo en el selector del Explorador sin descargarlos.</p>
+          <p id="gh-clone-status" class="gh-status-msg" data-i18n="github.clone.status">También podés elegir tus repositorios directo en el selector del Explorador sin descargarlos.</p>
 
           <div class="gh-gist-subsection">
             <div class="field-group">
-              <label for="gh-gist-select" class="field-label">Abrir o restaurar desde tus Gists</label>
+              <label for="gh-gist-select" class="field-label" data-i18n="github.gistSelect.label">Abrir o restaurar desde tus Gists</label>
               <select id="gh-gist-select" class="field-control">
-                <option value="">Conectá tu token arriba para listar tus Gists…</option>
+                <option value="" data-i18n="github.gistSelect.empty">Conectá tu token arriba para listar tus Gists…</option>
               </select>
             </div>
             <div class="field-group">
-              <label for="gh-manual-gist" class="field-label">O pegá la URL o ID de un Gist</label>
+              <label for="gh-manual-gist" class="field-label" data-i18n="github.manualGist.label">O pegá la URL o ID de un Gist</label>
               <div class="field-row">
                 <input
                   type="text"
                   id="gh-manual-gist"
                   class="field-control code-font field-grow-2"
                   placeholder="https://gist.github.com/usuario/id o ID del Gist"
+                  data-i18n-placeholder="github.manualGist.placeholder"
                   spellcheck="false"
                   autocomplete="off"
                 >
                 <button type="button" id="btn-gh-restore-gist" class="btn btn-sm" disabled>
                   <span data-icon="cloudDownload"></span>
-                  <span>Abrir Gist</span>
+                  <span data-i18n="github.openGist">Abrir Gist</span>
                 </button>
               </div>
             </div>
-            <p id="gh-gist-restore-status" class="gh-status-msg">Crea un proyecto nuevo restaurado sin sobrescribir tu trabajo actual.</p>
+            <p id="gh-gist-restore-status" class="gh-status-msg" data-i18n="github.gist.status">Crea un proyecto nuevo restaurado sin sobrescribir tu trabajo actual.</p>
           </div>
         </section>
 
         <section id="gh-sync-section" class="gh-section" aria-labelledby="gh-sync-heading" hidden>
           <div class="gh-section-head">
-            <h3 id="gh-sync-heading" class="gh-section-title">3. Cambios locales listos para Commit</h3>
-            <button type="button" id="btn-gh-pull" class="btn btn-ghost btn-sm" title="Volver a descargar desde GitHub">
+            <h3 id="gh-sync-heading" class="gh-section-title" data-i18n="github.sync.heading">3. Cambios locales listos para Commit</h3>
+            <button type="button" id="btn-gh-pull" class="btn btn-ghost btn-sm" title="Volver a descargar desde GitHub" data-i18n-title="github.pull.title">
               <span data-icon="refreshCw"></span>
-              <span>Actualizar remoto</span>
+              <span data-i18n="github.pull">Actualizar remoto</span>
             </button>
           </div>
 
@@ -946,25 +996,25 @@
 
           <div class="field-row">
             <div class="field-group field-grow-2">
-              <label for="gh-sync-branch-select" class="field-label">Rama de trabajo</label>
+              <label for="gh-sync-branch-select" class="field-label" data-i18n="github.syncBranch.label">Rama de trabajo</label>
               <select id="gh-sync-branch-select" class="field-control code-font"></select>
             </div>
-            <button type="button" id="btn-gh-new-branch" class="btn btn-ghost btn-sm" title="Crear una nueva rama">
+            <button type="button" id="btn-gh-new-branch" class="btn btn-ghost btn-sm" title="Crear una nueva rama" data-i18n-title="github.newBranch.title">
               <span data-icon="gitBranch"></span>
-              <span>Nueva rama</span>
+              <span data-i18n="github.newBranch">Nueva rama</span>
             </button>
           </div>
           <div id="gh-new-branch-box" class="field-row gh-new-branch-box" hidden>
-            <input type="text" id="gh-new-branch-input" class="field-control code-font" aria-label="Nombre de nueva rama" placeholder="feature/mi-rama" spellcheck="false" autocomplete="off">
-            <button type="button" id="btn-gh-create-branch" class="btn btn-primary btn-sm">Crear</button>
-            <button type="button" id="btn-gh-cancel-branch" class="btn btn-ghost btn-sm">Cancelar</button>
+            <input type="text" id="gh-new-branch-input" class="field-control code-font" aria-label="Nombre de nueva rama" placeholder="feature/mi-rama" data-i18n-aria-label="github.newBranch.aria" data-i18n-placeholder="github.newBranch.placeholder" spellcheck="false" autocomplete="off">
+            <button type="button" id="btn-gh-create-branch" class="btn btn-primary btn-sm" data-i18n="common.create">Crear</button>
+            <button type="button" id="btn-gh-cancel-branch" class="btn btn-ghost btn-sm" data-i18n="common.cancel">Cancelar</button>
           </div>
           <p id="gh-branch-status" class="gh-status-msg" hidden></p>
 
           <ul id="gh-changes-list" class="gh-changes-list"></ul>
 
           <div class="field-group">
-            <label for="gh-commit-msg" class="field-label">Mensaje del commit</label>
+            <label for="gh-commit-msg" class="field-label" data-i18n="github.commitMsg.label">Mensaje del commit</label>
             <input
               type="text"
               id="gh-commit-msg"
@@ -975,16 +1025,17 @@
               autocomplete="off"
               writingsuggestions="false"
               placeholder="Ej: Actualizar estilos y lógica desde Studio IDE"
+              data-i18n-placeholder="github.commitMsg.placeholder"
             >
           </div>
 
           <div class="field-row">
             <button type="button" id="btn-gh-push" class="btn btn-primary">
               <span data-icon="cloudUpload"></span>
-              <span>Commit y Push a GitHub</span>
+              <span data-i18n="github.push">Commit y Push a GitHub</span>
             </button>
           </div>
-          <p id="gh-push-status" class="gh-status-msg">Agrupa todos los archivos nuevos, editados y eliminados en un solo commit limpio.</p>
+          <p id="gh-push-status" class="gh-status-msg" data-i18n="github.push.status">Agrupa todos los archivos nuevos, editados y eliminados en un solo commit limpio.</p>
 
           <div id="gh-conflict-box" class="gh-conflict-box" role="alert" hidden>
             <p id="gh-conflict-msg" class="gh-conflict-msg"></p>
@@ -992,31 +1043,31 @@
             <div class="field-row gh-open-actions">
               <button type="button" id="btn-gh-conflict-merge" class="btn btn-primary btn-sm">
                 <span data-icon="refreshCw"></span>
-                <span>Traer e integrar</span>
+                <span data-i18n="github.conflict.merge">Traer e integrar</span>
               </button>
               <button type="button" id="btn-gh-conflict-apply" class="btn btn-primary btn-sm" hidden>
                 <span data-icon="check"></span>
-                <span>Aplicar integración</span>
+                <span data-i18n="github.conflict.apply">Aplicar integración</span>
               </button>
               <button type="button" id="btn-gh-conflict-view" class="btn btn-sm">
                 <span data-icon="gitCompare"></span>
-                <span>Ver qué cambió</span>
+                <span data-i18n="github.conflict.view">Ver qué cambió</span>
               </button>
               <button type="button" id="btn-gh-conflict-force" class="btn btn-sm gh-force-btn">
                 <span data-icon="cloudUpload"></span>
-                <span>Forzar igual</span>
+                <span data-i18n="github.conflict.force">Forzar igual</span>
               </button>
             </div>
           </div>
 
           <details id="gh-history-section" class="gh-history-section">
-            <summary class="gh-history-summary">Historial de commits recientes</summary>
+            <summary class="gh-history-summary" data-i18n="github.history.summary">Historial de commits recientes</summary>
             <div class="gh-history-body">
               <div class="gh-history-toolbar">
                 <p id="gh-history-status" class="gh-status-msg"></p>
                 <button type="button" id="btn-gh-history-refresh" class="btn btn-ghost btn-sm">
                   <span data-icon="refreshCw"></span>
-                  <span>Cargar historial</span>
+                  <span data-i18n="github.history.load">Cargar historial</span>
                 </button>
               </div>
               <ul id="gh-history-list" class="gh-history-list"></ul>
@@ -1027,41 +1078,41 @@
         <!-- Sección 3 (Alternativa): Respaldo y Publicación en GitHub para Proyectos Locales -->
         <section id="gh-local-backup-section" class="gh-section" aria-labelledby="gh-local-backup-heading" hidden>
           <div class="gh-section-head">
-            <h3 id="gh-local-backup-heading" class="gh-section-title">3. Respaldo en la Nube (Proyecto Local)</h3>
+            <h3 id="gh-local-backup-heading" class="gh-section-title" data-i18n="github.localBackup.heading">3. Respaldo en la Nube (Proyecto Local)</h3>
             <span id="gh-local-project-name" class="gh-user-tag">espacio-local</span>
           </div>
-          <p class="field-hint">Guardá este proyecto en tu nube de GitHub para que nunca se borre si Safari o el iPad limpian el almacenamiento local.</p>
+          <p class="field-hint" data-i18n="github.localBackup.hint">Guardá este proyecto en tu nube de GitHub para que nunca se borre si Safari o el iPad limpian el almacenamiento local.</p>
 
           <div class="field-group">
-            <span class="field-label">Acciones de respaldo en la nube</span>
+            <span class="field-label" data-i18n="github.localBackup.actionsLabel">Acciones de respaldo en la nube</span>
             <div class="field-row gh-open-actions">
-              <button type="button" id="btn-gh-backup-gist" class="btn btn-primary" title="Crea o actualiza una copia secreta de este proyecto en tus Gists de GitHub">
+              <button type="button" id="btn-gh-backup-gist" class="btn btn-primary" title="Crea o actualiza una copia secreta de este proyecto en tus Gists de GitHub" data-i18n-title="github.backupGist.title">
                 <span data-icon="cloudUpload"></span>
-                <span id="btn-gh-backup-gist-text">Respaldar en Gist Privado</span>
+                <span id="btn-gh-backup-gist-text" data-i18n="github.backupGist">Respaldar en Gist Privado</span>
               </button>
-              <button type="button" id="btn-gh-publish-repo" class="btn" title="Crea un nuevo repositorio en tu cuenta de GitHub y sube los archivos">
+              <button type="button" id="btn-gh-publish-repo" class="btn" title="Crea un nuevo repositorio en tu cuenta de GitHub y sube los archivos" data-i18n-title="github.publishRepo.title">
                 <span data-icon="gitBranch"></span>
-                <span>Publicar como Repositorio</span>
+                <span data-i18n="github.publishRepo">Publicar como Repositorio</span>
               </button>
             </div>
 
             <!-- Formulario accesible para publicar como repositorio público o privado -->
             <div id="gh-publish-repo-box" class="field-group gh-publish-box" hidden>
-              <label for="gh-publish-name-input" class="field-label">Nombre del repositorio en GitHub</label>
+              <label for="gh-publish-name-input" class="field-label" data-i18n="github.publishName.label">Nombre del repositorio en GitHub</label>
               <div class="field-row">
-                <input type="text" id="gh-publish-name-input" class="field-control code-font field-grow-2" placeholder="mi-proyecto" spellcheck="false" autocomplete="off">
-                <label for="gh-publish-visibility-select" class="visually-hidden">Visibilidad</label>
+                <input type="text" id="gh-publish-name-input" class="field-control code-font field-grow-2" placeholder="mi-proyecto" data-i18n-placeholder="github.publishName.placeholder" spellcheck="false" autocomplete="off">
+                <label for="gh-publish-visibility-select" class="visually-hidden" data-i18n="github.publishVisibility.label">Visibilidad</label>
                 <select id="gh-publish-visibility-select" class="field-control field-grow-1">
-                  <option value="private" selected>🔒 Privado</option>
-                  <option value="public">🌐 Público</option>
+                  <option value="private" selected data-i18n="github.publishVisibility.private">🔒 Privado</option>
+                  <option value="public" data-i18n="github.publishVisibility.public">🌐 Público</option>
                 </select>
               </div>
               <div class="field-row gh-open-actions gh-publish-actions">
                 <button type="button" id="btn-gh-confirm-publish" class="btn btn-primary btn-sm">
                   <span data-icon="cloudUpload"></span>
-                  <span>Crear y Publicar</span>
+                  <span data-i18n="github.confirmPublish">Crear y Publicar</span>
                 </button>
-                <button type="button" id="btn-gh-cancel-publish" class="btn btn-ghost btn-sm">Cancelar</button>
+                <button type="button" id="btn-gh-cancel-publish" class="btn btn-ghost btn-sm" data-i18n="common.cancel">Cancelar</button>
               </div>
             </div>
 
@@ -1078,18 +1129,18 @@
       <div class="dialog-header">
         <div class="panel-title-group">
           <span data-icon="alertTriangle"></span>
-          <h2 id="confirm-dialog-title" class="dialog-title">¿Cerrar pestaña con cambios?</h2>
+          <h2 id="confirm-dialog-title" class="dialog-title" data-i18n="confirm.defaultTitle">¿Cerrar pestaña con cambios?</h2>
         </div>
-        <button type="button" id="btn-close-confirm" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar diálogo">
+        <button type="button" id="btn-close-confirm" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar diálogo" data-i18n-aria-label="confirm.close.aria">
           <span data-icon="x"></span>
         </button>
       </div>
       <div class="dialog-body">
-        <p id="confirm-dialog-message">Este archivo tiene cambios sin sincronizar con GitHub. Si lo cerrás, tus cambios siguen guardados en el iPad pero la pestaña se ocultará.</p>
+        <p id="confirm-dialog-message" data-i18n="confirm.defaultMessage">Este archivo tiene cambios sin sincronizar con GitHub. Si lo cerrás, tus cambios siguen guardados en el iPad pero la pestaña se ocultará.</p>
       </div>
       <div class="dialog-footer">
-        <button type="button" id="btn-confirm-cancel" class="btn">Cancelar</button>
-        <button type="button" id="btn-confirm-action" class="btn btn-primary">Cerrar pestaña</button>
+        <button type="button" id="btn-confirm-cancel" class="btn" data-i18n="common.cancel">Cancelar</button>
+        <button type="button" id="btn-confirm-action" class="btn btn-primary" data-i18n="confirm.defaultAction">Cerrar pestaña</button>
       </div>
     </div>
   </dialog>
@@ -1100,22 +1151,22 @@
       <div class="dialog-header">
         <div class="panel-title-group">
           <span data-icon="gitCompare"></span>
-          <h2 id="diff-dialog-title" class="dialog-title">Revisar diferencias</h2>
+          <h2 id="diff-dialog-title" class="dialog-title" data-i18n="diff.title">Revisar diferencias</h2>
           <div id="diff-dialog-stats" class="diff-stats-group" aria-live="polite"></div>
         </div>
-        <button type="button" id="btn-close-diff" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar visor de diferencias">
+        <button type="button" id="btn-close-diff" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar visor de diferencias" data-i18n-aria-label="diff.close.aria">
           <span data-icon="x"></span>
         </button>
       </div>
 
       <div class="dialog-body diff-dialog-body">
         <div id="diff-multi-bar" class="diff-multi-bar" hidden></div>
-        <div id="diff-lines-view" class="diff-lines-view code-font" role="region" aria-label="Comparación de líneas"></div>
+        <div id="diff-lines-view" class="diff-lines-view code-font" role="region" aria-label="Comparación de líneas" data-i18n-aria-label="diff.region.aria"></div>
       </div>
 
       <div class="dialog-footer">
-        <button type="button" id="btn-diff-cancel" class="btn">Cancelar</button>
-        <button type="button" id="btn-diff-confirm" class="btn btn-primary">Confirmar y aplicar</button>
+        <button type="button" id="btn-diff-cancel" class="btn" data-i18n="common.cancel">Cancelar</button>
+        <button type="button" id="btn-diff-confirm" class="btn btn-primary" data-i18n="diff.confirm">Confirmar y aplicar</button>
       </div>
     </div>
   </dialog>
@@ -1126,59 +1177,59 @@
       <div class="dialog-header">
         <div class="panel-title-group">
           <span data-icon="play"></span>
-          <h2 id="preview-dialog-title" class="dialog-title">Vista previa</h2>
+          <h2 id="preview-dialog-title" class="dialog-title" data-i18n="preview.title">Vista previa</h2>
           <span id="preview-file-badge" class="preview-file-badge code-font"></span>
         </div>
 
         <div class="preview-toolbar-controls">
-          <div class="preview-nav-controls" role="group" aria-label="Navegación de páginas">
-            <button type="button" id="btn-preview-back" class="btn btn-ghost btn-sm btn-icon" aria-label="Página anterior" title="Página anterior" disabled>
+          <div class="preview-nav-controls" role="group" aria-label="Navegación de páginas" data-i18n-aria-label="preview.nav.aria">
+            <button type="button" id="btn-preview-back" class="btn btn-ghost btn-sm btn-icon" aria-label="Página anterior" title="Página anterior" data-i18n-aria-label="preview.back.aria" data-i18n-title="preview.back.title" disabled>
               <span data-icon="chevronLeft"></span>
             </button>
-            <button type="button" id="btn-preview-forward" class="btn btn-ghost btn-sm btn-icon" aria-label="Página siguiente" title="Página siguiente" disabled>
+            <button type="button" id="btn-preview-forward" class="btn btn-ghost btn-sm btn-icon" aria-label="Página siguiente" title="Página siguiente" data-i18n-aria-label="preview.forward.aria" data-i18n-title="preview.forward.title" disabled>
               <span data-icon="chevronRight"></span>
             </button>
           </div>
-          <select id="preview-page-select" class="field-control code-font preview-page-select" aria-label="Página HTML activa" hidden></select>
-          <div class="preview-device-switcher" role="radiogroup" aria-label="Tamaño de emulación de pantalla">
-            <button type="button" class="btn btn-ghost btn-sm preview-device-btn" role="radio" aria-checked="false" data-device="mobile" title="Emular iPhone">
+          <select id="preview-page-select" class="field-control code-font preview-page-select" aria-label="Página HTML activa" data-i18n-aria-label="preview.pageSelect.aria" hidden></select>
+          <div class="preview-device-switcher" role="radiogroup" aria-label="Tamaño de emulación de pantalla" data-i18n-aria-label="preview.deviceSwitcher.aria">
+            <button type="button" class="btn btn-ghost btn-sm preview-device-btn" role="radio" aria-checked="false" data-device="mobile" title="Emular iPhone" data-i18n-title="preview.device.mobileTitle">
               <span>iPhone</span>
             </button>
-            <button type="button" class="btn btn-ghost btn-sm preview-device-btn" role="radio" aria-checked="false" data-device="tablet" title="Emular iPad">
+            <button type="button" class="btn btn-ghost btn-sm preview-device-btn" role="radio" aria-checked="false" data-device="tablet" title="Emular iPad" data-i18n-title="preview.device.tabletTitle">
               <span>iPad</span>
             </button>
-            <button type="button" class="btn btn-ghost btn-sm preview-device-btn is-active" role="radio" aria-checked="true" data-device="desktop" title="Escritorio (100%)">
+            <button type="button" class="btn btn-ghost btn-sm preview-device-btn is-active" role="radio" aria-checked="true" data-device="desktop" title="Escritorio (100%)" data-i18n-title="preview.device.desktopTitle">
               <span>100%</span>
             </button>
           </div>
           <div class="preview-device-controls">
-            <select id="preview-device-model" class="field-control code-font preview-device-select" aria-label="Modelo de dispositivo"></select>
-            <button type="button" id="btn-preview-rotate" class="btn btn-ghost btn-sm btn-icon preview-device-extra-btn" aria-pressed="false" aria-label="Rotar dispositivo (vertical / horizontal)" title="Rotar dispositivo" hidden>
+            <select id="preview-device-model" class="field-control code-font preview-device-select" aria-label="Modelo de dispositivo" data-i18n-aria-label="preview.deviceModel.aria"></select>
+            <button type="button" id="btn-preview-rotate" class="btn btn-ghost btn-sm btn-icon preview-device-extra-btn" aria-pressed="false" aria-label="Rotar dispositivo (vertical / horizontal)" title="Rotar dispositivo" data-i18n-aria-label="preview.rotate.aria" data-i18n-title="preview.rotate.title" hidden>
               <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
                 <path d="M21 3v6h-6"></path>
                 <rect x="9" y="8" width="6" height="9" rx="1"></rect>
               </svg>
             </button>
-            <button type="button" id="btn-preview-safari-bar" class="btn btn-ghost btn-sm preview-device-extra-btn" aria-pressed="false" title="Mostrar u ocultar barra de Safari iOS" hidden>Safari</button>
+            <button type="button" id="btn-preview-safari-bar" class="btn btn-ghost btn-sm preview-device-extra-btn" aria-pressed="false" title="Mostrar u ocultar barra de Safari iOS" data-i18n-title="preview.safariBar.title" hidden>Safari</button>
             <span id="preview-device-metrics" class="preview-device-metrics code-font" hidden></span>
           </div>
           <button type="button" id="btn-preview-js-mode" class="btn btn-ghost btn-sm" hidden></button>
-          <button type="button" id="btn-preview-reload" class="btn btn-ghost btn-sm" title="Recargar vista previa">
+          <button type="button" id="btn-preview-reload" class="btn btn-ghost btn-sm" title="Recargar vista previa" data-i18n-title="preview.reload.title">
             <span data-icon="refreshCw"></span>
-            <span>Recargar</span>
+            <span data-i18n="preview.reload">Recargar</span>
           </button>
-          <button type="button" id="btn-preview-console" class="btn btn-ghost btn-sm" aria-pressed="true" title="Mostrar u ocultar consola JavaScript">
+          <button type="button" id="btn-preview-console" class="btn btn-ghost btn-sm" aria-pressed="true" title="Mostrar u ocultar consola JavaScript" data-i18n-title="preview.console.title">
             <span data-icon="terminal"></span>
-            <span>Consola</span>
+            <span data-i18n="preview.console">Consola</span>
           </button>
-          <button type="button" id="btn-preview-autoreload" class="btn btn-ghost btn-sm" aria-pressed="true" title="Recargar vista previa automáticamente al editar" hidden>
-            <span>Auto</span>
+          <button type="button" id="btn-preview-autoreload" class="btn btn-ghost btn-sm" aria-pressed="true" title="Recargar vista previa automáticamente al editar" data-i18n-title="preview.autoreload.title" hidden>
+            <span data-i18n="preview.autoreload">Auto</span>
           </button>
-          <button type="button" id="btn-preview-dock" class="btn btn-ghost btn-sm" aria-pressed="false" title="Acoplar vista previa junto al editor (pantallas anchas / iPad horizontal)">
-            <span>Acoplar</span>
+          <button type="button" id="btn-preview-dock" class="btn btn-ghost btn-sm" aria-pressed="false" title="Acoplar vista previa junto al editor (pantallas anchas / iPad horizontal)" data-i18n-title="preview.dock.title">
+            <span data-i18n="preview.dock">Acoplar</span>
           </button>
-          <button type="button" id="btn-close-preview" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar vista previa">
+          <button type="button" id="btn-close-preview" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar vista previa" data-i18n-aria-label="preview.close.aria">
             <span data-icon="x"></span>
           </button>
         </div>
@@ -1189,7 +1240,7 @@
           <div class="editor-empty-mark">
             <span data-icon="code"></span>
           </div>
-          <h3 id="preview-unavailable-title" class="editor-empty-title">La vista previa no está disponible</h3>
+          <h3 id="preview-unavailable-title" class="editor-empty-title" data-i18n="preview.unavailable.title">La vista previa no está disponible</h3>
           <p id="preview-unavailable-desc" class="editor-empty-desc"></p>
         </div>
 
@@ -1253,6 +1304,7 @@
                     referrerpolicy="no-referrer"
                     allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'; display-capture 'none'"
                     title="Vista previa web en vivo"
+                    data-i18n-title="preview.iframe.title"
                   ></iframe>
                 </div>
                 <div id="preview-safari-bar-bottom" class="preview-safari-bar preview-safari-bar-bottom" aria-hidden="true" hidden>
@@ -1275,10 +1327,10 @@
 
         <div id="preview-c-runner" class="preview-c-runner" hidden></div>
 
-        <section id="preview-console-panel" class="preview-console-panel" aria-label="Consola de ejecución">
+        <section id="preview-console-panel" class="preview-console-panel" aria-label="Consola de ejecución" data-i18n-aria-label="preview.consolePanel.aria">
           <div class="preview-console-header">
-            <span id="preview-console-title" class="preview-console-title">Consola JS</span>
-            <button type="button" id="btn-preview-clear-console" class="btn btn-ghost btn-sm">Limpiar</button>
+            <span id="preview-console-title" class="preview-console-title" data-i18n="preview.consoleTitle">Consola JS</span>
+            <button type="button" id="btn-preview-clear-console" class="btn btn-ghost btn-sm" data-i18n="common.clear">Limpiar</button>
           </div>
           <div id="preview-console-list" class="preview-console-list code-font"></div>
           <form id="preview-repl-form" class="preview-repl-form" hidden>
@@ -1289,12 +1341,14 @@
               class="preview-repl-input code-font"
               aria-label="Evaluar expresión en el REPL de vista previa"
               placeholder="Evaluar expresión en vivo…"
+              data-i18n-aria-label="preview.repl.aria"
+              data-i18n-placeholder="preview.repl.placeholder"
               autocomplete="off"
               autocorrect="off"
               autocapitalize="off"
               spellcheck="false"
             />
-            <button type="submit" id="btn-preview-repl-run" class="btn btn-primary btn-sm">Ejecutar</button>
+            <button type="submit" id="btn-preview-repl-run" class="btn btn-primary btn-sm" data-i18n="common.run">Ejecutar</button>
           </form>
         </section>
       </div>
@@ -1307,9 +1361,9 @@
       <div class="dialog-header">
         <div class="panel-title-group">
           <span data-icon="fileSearch"></span>
-          <h2 id="global-search-title" class="dialog-title">Buscar en archivos del proyecto</h2>
+          <h2 id="global-search-title" class="dialog-title" data-i18n="search.title">Buscar en archivos del proyecto</h2>
         </div>
-        <button type="button" id="btn-close-global-search" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar búsqueda">
+        <button type="button" id="btn-close-global-search" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar búsqueda" data-i18n-aria-label="search.close.aria">
           <span data-icon="x"></span>
         </button>
       </div>
@@ -1323,13 +1377,15 @@
               class="field-control"
               aria-label="Buscar texto en todos los archivos del proyecto"
               placeholder="Escribí para buscar texto en todos los archivos del proyecto…"
+              data-i18n-aria-label="search.input.aria"
+              data-i18n-placeholder="search.input.placeholder"
               autocomplete="off"
               spellcheck="false"
             />
-            <div class="search-options-group" role="group" aria-label="Opciones de búsqueda">
-              <button type="button" id="btn-search-case" class="btn-toggle-search" aria-label="Coincidir mayúsculas y minúsculas" title="Coincidir mayúsculas y minúsculas (Case Sensitive)" aria-pressed="false">Aa</button>
-              <button type="button" id="btn-search-word" class="btn-toggle-search" aria-label="Coincidir solo palabras completas" title="Solo palabras completas" aria-pressed="false">\b</button>
-              <button type="button" id="btn-search-regex" class="btn-toggle-search" aria-label="Usar expresión regular" title="Usar expresión regular" aria-pressed="false">.*</button>
+            <div class="search-options-group" role="group" aria-label="Opciones de búsqueda" data-i18n-aria-label="search.options.aria">
+              <button type="button" id="btn-search-case" class="btn-toggle-search" aria-label="Coincidir mayúsculas y minúsculas" title="Coincidir mayúsculas y minúsculas (Case Sensitive)" data-i18n-aria-label="search.case.aria" data-i18n-title="search.case.title" aria-pressed="false">Aa</button>
+              <button type="button" id="btn-search-word" class="btn-toggle-search" aria-label="Coincidir solo palabras completas" title="Solo palabras completas" data-i18n-aria-label="search.word.aria" data-i18n-title="search.word.title" aria-pressed="false">\b</button>
+              <button type="button" id="btn-search-regex" class="btn-toggle-search" aria-label="Usar expresión regular" title="Usar expresión regular" data-i18n-aria-label="search.regex.aria" data-i18n-title="search.regex.title" aria-pressed="false">.*</button>
             </div>
           </div>
           <div id="global-search-stats" class="search-stats-bar"></div>
@@ -1346,45 +1402,57 @@
       <div class="dialog-header">
         <div class="panel-title-group">
           <span data-icon="settings"></span>
-          <h2 id="settings-dialog-title" class="dialog-title">Configuración del IDE</h2>
+          <h2 id="settings-dialog-title" class="dialog-title" data-i18n="settings.title">Configuración del IDE</h2>
         </div>
-        <button type="button" id="btn-close-settings" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar configuración">
+        <button type="button" id="btn-close-settings" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar configuración" data-i18n-aria-label="settings.close.aria">
           <span data-icon="x"></span>
         </button>
       </div>
 
       <div class="dialog-body">
-        <div class="settings-tabs-bar" role="tablist" aria-label="Secciones de configuración">
-          <button type="button" id="settings-tab-appearance" class="settings-tab-btn is-active" data-tab="appearance" role="tab" aria-selected="true" aria-controls="settings-panel-appearance" tabindex="0">Apariencia</button>
-          <button type="button" id="settings-tab-editor" class="settings-tab-btn" data-tab="editor" role="tab" aria-selected="false" aria-controls="settings-panel-editor" tabindex="-1">Editor</button>
-          <button type="button" id="settings-tab-models" class="settings-tab-btn" data-tab="models" role="tab" aria-selected="false" aria-controls="settings-panel-models" tabindex="-1">Modelos</button>
-          <button type="button" id="settings-tab-shortcuts" class="settings-tab-btn" data-tab="shortcuts" role="tab" aria-selected="false" aria-controls="settings-panel-shortcuts" tabindex="-1">Atajos de Teclado</button>
-          <button type="button" id="settings-tab-storage" class="settings-tab-btn" data-tab="storage" role="tab" aria-selected="false" aria-controls="settings-panel-storage" tabindex="-1">Almacenamiento</button>
-          <button type="button" id="settings-tab-about" class="settings-tab-btn" data-tab="about" role="tab" aria-selected="false" aria-controls="settings-panel-about" tabindex="-1">Acerca de</button>
+        <div class="settings-tabs-bar" role="tablist" aria-label="Secciones de configuración" data-i18n-aria-label="settings.tabs.aria">
+          <button type="button" id="settings-tab-appearance" class="settings-tab-btn is-active" data-tab="appearance" role="tab" aria-selected="true" aria-controls="settings-panel-appearance" tabindex="0" data-i18n="settings.tab.appearance">Apariencia</button>
+          <button type="button" id="settings-tab-editor" class="settings-tab-btn" data-tab="editor" role="tab" aria-selected="false" aria-controls="settings-panel-editor" tabindex="-1" data-i18n="settings.tab.editor">Editor</button>
+          <button type="button" id="settings-tab-models" class="settings-tab-btn" data-tab="models" role="tab" aria-selected="false" aria-controls="settings-panel-models" tabindex="-1" data-i18n="settings.tab.models">Modelos</button>
+          <button type="button" id="settings-tab-shortcuts" class="settings-tab-btn" data-tab="shortcuts" role="tab" aria-selected="false" aria-controls="settings-panel-shortcuts" tabindex="-1" data-i18n="settings.tab.shortcuts">Atajos de Teclado</button>
+          <button type="button" id="settings-tab-storage" class="settings-tab-btn" data-tab="storage" role="tab" aria-selected="false" aria-controls="settings-panel-storage" tabindex="-1" data-i18n="settings.tab.storage">Almacenamiento</button>
+          <button type="button" id="settings-tab-about" class="settings-tab-btn" data-tab="about" role="tab" aria-selected="false" aria-controls="settings-panel-about" tabindex="-1" data-i18n="settings.tab.about">Acerca de</button>
         </div>
 
         <div class="settings-content">
           <!-- Pestaña 1: Apariencia -->
           <div id="settings-panel-appearance" class="settings-tab-panel" data-tab="appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
             <div class="setting-field">
-              <span id="settings-theme-label" class="setting-label">Tema visual de la interfaz</span>
+              <label for="setting-language" class="setting-label" data-i18n="settings.language.label">Idioma / Language</label>
+              <select id="setting-language" class="field-control">
+                <option value="es">Español</option>
+                <option value="en">English</option>
+                <option value="pt">Português</option>
+                <option value="fr">Français</option>
+                <option value="de">Deutsch</option>
+                <option value="it">Italiano</option>
+              </select>
+            </div>
+
+            <div class="setting-field">
+              <span id="settings-theme-label" class="setting-label" data-i18n="settings.theme.label">Tema visual de la interfaz</span>
               <div id="settings-theme-grid" class="theme-swatch-grid" role="radiogroup" aria-labelledby="settings-theme-label"></div>
             </div>
 
             <div class="setting-toggles-list">
               <label class="setting-toggle">
                 <input type="checkbox" id="setting-word-wrap" checked>
-                <span>Ajuste automático de línea (Word Wrap) en el editor</span>
+                <span data-i18n="settings.wordWrap.label">Ajuste automático de línea (Word Wrap) en el editor</span>
               </label>
 
               <label class="setting-toggle">
                 <input type="checkbox" id="setting-minimap" checked>
-                <span>Minimapa visual lateral (vista de pájaro para archivos extensos)</span>
+                <span data-i18n="settings.minimap.label">Minimapa visual lateral (vista de pájaro para archivos extensos)</span>
               </label>
 
               <label class="setting-toggle">
                 <input type="checkbox" id="setting-hardware-keyboard" checked>
-                <span>Modo Teclado Físico en iPad: ocultar teclado virtual y barra flotante de iPadOS</span>
+                <span data-i18n="settings.hardwareKeyboard.label">Modo Teclado Físico en iPad: ocultar teclado virtual y barra flotante de iPadOS</span>
               </label>
             </div>
           </div>
@@ -1392,21 +1460,21 @@
           <!-- Pestaña 2: Editor y Autoguardado -->
           <div id="settings-panel-editor" class="settings-tab-panel" data-tab="editor" role="tabpanel" aria-labelledby="settings-tab-editor" hidden>
             <div class="setting-field">
-              <label for="setting-autosave-delay" class="setting-label">Frecuencia de autoguardado en almacenamiento local</label>
+              <label for="setting-autosave-delay" class="setting-label" data-i18n="settings.autosave.label">Frecuencia de autoguardado en almacenamiento local</label>
               <select id="setting-autosave-delay" class="field-control">
-                <option value="240">Tiempo real (240 ms - recomendado para iPad y resiliencia)</option>
-                <option value="1000">Pausado (1 segundo - menor frecuencia de escritura)</option>
-                <option value="manual">Manual únicamente (guardar con Cmd/Ctrl + S)</option>
+                <option value="240" data-i18n="settings.autosave.240">Tiempo real (240 ms - recomendado para iPad y resiliencia)</option>
+                <option value="1000" data-i18n="settings.autosave.1000">Pausado (1 segundo - menor frecuencia de escritura)</option>
+                <option value="manual" data-i18n="settings.autosave.manual">Manual únicamente (guardar con Cmd/Ctrl + S)</option>
               </select>
             </div>
 
             <div class="setting-info-block">
               <label class="setting-toggle" style="min-height: 44px;">
                 <input type="checkbox" id="settings-strict-offline-preview">
-                <span>Modo offline estricto en Vista Previa</span>
+                <span data-i18n="settings.strictOffline.label">Modo offline estricto en Vista Previa</span>
               </label>
-              <span class="setting-info-desc">
-                Bloquea peticiones e imágenes externas (<code>https:</code>) en las vistas previas de HTML y Markdown, permitiendo únicamente recursos locales del proyecto embebidos (<code>data:</code> y <code>blob:</code>).
+              <span class="setting-info-desc" data-i18n="settings.strictOffline.desc">
+                Bloquea peticiones e imágenes externas (https:) en las vistas previas de HTML y Markdown, permitiendo únicamente recursos locales del proyecto embebidos (data: y blob:).
               </span>
             </div>
           </div>
@@ -1418,14 +1486,14 @@
               <div class="models-overview-info">
                 <span data-icon="sparkles" class="models-overview-icon" aria-hidden="true"></span>
                 <div class="models-overview-texts">
-                  <h3 class="models-card-title">Proveedores de IA y Cuota (4)</h3>
+                  <h3 class="models-card-title" data-i18n="settings.models.title">Proveedores de IA y Cuota (4)</h3>
                   <p class="models-card-desc">
                     Tus pestañas abiertas ocupan <strong id="models-tokens-detail" class="code-font">~0 tokens en contexto actual</strong> por mensaje. Abajo ves la cuota del servidor, tu uso en este dispositivo y el próximo reinicio según la hora local de tu dispositivo:
                   </p>
                 </div>
               </div>
               <div class="models-overview-status">
-                <span id="models-tokens-pct" class="models-tokens-badge badge-neutral">Sin API key configurada</span>
+                <span id="models-tokens-pct" class="models-tokens-badge badge-neutral" data-i18n="settings.models.noKeyBadge">Sin API key configurada</span>
               </div>
             </div>
 
@@ -1436,6 +1504,8 @@
                 class="btn btn-ghost btn-sm"
                 aria-pressed="false"
                 title="Previsualizar estados de cuota y restablecimiento sin API key"
+                data-i18n-title="settings.models.simToggle.title"
+                data-i18n="settings.models.simToggle"
               >Simular cuota</button>
             </div>
             <div id="models-sim-bar" class="models-sim-bar" hidden></div>
@@ -1463,6 +1533,8 @@
                 class="field-control"
                 aria-label="Filtrar atajos de teclado"
                 placeholder="Filtrar atajos por combinación o comando…"
+                data-i18n-aria-label="settings.shortcuts.filter.aria"
+                data-i18n-placeholder="settings.shortcuts.filter.placeholder"
                 autocomplete="off"
                 spellcheck="false"
               />
@@ -1473,31 +1545,31 @@
           <!-- Pestaña 5: Almacenamiento -->
           <div id="settings-panel-storage" class="settings-tab-panel" data-tab="storage" role="tabpanel" aria-labelledby="settings-tab-storage" hidden>
             <div class="setting-field">
-              <label for="setting-key-storage" class="setting-label">Modo de almacenamiento de credenciales (IA y GitHub)</label>
+              <label for="setting-key-storage" class="setting-label" data-i18n="settings.keyStorage.label">Modo de almacenamiento de credenciales (IA y GitHub)</label>
               <select id="setting-key-storage" class="field-control">
-                <option value="local">Persistente en navegador (localStorage)</option>
-                <option value="session">Temporal de sesión (se borra al cerrar la pestaña)</option>
+                <option value="local" data-i18n="settings.keyStorage.local">Persistente en navegador (localStorage)</option>
+                <option value="session" data-i18n="settings.keyStorage.session">Temporal de sesión (se borra al cerrar la pestaña)</option>
               </select>
             </div>
 
             <div class="setting-info-block">
-              <span class="setting-info-title">Estado de Almacenamiento Local (IndexedDB)</span>
-              <span id="setting-quota-text" class="setting-info-desc">Calculando espacio disponible…</span>
+              <span class="setting-info-title" data-i18n="settings.storage.title">Estado de Almacenamiento Local (IndexedDB)</span>
+              <span id="setting-quota-text" class="setting-info-desc" data-i18n="settings.storage.calculating">Calculando espacio disponible…</span>
             </div>
 
             <div class="setting-info-block">
-              <span class="setting-info-title">Actualizaciones de la app (PWA)</span>
-              <span class="setting-info-desc">
+              <span class="setting-info-title" data-i18n="settings.pwa.title">Actualizaciones de la app (PWA)</span>
+              <span class="setting-info-desc" data-i18n="settings.pwa.desc">
                 Si usás Studio IDE como app en la pantalla de inicio del iPad, podés buscar nuevas versiones o recargar sin perder tus cambios.
               </span>
               <div class="field-row">
-                <button type="button" id="btn-pwa-apply-update" class="btn btn-primary btn-sm" hidden>
+                <button type="button" id="btn-pwa-apply-update" class="btn btn-primary btn-sm" data-i18n="settings.pwa.apply" hidden>
                   Aplicar actualización ahora
                 </button>
-                <button type="button" id="btn-pwa-check-update" class="btn btn-secondary btn-sm">
+                <button type="button" id="btn-pwa-check-update" class="btn btn-secondary btn-sm" data-i18n="settings.pwa.check">
                   Buscar actualizaciones
                 </button>
-                <button type="button" id="btn-pwa-reload-app" class="btn btn-ghost btn-sm">
+                <button type="button" id="btn-pwa-reload-app" class="btn btn-ghost btn-sm" data-i18n="settings.pwa.reload">
                   Recargar app
                 </button>
               </div>
@@ -1505,8 +1577,8 @@
             </div>
 
             <div class="setting-info-block">
-              <span class="setting-info-title">Portabilidad cifrada de credenciales (AES-GCM 256)</span>
-              <span class="setting-info-desc">
+              <span class="setting-info-title" data-i18n="settings.vault.title">Portabilidad cifrada de credenciales (AES-GCM 256)</span>
+              <span class="setting-info-desc" data-i18n="settings.vault.desc">
                 Exportá o restaurá tus API keys de IA y token de GitHub en un archivo cifrado con contraseña maestra (PBKDF2 + AES-GCM).
               </span>
               <input
@@ -1516,6 +1588,8 @@
                 aria-label="Contraseña maestra de la bóveda cifrada"
                 minlength="10"
                 placeholder="Contraseña maestra (mínimo 10 caracteres)…"
+                data-i18n-aria-label="settings.vault.passphrase.aria"
+                data-i18n-placeholder="settings.vault.passphrase.placeholder"
                 autocomplete="off"
                 autocorrect="off"
                 autocapitalize="off"
@@ -1523,10 +1597,10 @@
                 writingsuggestions="false"
               />
               <div class="field-row">
-                <button type="button" id="btn-export-keys-encrypted" class="btn btn-primary btn-sm">
+                <button type="button" id="btn-export-keys-encrypted" class="btn btn-primary btn-sm" data-i18n="settings.vault.export">
                   Exportar bóveda cifrada
                 </button>
-                <button type="button" id="btn-import-keys-encrypted" class="btn btn-ghost btn-sm">
+                <button type="button" id="btn-import-keys-encrypted" class="btn btn-ghost btn-sm" data-i18n="settings.vault.import">
                   Importar bóveda
                 </button>
                 <input
@@ -1544,14 +1618,14 @@
           <div id="settings-panel-about" class="settings-tab-panel" data-tab="about" role="tabpanel" aria-labelledby="settings-tab-about" hidden>
             <div class="setting-info-block">
               <span class="setting-info-title">Studio IDE v1.8.0</span>
-              <span class="setting-info-desc">
+              <span class="setting-info-desc" data-i18n="settings.about.desc">
                 Entorno de desarrollo web 100% local-first y offline-first optimizado para iPadOS (PWA) y escritorio, con soporte para 14+ lenguajes, vista previa responsiva, sincronización con GitHub y asistencia de IA gratuita.
               </span>
             </div>
 
             <div class="setting-info-block">
-              <span class="setting-info-title">Repositorio y documentación</span>
-              <span class="setting-info-desc">
+              <span class="setting-info-title" data-i18n="settings.about.repoTitle">Repositorio y documentación</span>
+              <span class="setting-info-desc" data-i18n="settings.about.repoDesc">
                 Accedé directamente al código fuente en GitHub, al resumen del proyecto o al manual completo de uso.
               </span>
               <div class="field-row">
@@ -1562,7 +1636,7 @@
                   class="btn btn-secondary btn-sm"
                 >
                   <span data-icon="github"></span>
-                  <span>Repositorio en GitHub</span>
+                  <span data-i18n="settings.about.repoLink">Repositorio en GitHub</span>
                 </a>
                 <a
                   href="https://github.com/mbouso420-spec/ide-ipad/blob/main/README.md"
@@ -1571,7 +1645,7 @@
                   class="btn btn-ghost btn-sm"
                 >
                   <span data-icon="fileText"></span>
-                  <span>README</span>
+                  <span data-i18n="settings.about.readmeLink">README</span>
                 </a>
                 <a
                   href="https://github.com/mbouso420-spec/ide-ipad/blob/main/MANUAL_DE_USUARIO.md"
@@ -1580,7 +1654,7 @@
                   class="btn btn-ghost btn-sm"
                 >
                   <span data-icon="bookOpen"></span>
-                  <span>Manual de usuario</span>
+                  <span data-i18n="settings.about.manualLink">Manual de usuario</span>
                 </a>
               </div>
             </div>
@@ -1596,20 +1670,21 @@
       <div class="dialog-header">
         <div class="panel-title-group">
           <span data-icon="folderPlus"></span>
-          <h2 id="project-template-title" class="dialog-title">Nuevo proyecto</h2>
+          <h2 id="project-template-title" class="dialog-title" data-i18n="project.title">Nuevo proyecto</h2>
         </div>
-        <button type="button" id="btn-close-project-template" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar selector de proyecto">
+        <button type="button" id="btn-close-project-template" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar selector de proyecto" data-i18n-aria-label="project.close.aria">
           <span data-icon="x"></span>
         </button>
       </div>
       <div class="dialog-body template-dialog-body">
         <div class="field-group">
-          <label for="project-template-name" class="field-label">Nombre del proyecto</label>
+          <label for="project-template-name" class="field-label" data-i18n="project.name.label">Nombre del proyecto</label>
           <input
             type="text"
             id="project-template-name"
             class="field-control"
             placeholder="ej. mi-proyecto"
+            data-i18n-placeholder="project.name.placeholder"
             maxlength="80"
             autocomplete="off"
             spellcheck="false"
@@ -1617,13 +1692,13 @@
           >
         </div>
         <div class="field-group">
-          <span class="field-label">Plantilla inicial</span>
-          <div id="project-template-grid" class="template-grid" role="radiogroup" aria-label="Plantilla inicial"></div>
+          <span class="field-label" data-i18n="project.template.label">Plantilla inicial</span>
+          <div id="project-template-grid" class="template-grid" role="radiogroup" aria-label="Plantilla inicial" data-i18n-aria-label="project.template.label"></div>
         </div>
       </div>
       <div class="dialog-footer">
-        <button type="button" id="btn-cancel-project-template" class="btn">Cancelar</button>
-        <button type="submit" id="btn-submit-project-template" class="btn btn-primary">Crear proyecto</button>
+        <button type="button" id="btn-cancel-project-template" class="btn" data-i18n="common.cancel">Cancelar</button>
+        <button type="submit" id="btn-submit-project-template" class="btn btn-primary" data-i18n="project.create">Crear proyecto</button>
       </div>
     </form>
   </dialog>
@@ -1634,19 +1709,20 @@
       <div class="dialog-header">
         <div class="panel-title-group">
           <span data-icon="search"></span>
-          <h2 id="quick-open-title" class="dialog-title">Ir al archivo</h2>
+          <h2 id="quick-open-title" class="dialog-title" data-i18n="quickOpen.title">Ir al archivo</h2>
         </div>
-        <button type="button" id="btn-close-quick-open" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar buscador de archivos">
+        <button type="button" id="btn-close-quick-open" class="btn btn-ghost btn-sm btn-icon" aria-label="Cerrar buscador de archivos" data-i18n-aria-label="quickOpen.close.aria">
           <span data-icon="x"></span>
         </button>
       </div>
       <div class="dialog-body quick-open-body">
-        <label for="quick-open-input" class="visually-hidden">Nombre o ruta del archivo</label>
+        <label for="quick-open-input" class="visually-hidden" data-i18n="quickOpen.input.label">Nombre o ruta del archivo</label>
         <input
           type="search"
           id="quick-open-input"
           class="field-control"
           placeholder="Escribí el nombre del archivo o '>' para comandos…"
+          data-i18n-placeholder="quickOpen.input.placeholder"
           spellcheck="false"
           autocomplete="off"
         >

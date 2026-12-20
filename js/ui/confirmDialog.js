@@ -1,4 +1,5 @@
 import { keyboardRouter } from "./keyboardRouter.js";
+import { t } from "../i18n/i18n.js";
 
 let activeConfirmDismiss = null;
 
@@ -9,7 +10,7 @@ let activeConfirmDismiss = null;
 export function showConfirmDialog({
   title,
   message,
-  confirmText = "Confirmar",
+  confirmText = t("common.confirm"),
   confirmVariant = "btn-primary",
   onConfirm,
   onCancel: onCancelCb
