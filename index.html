@@ -30,23 +30,39 @@
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
-      "@type": "SoftwareApplication",
-      "name": "Studio IDE",
-      "applicationCategory": "DeveloperApplication",
-      "operatingSystem": "iPadOS, Web, Windows, macOS, Linux",
-      "url": "https://mbouso420-spec.github.io/ide-ipad/",
-      "image": "https://mbouso420-spec.github.io/ide-ipad/docs/screenshots/01-studio-ide-overview.png",
-      "inLanguage": "es",
-      "description": "IDE para iPad (iPadOS) y escritorio 100% web, local-first y offline-first con soporte para 14+ lenguajes, vista previa responsiva, sincronización con GitHub y asistente de IA gratuito.",
-      "softwareVersion": "1.8.0",
-      "offers": {
-        "@type": "Offer",
-        "price": "0",
-        "priceCurrency": "USD"
-      }
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "name": "Studio IDE",
+          "alternateName": ["Studio IDE iPad", "ide-ipad"],
+          "url": "https://mbouso420-spec.github.io/ide-ipad/",
+          "inLanguage": "es"
+        },
+        {
+          "@type": "SoftwareApplication",
+          "name": "Studio IDE",
+          "applicationCategory": "DeveloperApplication",
+          "operatingSystem": "iPadOS, Web, Windows, macOS, Linux",
+          "url": "https://mbouso420-spec.github.io/ide-ipad/",
+          "codeRepository": "https://github.com/mbouso420-spec/ide-ipad",
+          "sameAs": [
+            "https://github.com/mbouso420-spec/ide-ipad"
+          ],
+          "image": "https://mbouso420-spec.github.io/ide-ipad/docs/screenshots/01-studio-ide-overview.png",
+          "inLanguage": "es",
+          "description": "IDE para iPad (iPadOS) y escritorio 100% web, local-first y offline-first con soporte para 14+ lenguajes, vista previa responsiva, sincronización con GitHub y asistente de IA gratuito.",
+          "softwareVersion": "1.8.0",
+          "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+          }
+        }
+      ]
     }
   </script>
   <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="512x512" href="./assets/icon-512.png">
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -90,6 +106,17 @@
           <span class="ide-brand-mark" data-icon="code"></span>
           <span class="ide-brand-text">Studio IDE</span>
         </div>
+        <a
+          id="topbar-github-repo-link"
+          class="ide-brand-github-link"
+          href="https://github.com/mbouso420-spec/ide-ipad"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Abrir repositorio de Studio IDE en GitHub"
+          title="Ver repositorio de Studio IDE en GitHub"
+        >
+          <span data-icon="github"></span>
+        </a>
       </div>
 
       <div class="ide-topbar-right">
@@ -1333,6 +1360,7 @@
           <button type="button" id="settings-tab-models" class="settings-tab-btn" data-tab="models" role="tab" aria-selected="false" aria-controls="settings-panel-models" tabindex="-1">Modelos</button>
           <button type="button" id="settings-tab-shortcuts" class="settings-tab-btn" data-tab="shortcuts" role="tab" aria-selected="false" aria-controls="settings-panel-shortcuts" tabindex="-1">Atajos de Teclado</button>
           <button type="button" id="settings-tab-storage" class="settings-tab-btn" data-tab="storage" role="tab" aria-selected="false" aria-controls="settings-panel-storage" tabindex="-1">Almacenamiento</button>
+          <button type="button" id="settings-tab-about" class="settings-tab-btn" data-tab="about" role="tab" aria-selected="false" aria-controls="settings-panel-about" tabindex="-1">Acerca de</button>
         </div>
 
         <div class="settings-content">
@@ -1509,6 +1537,52 @@
                 />
               </div>
               <p id="vault-transfer-status" class="gh-status-msg" hidden></p>
+            </div>
+          </div>
+
+          <!-- Pestaña 6: Acerca de -->
+          <div id="settings-panel-about" class="settings-tab-panel" data-tab="about" role="tabpanel" aria-labelledby="settings-tab-about" hidden>
+            <div class="setting-info-block">
+              <span class="setting-info-title">Studio IDE v1.8.0</span>
+              <span class="setting-info-desc">
+                Entorno de desarrollo web 100% local-first y offline-first optimizado para iPadOS (PWA) y escritorio, con soporte para 14+ lenguajes, vista previa responsiva, sincronización con GitHub y asistencia de IA gratuita.
+              </span>
+            </div>
+
+            <div class="setting-info-block">
+              <span class="setting-info-title">Repositorio y documentación</span>
+              <span class="setting-info-desc">
+                Accedé directamente al código fuente en GitHub, al resumen del proyecto o al manual completo de uso.
+              </span>
+              <div class="field-row">
+                <a
+                  href="https://github.com/mbouso420-spec/ide-ipad"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-secondary btn-sm"
+                >
+                  <span data-icon="github"></span>
+                  <span>Repositorio en GitHub</span>
+                </a>
+                <a
+                  href="https://github.com/mbouso420-spec/ide-ipad/blob/main/README.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-ghost btn-sm"
+                >
+                  <span data-icon="fileText"></span>
+                  <span>README</span>
+                </a>
+                <a
+                  href="https://github.com/mbouso420-spec/ide-ipad/blob/main/MANUAL_DE_USUARIO.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-ghost btn-sm"
+                >
+                  <span data-icon="bookOpen"></span>
+                  <span>Manual de usuario</span>
+                </a>
+              </div>
             </div>
           </div>
         </div>

@@ -806,6 +806,45 @@ body[data-symbols-visible="false"] .symbol-bar {
 }
 
 /* Ocultar etiquetas de texto secundarias en topbar cuando la ventana en Stage Manager es muy estrecha */
+.ide-brand-github-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-control);
+  color: var(--color-accent-text);
+  background: transparent;
+  text-decoration: none;
+  flex-shrink: 0;
+  transition:
+    color var(--dur-micro) var(--ease-out),
+    background-color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
+}
+
+.ide-brand-github-link:hover,
+.ide-brand-github-link:focus-visible {
+  color: var(--color-ink);
+  background: var(--color-accent-soft);
+}
+
+.ide-brand-github-link:active {
+  transform: scale(0.95);
+}
+
+.ide-brand-github-link .icon-svg {
+  width: 17px;
+  height: 17px;
+}
+
+@media (pointer: coarse) {
+  .ide-brand-github-link {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 @media (max-width: 48rem) {
   .topbar-label-collapsible {
     display: none;
