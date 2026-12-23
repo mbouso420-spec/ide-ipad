@@ -83,12 +83,24 @@ const IDENTICAL_ALLOWLIST = new Set([
   "settings.models.reqSingular",
   "settings.models.reqPlural",
   "settings.models.quotaReadyOpenRouter",
-  // Frases legítimamente idénticas entre español y portugués (cognados exactos)
+  // Frases legítimamente idénticas entre español y portugués / nombres técnicos (cognados exactos)
   "editor.panel.aria",
   "editor.symbolBar",
   "status.zen.title",
   "settings.models.connectedBadge",
-  "settings.models.configureTitle"
+  "settings.models.configureTitle",
+  "quickOpen.commandsTitle",
+  "project.tpl.ts.name",
+  "preview.title.rust",
+  "preview.title.go",
+  "preview.title.java",
+  "preview.title.csharp",
+  "preview.title.c",
+  "preview.title.cpp",
+  "preview.useRemoteCompiler",
+  "cRunner.modeAuto",
+  "cRunner.modeWandbox",
+  "cRunner.modeWasm"
 ]);
 
 function looksLikeMultiWordSpanishSentence(value) {

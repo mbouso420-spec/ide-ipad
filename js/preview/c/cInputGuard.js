@@ -186,6 +186,14 @@ const C_GUARDED_INPUT_FNS = new Set([
   "gets"
 ]);
 
+const CPP_CIN_READ_METHODS = new Set([
+  "get",
+  "getline",
+  "read",
+  "readsome",
+  "ignore"
+]);
+
 /**
  * Reescribe llamadas a funciones de entrada C/C++ (y `std::cin` / `getline`) a nivel léxico
  * sin usar `#define`, evitando corromper campos de `struct` (ej. `r.getchar`), literales o comentarios.
@@ -222,6 +230,24 @@ function rewriteCInteractiveInputTokens(src, isC) {
       break;
     }
     return k;
+  };
+
+  const getCinGuardExpr = (afterPos) => {
+    if (src[afterPos] === ">" && src[afterPos + 1] === ">") {
+      return "(__studio_check_cin_eof(true), std::cin)";
+    }
+    if (src[afterPos] === ".") {
+      const mStart = skipWsAndComments(afterPos + 1);
+      if (mStart < len && /[A-Za-z_]/.test(src[mStart])) {
+        let mEnd = mStart + 1;
+        while (mEnd < len && /[A-Za-z0-9_]/.test(src[mEnd])) mEnd += 1;
+        const mName = src.slice(mStart, mEnd);
+        if (CPP_CIN_READ_METHODS.has(mName)) {
+          return "(__studio_check_cin_eof(false), std::cin)";
+        }
+      }
+    }
+    return null;
   };
 
   while (i < len) {
@@ -337,16 +363,16 @@ function rewriteCInteractiveInputTokens(src, isC) {
               i = memberEnd;
               continue;
             }
-            if (
-              memberName === "cin" &&
-              ((src[afterMember] === ">" && src[afterMember + 1] === ">") || src[afterMember] === ".")
-            ) {
-              usesCin = true;
-              out.push("(__studio_check_cin_eof(), std::cin)");
-              prevSig = "::";
-              lastSig = "cin";
-              i = memberEnd;
-              continue;
+            if (memberName === "cin") {
+              const cinExpr = getCinGuardExpr(afterMember);
+              if (cinExpr) {
+                usesCin = true;
+                out.push(cinExpr);
+                prevSig = "::";
+                lastSig = "cin";
+                i = memberEnd;
+                continue;
+              }
             }
           }
         }
@@ -383,16 +409,15 @@ function rewriteCInteractiveInputTokens(src, isC) {
           lastSig = ident;
           continue;
         }
-        if (
-          !isC &&
-          ident === "cin" &&
-          ((src[afterIdent] === ">" && src[afterIdent + 1] === ">") || src[afterIdent] === ".")
-        ) {
-          usesCin = true;
-          out.push("(__studio_check_cin_eof(), std::cin)");
-          prevSig = lastSig;
-          lastSig = ident;
-          continue;
+        if (!isC && ident === "cin") {
+          const cinExpr = getCinGuardExpr(afterIdent);
+          if (cinExpr) {
+            usesCin = true;
+            out.push(cinExpr);
+            prevSig = lastSig;
+            lastSig = ident;
+            continue;
+          }
         }
       }
 
@@ -564,10 +589,13 @@ export function injectInteractiveInputGuard(code, filePath = "main.c", isC = tru
   if (!isC && (usesCin || usesCppGetline)) {
     lines.push(
       "#include <iostream>",
+      "#include <istream>",
       "#include <string>",
-      "static inline void __attribute__((unused)) __studio_check_cin_eof(void) {",
+      "static inline void __attribute__((unused)) __studio_check_cin_eof(bool skipWs = false) {",
       "  std::cout.flush();",
-      "  if (std::cin.peek() == std::char_traits<char>::eof()) __studio_wait_for_input();",
+      "  if (std::cin.fail() && !std::cin.eof()) return;",
+      "  if (skipWs && (std::cin.flags() & std::ios_base::skipws)) std::cin >> std::ws;",
+      "  if (std::cin.eof() || std::cin.peek() == std::char_traits<char>::eof()) __studio_wait_for_input();",
       "}"
     );
   }

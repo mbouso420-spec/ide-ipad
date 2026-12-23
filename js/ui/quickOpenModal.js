@@ -1,4 +1,5 @@
 import { icon } from "./icons.js";
+import { t } from "../i18n/i18n.js";
 import { keyboardRouter } from "./keyboardRouter.js";
 import { getLanguageIconSvg, getLanguageVisualMeta } from "../editor/languageConfig.js";
 
@@ -231,12 +232,12 @@ export function initQuickOpenModal({
     const isCommandMode = rawQuery.trim().startsWith(">");
 
     if (titleEl) {
-      titleEl.textContent = isCommandMode ? "Paleta de comandos" : "Ir al archivo";
+      titleEl.textContent = isCommandMode ? t("quickOpen.commandsTitle") : t("quickOpen.title");
     }
     if (input) {
       input.placeholder = isCommandMode
-        ? "Escribí una acción o comando del editor…"
-        : "Escribí el nombre del archivo o '>' para comandos…";
+        ? t("quickOpen.commandsPlaceholder")
+        : t("quickOpen.input.placeholder");
     }
 
     if (isCommandMode) {
@@ -257,7 +258,7 @@ export function initQuickOpenModal({
         kind: "command",
         cmd,
         shortName: cmd.title,
-        path: cmd.category || "Comando",
+        path: cmd.category || t("quickOpen.categoryDefault"),
         icon: cmd.icon || "sparkles",
         badge: cmd.shortcut || ""
       }));
@@ -312,10 +313,10 @@ export function initQuickOpenModal({
       const emptyLi = document.createElement("li");
       emptyLi.className = "quick-open-empty";
       emptyLi.textContent = isCommandMode
-        ? "No se encontraron comandos coincidentes."
+        ? t("quickOpen.emptyCommands")
         : (getFiles() || []).length === 0
-          ? "Este proyecto aún no tiene archivos."
-          : "No se encontraron archivos con ese nombre.";
+          ? t("quickOpen.emptyProject")
+          : t("quickOpen.emptyFiles");
       listEl.appendChild(emptyLi);
       return;
     }
@@ -335,7 +336,7 @@ export function initQuickOpenModal({
         ? item.path
         : item.path.includes("/")
           ? item.path.slice(0, item.path.lastIndexOf("/"))
-          : "raíz";
+          : t("quickOpen.root");
 
       const mainSpan = document.createElement("span");
       mainSpan.className = "quick-open-main";

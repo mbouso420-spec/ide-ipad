@@ -351,6 +351,89 @@ describe("v1.5.2: Errores de C, Panel de Diagnósticos, Cuotas Multi-IA, Persist
     assert.equal(wandboxCalls, 1);
     assert.equal(fallbackToWandbox.engine, "wandbox");
     assert.equal(fallbackToWandbox.stdout, "OK-WB");
+
+    // Si AUTO elige WASM pero falla por limitación del toolchain WASI (ej. __cxa_throw / exceptions disabled),
+    // cae automáticamente a Wandbox cuando hay red; en cambio un error de sintaxis común NO dispara fallback redundante.
+    let wbLimitationCalls = 0;
+    const toolchainFallback = await compileAndRunWithFallback({
+      mode: COMPILER_MODES.AUTO,
+      isOnline: true,
+      wasmWarm: true,
+      isCppFamily: true,
+      wandboxPayload: payload,
+      wasmPayload: {},
+      wasmFn: async () => ({
+        status: 1,
+        success: false,
+        stdout: "",
+        stderr: "",
+        compilerOut: "",
+        compilerErr: "wasm-ld: error: /tmp/app.o: undefined symbol: __cxa_allocate_exception"
+      }),
+      wandboxFn: async () => {
+        wbLimitationCalls += 1;
+        return { status: 0, success: true, stdout: "OK-CPP-WB", stderr: "", compilerOut: "", compilerErr: "" };
+      }
+    });
+    assert.equal(wbLimitationCalls, 1);
+    assert.equal(toolchainFallback.engine, "wandbox");
+    assert.equal(toolchainFallback.stdout, "OK-CPP-WB");
+
+    let wbSyntaxCalls = 0;
+    const syntaxNoFallback = await compileAndRunWithFallback({
+      mode: COMPILER_MODES.AUTO,
+      isOnline: true,
+      wasmWarm: true,
+      isCppFamily: true,
+      wandboxPayload: payload,
+      wasmPayload: {},
+      wasmFn: async () => ({
+        status: 1,
+        success: false,
+        stdout: "",
+        stderr: "",
+        compilerOut: "",
+        compilerErr: "main.cpp:3:5: error: expected ';' after expression"
+      }),
+      wandboxFn: async () => {
+        wbSyntaxCalls += 1;
+        return { status: 0, success: true, stdout: "", stderr: "", compilerOut: "", compilerErr: "" };
+      }
+    });
+    assert.equal(wbSyntaxCalls, 0);
+    assert.equal(syntaxNoFallback.engine, "wasm-clang");
+    assert.equal(syntaxNoFallback.success, false);
+
+    // clangWorker pasa -std=c++20 y -fno-exceptions para C++ (y -std=c17 sin -fno-exceptions para C)
+    let cppArgs = null;
+    await compileAndRunWithClang({
+      isC: false,
+      mainFileName: "app.cpp",
+      files: { "app.cpp": "int main(){return 0;}" },
+      runClangFn: async (args) => {
+        cppArgs = args;
+        const err = new Error("stop");
+        err.code = 1;
+        throw err;
+      }
+    });
+    assert.ok(cppArgs.includes("-std=c++20"), `esperaba -std=c++20 en ${cppArgs.join(" ")}`);
+    assert.ok(cppArgs.includes("-fno-exceptions"), `esperaba -fno-exceptions en ${cppArgs.join(" ")}`);
+
+    let cArgs = null;
+    await compileAndRunWithClang({
+      isC: true,
+      mainFileName: "app.c",
+      files: { "app.c": "int main(){return 0;}" },
+      runClangFn: async (args) => {
+        cArgs = args;
+        const err = new Error("stop");
+        err.code = 1;
+        throw err;
+      }
+    });
+    assert.ok(cArgs.includes("-std=c17"), `esperaba -std=c17 en ${cArgs.join(" ")}`);
+    assert.equal(cArgs.includes("-fno-exceptions"), false);
   });
 
   test("clangWorker cachea binario program.wasm para reutilizarlo entre ejecuciones con distinto stdin", async () => {

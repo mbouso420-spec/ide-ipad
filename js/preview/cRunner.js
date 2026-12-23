@@ -13,6 +13,7 @@ import {
   ensureOriginPreconnect
 } from "./previewUtils.js";
 import { hydrateIcons } from "../ui/icons.js";
+import { t } from "../i18n/i18n.js";
 import {
   WAIT_INPUT_MARKER,
   sanitizeLoopOutput,
@@ -110,7 +111,7 @@ export function mountCRunnerView(containerEl, {
   const companionCount = initialPayload.codes.length;
   const companionLabel = companionCount > 0
     ? `+ ${companionCount} archivo(s) vinculado(s): ${initialPayload.codes.map((c) => c.file).join(", ")}`
-    : "Archivo único";
+    : t("cRunner.singleFile");
 
   const shell = document.createElement("div");
   shell.className = "c-runner-shell";
@@ -143,12 +144,12 @@ export function mountCRunnerView(containerEl, {
   if (isCppFamily) {
     modeSelect = document.createElement("select");
     modeSelect.className = "field-control c-compiler-select";
-    modeSelect.setAttribute("aria-label", "Motor de compilación C/C++");
-    modeSelect.title = "Auto intenta Wandbox y usa Clang WASM offline si no hay conexión";
+    modeSelect.setAttribute("aria-label", t("cRunner.modeAria"));
+    modeSelect.title = t("cRunner.modeTitle");
     const opts = [
-      { value: COMPILER_MODES.AUTO, label: "Auto (Wandbox → WASM)" },
-      { value: COMPILER_MODES.WANDBOX, label: "Solo Wandbox (online)" },
-      { value: COMPILER_MODES.WASM, label: "Clang WASM (offline)" }
+      { value: COMPILER_MODES.AUTO, label: t("cRunner.modeAuto") },
+      { value: COMPILER_MODES.WANDBOX, label: t("cRunner.modeWandbox") },
+      { value: COMPILER_MODES.WASM, label: t("cRunner.modeWasm") }
     ];
     for (const optDef of opts) {
       const opt = document.createElement("option");
@@ -169,13 +170,13 @@ export function mountCRunnerView(containerEl, {
   const btnCompile = document.createElement("button");
   btnCompile.type = "button";
   btnCompile.className = "btn btn-primary btn-sm btn-c-compile";
-  btnCompile.innerHTML = '<span data-icon="play"></span><span>Compilar y Ejecutar</span> <span class="c-key-hint" style="opacity:0.75;font-size:11px;">(Ctrl+Enter)</span>';
+  btnCompile.innerHTML = `<span data-icon="play"></span><span>${escapeHtml(t("cRunner.compileAndRun"))}</span> <span class="c-key-hint" style="opacity:0.75;font-size:11px;">(Ctrl+Enter)</span>`;
 
   const btnStop = document.createElement("button");
   btnStop.type = "button";
   btnStop.className = "btn btn-ghost btn-sm btn-c-stop";
-  btnStop.title = "Detener la compilación o ejecución actual";
-  btnStop.textContent = "Detener";
+  btnStop.title = t("cRunner.stop.title");
+  btnStop.textContent = t("cRunner.stop");
   btnStop.hidden = true;
 
   headerActions.append(btnStop, btnCompile);
@@ -187,7 +188,7 @@ export function mountCRunnerView(containerEl, {
   stdinDetails.className = "c-stdin-details";
   const stdinSummary = document.createElement("summary");
   stdinSummary.className = "c-section-label c-stdin-summary";
-  stdinSummary.textContent = "Entrada estándar por lotes (avanzado / batch stdin)";
+  stdinSummary.textContent = t("cRunner.batchStdinSummary");
   stdinDetails.appendChild(stdinSummary);
 
   const stdinCard = document.createElement("div");
@@ -197,17 +198,17 @@ export function mountCRunnerView(containerEl, {
   stdinHeader.className = "c-stdin-header";
   const stdinLabel = document.createElement("label");
   stdinLabel.className = "c-section-label";
-  stdinLabel.textContent = "Entrada estándar preconfigurada (lote completo):";
+  stdinLabel.textContent = t("cRunner.batchStdinLabel");
   const stdinHelp = document.createElement("span");
   stdinHelp.className = "c-stdin-help";
-  stdinHelp.textContent = "Para enviar todas las entradas de antemano";
+  stdinHelp.textContent = t("cRunner.batchStdinHelp");
   stdinHeader.append(stdinLabel, stdinHelp);
 
   const stdinTextarea = document.createElement("textarea");
   stdinTextarea.className = "c-stdin-textarea code-font";
   stdinTextarea.placeholder = hasInteractiveInput
-    ? "Opcional: Si querés enviar todo junto de una sola vez (ej: 1\\n10 20\\n5)..."
-    : "Escribí aquí los datos de entrada por lotes...";
+    ? t("cRunner.batchStdinPlaceholderInteractive")
+    : t("cRunner.batchStdinPlaceholder");
   stdinTextarea.spellcheck = false;
   stdinTextarea.setAttribute("autocorrect", "off");
   stdinTextarea.setAttribute("autocapitalize", "off");
@@ -226,7 +227,7 @@ export function mountCRunnerView(containerEl, {
 
   const stdinHistoryLabel = document.createElement("span");
   stdinHistoryLabel.className = "c-stdin-history-label";
-  stdinHistoryLabel.textContent = "Entradas recientes:";
+  stdinHistoryLabel.textContent = t("cRunner.recentInputs");
   stdinHistoryLabel.style.fontSize = "11px";
   stdinHistoryLabel.style.opacity = "0.8";
 
@@ -279,12 +280,12 @@ export function mountCRunnerView(containerEl, {
   const btnClearStdin = document.createElement("button");
   btnClearStdin.type = "button";
   btnClearStdin.className = "btn btn-ghost btn-sm btn-c-clear-stdin";
-  btnClearStdin.textContent = "Limpiar";
+  btnClearStdin.textContent = t("diagnostics.clear");
 
   const btnSendStdin = document.createElement("button");
   btnSendStdin.type = "button";
   btnSendStdin.className = "btn btn-primary btn-sm btn-c-send-stdin";
-  btnSendStdin.innerHTML = '<span data-icon="play"></span><span>Ejecutar por lotes</span>';
+  btnSendStdin.innerHTML = `<span data-icon="play"></span><span>${escapeHtml(t("cRunner.runBatch"))}</span>`;
 
   stdinFooter.append(btnClearStdin, btnSendStdin);
   stdinCard.append(stdinHeader, stdinTextarea, stdinHistoryWrap, stdinFooter);
@@ -297,15 +298,15 @@ export function mountCRunnerView(containerEl, {
   termHeader.className = "c-terminal-header";
   const termTitle = document.createElement("span");
   termTitle.className = "c-section-label";
-  termTitle.textContent = "Terminal Interactiva";
+  termTitle.textContent = t("cRunner.terminalTitle");
   const termStatus = document.createElement("span");
   termStatus.className = "c-term-status is-idle";
-  termStatus.textContent = "Listo para compilar";
+  termStatus.textContent = t("cRunner.readyToCompile");
   termHeader.append(termTitle, termStatus);
 
   const termBody = document.createElement("div");
   termBody.className = "c-terminal-body code-font";
-  termBody.textContent = "Iniciando compilador en Wandbox...";
+  termBody.textContent = t("cRunner.startingWandbox");
 
   let errLinesController = null;
   const resetErrLineListeners = () => {
@@ -325,8 +326,8 @@ export function mountCRunnerView(containerEl, {
   termInput.type = "text";
   termInput.className = "c-terminal-input code-font";
   termInput.placeholder = hasInteractiveInput
-    ? "Escribí tu respuesta aquí y presioná Enter..."
-    : "Escribí un comando o datos y presioná Enter...";
+    ? t("cRunner.termPlaceholderInteractive")
+    : t("cRunner.termPlaceholder");
   termInput.autocomplete = "off";
   termInput.spellcheck = false;
   termInput.setAttribute("autocorrect", "off");
@@ -339,13 +340,13 @@ export function mountCRunnerView(containerEl, {
   const btnSendStep = document.createElement("button");
   btnSendStep.type = "button";
   btnSendStep.className = "btn btn-primary btn-sm btn-c-send-step";
-  btnSendStep.innerHTML = '<span data-icon="play"></span><span>Enviar</span>';
+  btnSendStep.innerHTML = `<span data-icon="play"></span><span>${escapeHtml(t("cRunner.send"))}</span>`;
 
   const btnReset = document.createElement("button");
   btnReset.type = "button";
   btnReset.className = "btn btn-ghost btn-sm btn-c-reset-step";
-  btnReset.title = "Reiniciar la terminal interactiva desde el principio";
-  btnReset.textContent = "Reiniciar";
+  btnReset.title = t("cRunner.reset.title");
+  btnReset.textContent = t("cRunner.reset");
 
   termInputBar.append(termPrompt, termInput, btnSendStep, btnReset);
   termCard.append(termHeader, termBody, termInputBar);
@@ -493,7 +494,7 @@ export function mountCRunnerView(containerEl, {
         onPhase: (phase) => {
           if (isDestroyed) return;
           if (phase === "loading-toolchain") {
-            termStatus.textContent = "Descargando Clang WASM (~23 MB, 1ra vez)...";
+            termStatus.textContent = "Descargando Clang WASM (~100 MB, 1ra vez)...";
           } else if (phase === "compiling") {
             termStatus.textContent = "Compilando offline en Clang WASM...";
           } else if (phase === "running-cached") {
@@ -570,8 +571,19 @@ export function mountCRunnerView(containerEl, {
       const blockingErrors = compilerErrors.filter((e) => e.severity !== "warning");
 
       if (blockingErrors.length > 0 || !res.success) {
+        const hasCompilerOutput = Boolean((res.compilerErr || res.compilerOut || "").trim());
+        const isRuntimeExitFailure =
+          !hasCompilerOutput &&
+          blockingErrors.length === 0 &&
+          Number.isFinite(res.status) &&
+          res.status !== 0;
+        const fallbackErrMsg = isRuntimeExitFailure
+          ? `El programa finalizó en tiempo de ejecución con código de salida ${res.status}.`
+          : "Error de compilación desconocido";
         termStatus.className = "c-term-status is-err";
-        termStatus.textContent = `Falló compilación / ejecución (código ${res.status}) — ${ms} ms`;
+        termStatus.textContent = isRuntimeExitFailure
+          ? `Ejecución finalizada con error (código ${res.status}) — ${ms} ms${engineTag}`
+          : `Falló compilación / ejecución (código ${res.status}) — ${ms} ms${engineTag}`;
         termBody.innerHTML = "";
         resetErrLineListeners();
         const compBlock = document.createElement("div");
@@ -677,7 +689,7 @@ export function mountCRunnerView(containerEl, {
             }
           }
         } else {
-          compBlock.textContent = rawErrText || "Error de compilación desconocido";
+          compBlock.textContent = rawErrText || fallbackErrMsg;
         }
 
         if (cleanResStdout.trim()) {
@@ -693,7 +705,7 @@ export function mountCRunnerView(containerEl, {
         emitOutput({
           type: "log",
           level: "error",
-          text: rawErrText || "Error de compilación desconocido"
+          text: rawErrText || fallbackErrMsg
         });
         onCompilerResult({ success: false, errors: compilerErrors });
         return;

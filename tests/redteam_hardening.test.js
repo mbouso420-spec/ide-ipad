@@ -678,7 +678,7 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       assert.equal(pollRes.exitCode, 0, "poll_oneoff debe copiar los 8 bytes completos de userdata");
     });
 
-    test("cRunner protege C++, getc/fgetc/fscanf/getline/gets sin dañar struct r.getchar y ofrece botón Detener", () => {
+    test("cRunner protege C++, getc/fgetc/fscanf/getline/gets sin dañar struct r.getchar y ofrece botón Detener", async () => {
       const cStruct = "struct R { int (*getchar)(void); }; void f(struct R r) { r.getchar(); int c = getchar(); int d = fgetc(stdin); }";
       const guardedC = injectInteractiveInputGuard(cStruct, "main.c", true);
       assert.ok(guardedC.includes("int (*getchar)(void);"), "No debe corromper puntero a función en struct");
@@ -687,9 +687,16 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       assert.ok(guardedC.includes("__studio_fgetc(stdin)"), "Debe proteger fgetc()");
       assert.equal(guardedC.includes("#define getchar"), false, "No debe usar macro global #define getchar");
 
-      const cppSrc = '#include <iostream>\nint main(){ int x; std::cin >> x; std::string s; std::getline(std::cin, s); }';
+      const cppSrc =
+        '#include <iostream>\nint main(){ std::cin.tie(nullptr); int x, y; std::cin >> x; std::cin >> y; if (std::cin.fail()) std::cin.clear(); std::string s; std::getline(std::cin, s); char c; std::cin.get(c); }';
       const guardedCpp = injectInteractiveInputGuard(cppSrc, "main.cpp", false);
-      assert.ok(guardedCpp.includes("__studio_check_cin_eof"));
+      assert.ok(guardedCpp.includes("__studio_check_cin_eof(bool skipWs = false)"));
+      assert.ok(guardedCpp.includes("std::cin >> std::ws;"), "cin >> debe consumir whitespace pendiente antes de comprobar EOF");
+      assert.ok(guardedCpp.includes("(__studio_check_cin_eof(true), std::cin) >> x;"), "std::cin >> debe pasar skipWs=true");
+      assert.ok(guardedCpp.includes("(__studio_check_cin_eof(false), std::cin).get(c);"), "std::cin.get debe pasar skipWs=false");
+      assert.ok(guardedCpp.includes("std::cin.tie(nullptr);"), "No debe interceptar métodos de configuración como std::cin.tie");
+      assert.ok(guardedCpp.includes("std::cin.fail()"), "No debe interceptar std::cin.fail()");
+      assert.ok(guardedCpp.includes("std::cin.clear()"), "No debe interceptar std::cin.clear()");
       assert.ok(guardedCpp.includes("__studio_cpp_getline"));
       assert.ok(
         guardedCpp.includes("static_cast<const void*>(&is) == static_cast<const void*>(&std::cin)"),
@@ -708,6 +715,25 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       assert.ok(stopBtn, "mountCRunnerView debe renderizar botón dedicado Detener (.btn-c-stop)");
       assert.equal(stopBtn.textContent, "Detener");
       runner.destroy();
+
+      const runtimeErrHost = document.createElement("div");
+      const runtimeRunner = mountCRunnerView(runtimeErrHost, {
+        activeFile: { path: "main.cpp", shortName: "main.cpp", content: "int main(){return 1;}" },
+        initialMode: "wandbox",
+        fetchFn: async () =>
+          new Response(JSON.stringify({ status: "1", program_output: "", program_error: "", compiler_error: "", compiler_output: "" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" }
+          })
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      const errBlockText = runtimeErrHost.querySelector(".c-term-comp-err")?.textContent || "";
+      assert.ok(
+        errBlockText.includes("tiempo de ejecución") && errBlockText.includes("1"),
+        `Salida runtime no-cero sin stderr debe reportar código de salida real, obtenido: ${errBlockText}`
+      );
+      assert.equal(errBlockText.includes("Error de compilación desconocido"), false);
+      runtimeRunner.destroy();
     });
   });
 
@@ -1046,9 +1072,9 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       }
     });
 
-    test("sw.js (v57) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa", async () => {
+    test("sw.js (v59) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa", async () => {
       const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-      assert.ok(swCode.includes('const SHELL_CACHE = "studio-ide-shell-v58";'));
+      assert.ok(swCode.includes('const SHELL_CACHE = "studio-ide-shell-v59";'));
 
       const listeners = new Map();
       const cacheStore = new Map();
@@ -1076,7 +1102,7 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
         setTimeout,
         clearTimeout,
         console: { warn() {}, error() {}, log() {} },
-        caches: { open: async () => fakeCache, keys: async () => ["studio-ide-shell-v58"], delete: async () => true },
+        caches: { open: async () => fakeCache, keys: async () => ["studio-ide-shell-v59"], delete: async () => true },
         fetch: async (input) => {
           const u = typeof input === "string" ? input : input.url;
           if (u.endsWith("/manifest.json")) {

@@ -1,4 +1,5 @@
 import { THEME_CATALOG, THEME_STORAGE_KEY, applyTheme } from "../ui/themeManager.js";
+import { t } from "../i18n/i18n.js";
 
 /**
  * Construye el catálogo de comandos de la paleta rápida (Cmd/Ctrl + K / '>').
@@ -34,40 +35,40 @@ export function createCommandPaletteCommands({
   return [
     {
       id: "format-code",
-      title: "Formatear documento",
-      category: "Editor",
+      title: t("cmd.formatCode"),
+      category: t("cmd.cat.editor"),
       icon: "alignLeft",
       shortcut: "Shift+Alt+F",
       run: () => formatActiveDocument()
     },
     {
       id: "toggle-zen",
-      title: layout.isZenMode() ? "Salir del Modo Zen" : "Modo Zen / Enfoque total",
-      category: "Vista",
+      title: layout.isZenMode() ? t("cmd.zenExit") : t("cmd.zenEnter"),
+      category: t("cmd.cat.view"),
       icon: layout.isZenMode() ? "minimize" : "maximize",
       shortcut: "Cmd+Alt+Z",
       run: () => layout.toggleZenMode()
     },
     {
       id: "toggle-explorer",
-      title: layout.isLeftPanelOpen() ? "Ocultar panel del Explorador" : "Mostrar panel del Explorador",
-      category: "Vista",
+      title: layout.isLeftPanelOpen() ? t("cmd.explorerHide") : t("cmd.explorerShow"),
+      category: t("cmd.cat.view"),
       icon: "panelLeft",
       shortcut: "Cmd+B",
       run: () => layout.toggleLeftPanel()
     },
     {
       id: "toggle-assistant",
-      title: layout.isRightPanelOpen() ? "Ocultar panel del Asistente IA" : "Mostrar panel del Asistente IA",
-      category: "Vista",
+      title: layout.isRightPanelOpen() ? t("cmd.assistantHide") : t("cmd.assistantShow"),
+      category: t("cmd.cat.view"),
       icon: "panelRight",
       shortcut: "Cmd+J",
       run: () => layout.toggleRightPanel()
     },
     {
       id: "toggle-bottom-drawer",
-      title: "Alternar consola inferior",
-      category: "Vista",
+      title: t("cmd.toggleBottomDrawer"),
+      category: t("cmd.cat.view"),
       icon: "terminal",
       shortcut: "Cmd+`",
       run: () => {
@@ -81,80 +82,80 @@ export function createCommandPaletteCommands({
     },
     {
       id: "live-preview",
-      title: "Ejecutar vista previa web en vivo",
-      category: "Ejecución",
+      title: t("cmd.livePreview"),
+      category: t("cmd.cat.run"),
       icon: "play",
       shortcut: "",
       run: () => document.getElementById("btn-live-preview")?.click()
     },
     {
       id: "split-editor",
-      title: "Dividir editor en dos paneles (Split View)",
-      category: "Editor",
+      title: t("cmd.splitEditor"),
+      category: t("cmd.cat.editor"),
       icon: "columns",
       shortcut: "Cmd+\\",
       run: () => document.getElementById("btn-editor-split")?.click()
     },
     {
       id: "toggle-word-wrap",
-      title: "Alternar ajuste de línea (Word Wrap)",
-      category: "Editor",
+      title: t("cmd.toggleWordWrap"),
+      category: t("cmd.cat.editor"),
       icon: "wrapText",
       shortcut: "",
       run: () => document.getElementById("btn-editor-wrap")?.click()
     },
     {
       id: "toggle-minimap",
-      title: "Alternar minimapa",
-      category: "Editor",
+      title: t("cmd.toggleMinimap"),
+      category: t("cmd.cat.editor"),
       icon: "layout",
       shortcut: "",
       run: () => document.getElementById("btn-editor-minimap")?.click()
     },
     {
       id: "toggle-symbols",
-      title: "Alternar teclado táctil y barra de símbolos",
-      category: "Editor",
+      title: t("cmd.toggleSymbols"),
+      category: t("cmd.cat.editor"),
       icon: "keyboard",
       shortcut: "",
       run: () => document.getElementById("btn-toggle-symbols")?.click()
     },
     {
       id: "global-search",
-      title: "Buscar en todo el proyecto",
-      category: "Buscar",
+      title: t("cmd.globalSearch"),
+      category: t("cmd.cat.search"),
       icon: "fileSearch",
       shortcut: "Cmd+Shift+F",
       run: () => getGlobalSearchModal()?.open?.()
     },
     {
       id: "settings",
-      title: "Configuración y atajos de teclado",
-      category: "Ajustes",
+      title: t("cmd.settings"),
+      category: t("cmd.cat.settings"),
       icon: "settings",
       shortcut: "Cmd+,",
       run: () => getSettingsModal()?.open?.()
     },
     {
       id: "github-sync",
-      title: "Sincronización con GitHub (Repositorio / Commit)",
-      category: "Git",
+      title: t("cmd.githubSync"),
+      category: t("cmd.cat.git"),
       icon: "gitBranch",
       shortcut: "",
       run: () => document.getElementById("btn-open-github")?.click()
     },
     {
       id: "export-zip",
-      title: "Descargar proyecto completo como archivo ZIP",
-      category: "Proyecto",
+      title: t("cmd.exportZip"),
+      category: t("cmd.cat.project"),
       icon: "layers",
       shortcut: "",
       run: () => document.getElementById("btn-export-zip")?.click()
     },
     {
       id: "new-file",
-      title: "Nuevo archivo en proyecto",
-      category: "Proyecto",
+      title: t("cmd.newFile"),
+      category: t("cmd.cat.project"),
       icon: "plus",
       shortcut: "",
       run: () => {
@@ -165,8 +166,8 @@ export function createCommandPaletteCommands({
     },
     {
       id: "new-folder",
-      title: "Nueva carpeta en proyecto",
-      category: "Proyecto",
+      title: t("cmd.newFolder"),
+      category: t("cmd.cat.project"),
       icon: "folderPlus",
       shortcut: "",
       run: () => {
@@ -177,8 +178,8 @@ export function createCommandPaletteCommands({
     },
     ...THEME_CATALOG.map((theme) => ({
       id: `theme-${theme.id}`,
-      title: `Tema: ${theme.label}`,
-      category: "Tema",
+      title: t("cmd.themePrefix", { label: theme.label }),
+      category: t("cmd.cat.theme"),
       icon: "sparkles",
       shortcut: "",
       run: () => {
@@ -194,8 +195,8 @@ export function createCommandPaletteCommands({
     })),
     {
       id: "clear-chat",
-      title: "Asistente IA: Limpiar conversación",
-      category: "Asistente",
+      title: t("cmd.clearChat"),
+      category: t("cmd.cat.assistant"),
       icon: "trash",
       shortcut: "",
       run: () => document.getElementById("btn-ai-clear-chat")?.click()

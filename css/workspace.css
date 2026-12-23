@@ -818,9 +818,18 @@
 }
 
 .ide-dialog-preview {
-  width: min(1080px, calc(100% - var(--space-lg)));
+  width: min(1180px, calc(100% - var(--space-lg)));
   height: min(760px, calc(var(--vvh) - var(--space-lg)));
   max-height: calc(var(--vvh) - var(--space-lg));
+}
+
+.ide-dialog-preview .dialog-header {
+  flex-wrap: wrap;
+  row-gap: var(--space-xs);
+}
+
+.ide-dialog-preview .dialog-title {
+  white-space: nowrap;
 }
 
 .dialog-footer {
@@ -939,6 +948,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
+  margin-inline-start: auto;
   gap: var(--space-xs);
 }
 
@@ -994,6 +1005,9 @@
 }
 
 .preview-page-select {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 108px;
   max-width: 170px;
   min-height: var(--control-height-sm);
   padding-block: var(--space-3xs);
@@ -1922,6 +1936,7 @@
   .tree-node-btn,
   .tree-context-item,
   .quick-open-item,
+  .preview-page-select,
   .preview-log-jump-btn,
   .preview-log-ai-btn,
   .c-err-ai-btn,

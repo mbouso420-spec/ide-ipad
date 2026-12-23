@@ -13,6 +13,7 @@ import { downloadBlob, isTouchOrMobileDevice } from "../utils/dom.js";
 import { readStoredValue, saveStoredValue } from "../utils/storage.js";
 import { createPreviewConsolePanel } from "./preview/previewConsolePanel.js";
 import { createDeviceFrameController } from "./preview/deviceFrameController.js";
+import { t } from "../i18n/i18n.js";
 
 const PREVIEW_DOCK_MODE_KEY = "ide.preview.dockMode";
 const PREVIEW_AUTORELOAD_KEY = "ide.preview.autoReload";
@@ -818,14 +819,14 @@ export function initLivePreviewModal({
       dockBtn.setAttribute(
         "title",
         isDockedActive
-          ? "Desacoplar vista previa a ventana modal"
-          : "Acoplar vista previa junto al editor (pantallas anchas / iPad horizontal)"
+          ? t("preview.undock.title")
+          : t("preview.dock.title")
       );
       const labelSpan = dockBtn.querySelector?.("span");
       if (labelSpan) {
-        labelSpan.textContent = isDockedActive ? "Desacoplar" : "Acoplar";
+        labelSpan.textContent = isDockedActive ? t("preview.undock") : t("preview.dock");
       } else {
-        dockBtn.textContent = isDockedActive ? "Desacoplar" : "Acoplar";
+        dockBtn.textContent = isDockedActive ? t("preview.undock") : t("preview.dock");
       }
     }
     if (autoReloadBtn) {
@@ -1455,27 +1456,27 @@ export function initLivePreviewModal({
   }
 
   function resolvePreviewHeaderTitle(activeFile) {
-    if (!activeFile || !activeFile.path) return "Vista previa";
+    if (!activeFile || !activeFile.path) return t("preview.title.generic");
     const ext = getFileExtension(activeFile.path);
-    if (HTML_EXTENSIONS.has(ext)) return "Vista previa de HTML";
-    if (JS_EXTENSIONS.has(ext)) return "Vista previa de JS";
-    if (CSS_EXTENSIONS.has(ext)) return "Vista previa de CSS";
-    if (PYTHON_EXTENSIONS.has(ext)) return "Vista previa de Python";
-    if (MARKDOWN_EXTENSIONS.has(ext)) return "Vista previa de Markdown";
-    if (SQL_EXTENSIONS.has(ext)) return "Vista previa de SQL (SQLite)";
+    if (HTML_EXTENSIONS.has(ext)) return t("preview.title.html");
+    if (JS_EXTENSIONS.has(ext)) return t("preview.title.js");
+    if (CSS_EXTENSIONS.has(ext)) return t("preview.title.css");
+    if (PYTHON_EXTENSIONS.has(ext)) return t("preview.title.python");
+    if (MARKDOWN_EXTENSIONS.has(ext)) return t("preview.title.markdown");
+    if (SQL_EXTENSIONS.has(ext)) return t("preview.title.sql");
     if (TS_EXTENSIONS.has(ext)) {
-      if (tsRunOverride === "compiler") return "Compilador TypeScript";
-      return ext === "tsx" ? "Vista previa de TSX (Offline)" : "Vista previa de TypeScript (Offline)";
+      if (tsRunOverride === "compiler") return t("preview.title.tsCompiler");
+      return ext === "tsx" ? t("preview.title.tsxOffline") : t("preview.title.tsOffline");
     }
-    if (ext === "rs") return "Compilador Rust (rustc)";
-    if (ext === "go") return "Compilador Go (golang)";
-    if (JAVA_EXTENSIONS.has(ext)) return "Compilador Java (OpenJDK)";
-    if (CSHARP_EXTENSIONS.has(ext)) return "Compilador C# (.NET)";
-    if (ext === "h" || ext === "hpp") return ext === "h" ? "Cabecera C (.h)" : "Cabecera C++ (.hpp)";
-    if (C_EXTENSIONS.has(ext)) return "Compilador C (GCC)";
-    if (CPP_EXTENSIONS.has(ext)) return "Compilador C++ (G++)";
-    if (IMAGE_EXTENSIONS.has(ext)) return "Vista previa de Imagen";
-    return "Vista previa";
+    if (ext === "rs") return t("preview.title.rust");
+    if (ext === "go") return t("preview.title.go");
+    if (JAVA_EXTENSIONS.has(ext)) return t("preview.title.java");
+    if (CSHARP_EXTENSIONS.has(ext)) return t("preview.title.csharp");
+    if (ext === "h" || ext === "hpp") return ext === "h" ? t("preview.title.headerC") : t("preview.title.headerCpp");
+    if (C_EXTENSIONS.has(ext)) return t("preview.title.c");
+    if (CPP_EXTENSIONS.has(ext)) return t("preview.title.cpp");
+    if (IMAGE_EXTENSIONS.has(ext)) return t("preview.title.image");
+    return t("preview.title.generic");
   }
 
   function primePreviewHeaderForOpen() {
@@ -1669,23 +1670,7 @@ export function initLivePreviewModal({
   async function showCRunnerView(activeFile, companionFiles = [], expectedSeq = renderSeq, projectId = "") {
     previewSessionActive = true;
     const ext = getFileExtension(activeFile.path);
-    const isC = C_EXTENSIONS.has(ext);
-    let runnerTitle;
-    if (ext === "rs") {
-      runnerTitle = "Compilador Rust (rustc)";
-    } else if (ext === "go") {
-      runnerTitle = "Compilador Go (golang)";
-    } else if (JAVA_EXTENSIONS.has(ext)) {
-      runnerTitle = "Compilador Java (OpenJDK)";
-    } else if (CSHARP_EXTENSIONS.has(ext)) {
-      runnerTitle = "Compilador C# (.NET)";
-    } else if (TS_EXTENSIONS.has(ext)) {
-      runnerTitle = "Compilador TypeScript";
-    } else if (ext === "h" || ext === "hpp") {
-      runnerTitle = ext === "h" ? "Cabecera C (.h)" : "Cabecera C++ (.hpp)";
-    } else {
-      runnerTitle = isC ? "Compilador C (GCC)" : "Compilador C++ (G++)";
-    }
+    const runnerTitle = resolvePreviewHeaderTitle(activeFile);
     currentConsoleSource = runnerTitle;
     stopIframe();
     clearConsoleOutput();

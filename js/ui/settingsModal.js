@@ -56,7 +56,7 @@ import {
   fetchLiveFreeModels
 } from "../ai/providers.js";
 
-export const APP_VERSION = "1.8.0";
+export const APP_VERSION = "1.9.0";
 const SW_SHELL_CACHE_PREFIX = "studio-ide-shell-";
 const MAX_VAULT_FILE_BYTES = 1024 * 1024;
 const QUOTA_TICK_INTERVAL_MS = 1000;
@@ -1032,11 +1032,15 @@ export function initSettingsModal({
             : t("settings.models.badgeDisconnected");
         const isCheckingThis = verifyInfo?.status === "checking";
 
+        const providerTitleKey = `settings.models.provider.${p.id}`;
+        const translatedProviderName = t(providerTitleKey);
+        const providerDisplayName = translatedProviderName !== providerTitleKey ? translatedProviderName : p.name;
+
         return `
         <div class="models-provider-item ${isCurrentActive ? "is-active-provider" : ""}" role="listitem">
           <div class="models-provider-top">
             <div class="models-provider-header">
-              <span class="models-provider-name">${escapeHtml(p.name)}</span>
+              <span class="models-provider-name">${escapeHtml(providerDisplayName)}</span>
               ${isCurrentActive ? `<span class="models-active-pill">${escapeHtml(t("settings.models.inUsePill"))}</span>` : ""}
               <span class="models-status-badge ${statusBadgeClass}">
                 ${escapeHtml(statusBadgeLabel)}

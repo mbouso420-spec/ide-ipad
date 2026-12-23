@@ -818,6 +818,7 @@
   min-width: 0;
   overflow: hidden;
   flex-shrink: 0;
+  container-type: inline-size;
 }
 
 .editor-split-title {
@@ -864,10 +865,22 @@
   border: var(--rule-hair) solid var(--color-rule);
   border-radius: var(--radius-control);
   color: var(--color-ink);
-  flex: 1 1 56px;
+  flex: 1 1 96px;
   min-width: 0;
-  max-width: 160px;
+  max-width: 220px;
   cursor: pointer;
+}
+
+@container (max-width: 420px) {
+  .editor-split-sync-label {
+    display: none;
+  }
+}
+
+@container (max-width: 340px) {
+  .editor-split-title {
+    display: none;
+  }
 }
 
 @media (max-width: 40rem) {

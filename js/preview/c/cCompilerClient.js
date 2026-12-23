@@ -607,6 +607,16 @@ export function compileAndRunClangWorker(
   });
 }
 
+function isWasmToolchainLimitationResult(res) {
+  if (!res || res.success) return false;
+  const errText = `${res.compilerErr || ""}\n${res.compilerOut || ""}`;
+  return (
+    /cannot use '(?:try|throw)' with exceptions disabled/i.test(errText) ||
+    /wasm-ld:\s*error:.*undefined symbol:\s*__(?:cxa_|pthread_|wasi_)/i.test(errText) ||
+    /error:\s*<thread>\s+is not supported/i.test(errText)
+  );
+}
+
 /**
  * Orquesta compilación en modo Auto (Wandbox -> fallback Clang WASM offline), Solo Wandbox o Solo WASM.
  */
@@ -655,6 +665,16 @@ export async function compileAndRunWithFallback({
     onStatus(`${decision.reason}: usando Clang WASM local...`);
     try {
       const wasmRes = await wasmFn(wasmPayload);
+      if (isOnline && isWasmToolchainLimitationResult(wasmRes)) {
+        onStatus("Limitación del toolchain Clang WASM — cambiando a Wandbox...");
+        const res = await wandboxFn(wandboxPayload);
+        return {
+          ...res,
+          engine: "wandbox",
+          usedFallback: true,
+          fallbackReason: "Limitación del entorno WASI/Clang WASM"
+        };
+      }
       return {
         ...wasmRes,
         engine: "wasm-clang",

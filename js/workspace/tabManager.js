@@ -1,5 +1,6 @@
 import { icon } from "../ui/icons.js";
 import { getLanguageIconSvg, getLanguageVisualMeta } from "../editor/languageConfig.js";
+import { t } from "../i18n/i18n.js";
 import { readStoredValue, saveStoredValue } from "../utils/storage.js";
 
 const SESSION_TABS_KEY_PREFIX = "ide.workspace.sessionTabs.";
@@ -224,8 +225,8 @@ export function createTabManager({
       if (dirty) {
         const dirtyDot = document.createElement("span");
         dirtyDot.className = "editor-tab-dirty";
-        dirtyDot.title = "Modificado frente al repositorio";
-        dirtyDot.setAttribute("aria-label", "Modificado");
+        dirtyDot.title = t("tabs.dirty.title");
+        dirtyDot.setAttribute("aria-label", t("tabs.dirty.aria"));
         selectBtn.appendChild(dirtyDot);
       }
 
@@ -233,15 +234,15 @@ export function createTabManager({
       splitBtn.type = "button";
       splitBtn.className = "editor-tab-split";
       splitBtn.dataset.tabId = file.id;
-      splitBtn.title = "Abrir en panel derecho";
-      splitBtn.setAttribute("aria-label", `Abrir ${file.shortName} en panel derecho`);
+      splitBtn.title = t("tabs.split.title");
+      splitBtn.setAttribute("aria-label", t("tabs.split.aria", { name: file.shortName }));
       splitBtn.innerHTML = icon("columns");
 
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
       closeBtn.className = "editor-tab-close";
       closeBtn.dataset.tabId = file.id;
-      closeBtn.setAttribute("aria-label", `Cerrar pestaña ${file.shortName}`);
+      closeBtn.setAttribute("aria-label", t("tabs.close.aria", { name: file.shortName }));
       closeBtn.innerHTML = icon("x");
 
       wrapper.append(selectBtn, splitBtn, closeBtn);

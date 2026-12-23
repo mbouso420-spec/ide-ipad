@@ -184,10 +184,12 @@ export async function compileAndRunWithClang({
   };
 
   const compilerCmd = isC ? "clang" : "clang++";
+  const langFlags = isC ? ["-std=c17"] : ["-std=c++20", "-fno-exceptions"];
   const args = [
     compilerCmd,
     safeMain,
     ...safeExtras,
+    ...langFlags,
     safeOpt,
     "-Wall",
     "-ferror-limit=5",

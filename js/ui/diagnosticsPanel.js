@@ -1,5 +1,6 @@
 import { escapeHtml } from "../utils/dom.js";
 import { icon } from "./icons.js";
+import { t } from "../i18n/i18n.js";
 
 /**
  * Panel táctil y accesible de Diagnósticos (errores y advertencias) para iPadOS y escritorio.
@@ -72,7 +73,7 @@ export function initDiagnosticsPanel({
 
     const title = document.createElement("span");
     title.className = "diagnostics-panel-title";
-    title.textContent = "Diagnósticos";
+    title.textContent = t("diagnostics.title");
 
     const counts = document.createElement("span");
     counts.className = "diagnostics-panel-counts code-font";
@@ -94,17 +95,17 @@ export function initDiagnosticsPanel({
       const clearBtn = document.createElement("button");
       clearBtn.type = "button";
       clearBtn.className = "btn btn-ghost btn-sm diagnostics-clear-btn";
-      clearBtn.setAttribute("aria-label", "Limpiar todos los errores y marcadores del editor");
-      clearBtn.setAttribute("title", "Quitar errores del editor");
-      clearBtn.textContent = "Limpiar";
+      clearBtn.setAttribute("aria-label", t("diagnostics.clear.aria"));
+      clearBtn.setAttribute("title", t("diagnostics.clear.title"));
+      clearBtn.textContent = t("diagnostics.clear");
       actionsGroup.appendChild(clearBtn);
     }
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "btn btn-ghost btn-sm btn-icon diagnostics-close-btn";
-    closeBtn.setAttribute("aria-label", "Cerrar panel de diagnósticos");
-    closeBtn.setAttribute("title", "Ocultar panel de diagnósticos");
+    closeBtn.setAttribute("aria-label", t("diagnostics.close.aria"));
+    closeBtn.setAttribute("title", t("diagnostics.close.title"));
     closeBtn.innerHTML = icon("x");
     actionsGroup.appendChild(closeBtn);
 
@@ -114,7 +115,7 @@ export function initDiagnosticsPanel({
     if (currentDiagnostics.length === 0) {
       const empty = document.createElement("div");
       empty.className = "diagnostics-empty";
-      empty.textContent = "Sin errores ni advertencias en el archivo activo.";
+      empty.textContent = t("diagnostics.empty");
       panelEl.appendChild(empty);
       return;
     }
@@ -152,9 +153,9 @@ export function initDiagnosticsPanel({
         aiFixBtn.type = "button";
         aiFixBtn.className = "btn btn-ghost btn-sm diagnostics-ai-fix-btn";
         aiFixBtn.setAttribute("data-diag-index", String(idx));
-        aiFixBtn.setAttribute("title", "Explicar y corregir este error con el Asistente IA");
-        aiFixBtn.setAttribute("aria-label", `Corregir error en línea ${diag.line} con IA`);
-        aiFixBtn.innerHTML = `${icon("sparkles")}<span>IA</span>`;
+        aiFixBtn.setAttribute("title", t("diagnostics.aiFix.title"));
+        aiFixBtn.setAttribute("aria-label", t("diagnostics.aiFix.aria", { line: diag.line }));
+        aiFixBtn.innerHTML = `${icon("sparkles")}<span>${escapeHtml(t("diagnostics.aiFix.btn"))}</span>`;
         row.appendChild(aiFixBtn);
       }
 

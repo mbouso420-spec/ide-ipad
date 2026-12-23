@@ -14,6 +14,7 @@ import {
   resolveErrorTargetFile
 } from "../preview/consoleErrorParser.js";
 import { readStoredValue, saveStoredValue } from "../utils/storage.js";
+import { t } from "../i18n/i18n.js";
 
 export const BOTTOM_DRAWER_HEIGHT_KEY = "ide.layout.bottomDrawerHeight";
 
@@ -254,11 +255,11 @@ export function initBottomDrawer({
     if (btnClearEl) {
       btnClearEl.setAttribute?.(
         "aria-label",
-        isConsole ? "Limpiar salida de consola" : "Limpiar diagnósticos del archivo activo"
+        isConsole ? t("drawer.clearConsole.aria") : t("drawer.clearProblems.aria")
       );
       btnClearEl.setAttribute?.(
         "title",
-        isConsole ? "Limpiar consola" : "Limpiar diagnósticos"
+        isConsole ? t("drawer.clearConsole.title") : t("drawer.clearProblems.title")
       );
     }
     if (paneConsoleEl) {
@@ -411,12 +412,14 @@ export function initBottomDrawer({
       jumpBtn.type = "button";
       jumpBtn.className = "preview-log-jump-btn drawer-log-jump-btn";
       const shortName = resolvedPath ? resolvedPath.split("/").pop() : "";
-      jumpBtn.textContent = shortName ? `Ir a ${shortName}:L${line}` : `Ir a L${line}`;
+      jumpBtn.textContent = shortName
+        ? t("drawer.jumpToFile", { path: shortName, line })
+        : t("drawer.jumpToLine", { line });
       jumpBtn.setAttribute(
         "title",
         resolvedPath
-          ? `Ir a ${resolvedPath} línea ${line}${column ? `, columna ${column}` : ""}`
-          : `Ir a la línea ${line}`
+          ? t("drawer.jumpToFile", { path: resolvedPath, line })
+          : t("drawer.jumpToLine", { line })
       );
       actionMeta.set(jumpBtn, { filePath: resolvedPath, line, column: column || 1 });
       actionsEl.appendChild(jumpBtn);
@@ -426,7 +429,7 @@ export function initBottomDrawer({
       const aiBtn = document.createElement("button");
       aiBtn.type = "button";
       aiBtn.className = "preview-log-ai-btn drawer-log-ai-btn";
-      aiBtn.textContent = "Corregir con IA";
+      aiBtn.textContent = t("drawer.aiFix");
       aiBtn.setAttribute("title", "Enviar este error al asistente IA para analizar y corregir");
       actionMeta.set(aiBtn, {
         filePath: resolvedPath,

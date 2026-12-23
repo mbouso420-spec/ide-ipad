@@ -1,5 +1,6 @@
 import { PROJECT_TEMPLATES } from "../storage/workspaceDb.js";
 import { keyboardRouter } from "./keyboardRouter.js";
+import { t } from "../i18n/i18n.js";
 
 /**
  * Controlador del modal selector de plantillas para crear proyectos locales nuevos.
@@ -37,9 +38,9 @@ export function initProjectModal({ onCreateProject } = {}) {
     syncSelectedTemplateCards();
   }, listenOpts);
 
-  const renderTemplates = () => {
+  const renderTemplates = (force = false) => {
     if (!gridEl) return;
-    if (gridEl.children.length === PROJECT_TEMPLATES.length) {
+    if (!force && gridEl.children.length === PROJECT_TEMPLATES.length) {
       syncSelectedTemplateCards();
       return;
     }
@@ -53,13 +54,18 @@ export function initProjectModal({ onCreateProject } = {}) {
       card.setAttribute("aria-checked", tpl.id === selectedTemplateId ? "true" : "false");
       card.dataset.templateId = tpl.id;
 
+      const nameKey = `project.tpl.${tpl.id}.name`;
+      const descKey = `project.tpl.${tpl.id}.desc`;
+      const translatedName = t(nameKey);
+      const translatedDesc = t(descKey);
+
       const title = document.createElement("span");
       title.className = "template-card-title";
-      title.textContent = tpl.name;
+      title.textContent = translatedName !== nameKey ? translatedName : tpl.name;
 
       const desc = document.createElement("span");
       desc.className = "template-card-desc";
-      desc.textContent = tpl.description;
+      desc.textContent = translatedDesc !== descKey ? translatedDesc : tpl.description;
 
       const filesWrap = document.createElement("span");
       filesWrap.className = "template-card-files code-font";
@@ -70,6 +76,10 @@ export function initProjectModal({ onCreateProject } = {}) {
     }
     if (frag) gridEl.appendChild(frag);
   };
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio:language-change", () => renderTemplates(true), listenOpts);
+  }
 
   const close = () => {
     if (focusTimer !== null) {
