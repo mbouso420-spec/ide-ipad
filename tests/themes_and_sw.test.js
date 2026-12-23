@@ -18,6 +18,7 @@ import {
 import { initSavedTheme, registerPwaServiceWorker } from "../js/workspace/pwaBootstrap.js";
 import { createCommandPaletteCommands } from "../js/workspace/commandPaletteRegistry.js";
 import { initBroadcastSync } from "../js/workspace/broadcastSync.js";
+import { t as translate } from "../js/i18n/i18n.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -217,7 +218,8 @@ describe("ThemeManager, Palette, BroadcastSync & WCAG Tokens", () => {
       removeStoredValue: () => {},
       saveStoredValue: () => {}
     });
-    const themeCmds = commands.filter((c) => c.category === "Tema");
+    const themeCategory = translate("cmd.cat.theme");
+    const themeCmds = commands.filter((c) => c.category === themeCategory);
     assert.deepEqual(
       themeCmds.map((c) => c.id),
       expectedIds.map((id) => `theme-${id}`)
