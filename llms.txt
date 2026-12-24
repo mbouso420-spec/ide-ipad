@@ -14,9 +14,9 @@
 
 ## Privacidad, seguridad y cookies
 
-- **Sin cookies de rastreo ni analítica:** Studio IDE no utiliza cookies de publicidad ni seguimiento de terceros.
+- **Sin cookies de rastreo ni Google Fonts remoto:** Studio IDE no utiliza cookies de publicidad ni seguimiento de terceros, y emplea tipografías locales/del sistema sin peticiones a `fonts.googleapis.com` ni `fonts.gstatic.com`.
 - **Almacenamiento local funcional:** los proyectos y preferencias se guardan exclusivamente en el navegador (`IndexedDB`, `localStorage`, `sessionStorage` y `Cache Storage`).
-- **Servicios externos bajo demanda:** la aplicación se aloja en GitHub Pages y carga fuentes/runtimes desde Google Fonts, `esm.sh` y `cdn.jsdelivr.net`; las integraciones con GitHub, Gemini, Groq, OpenRouter, Mistral y Wandbox son opcionales y se conectan directamente desde el navegador del usuario.
+- **Servicios externos bajo demanda:** la aplicación se aloja en GitHub Pages y carga módulos/runtimes técnicos desde `esm.sh` y `cdn.jsdelivr.net`; las integraciones con GitHub, Gemini, Groq, OpenRouter, Mistral y Wandbox son opcionales y se conectan directamente desde el navegador del usuario.
 - **Bóveda cifrada opcional:** exportación e importación de credenciales protegidas con `AES-GCM 256` y `PBKDF2-SHA256` (600.000 iteraciones).
 - **Licencia:** código abierto bajo licencia MIT.
 

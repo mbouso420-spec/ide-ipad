@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.github.com https://gist.githubusercontent.com https://generativelanguage.googleapis.com https://api.groq.com https://openrouter.ai https://api.mistral.ai https://cdn.jsdelivr.net https://esm.sh https://wandbox.org; img-src 'self' data: https: blob:; media-src 'self' data: https: blob:; frame-src 'self' blob:; worker-src 'self' blob:; form-action 'self'; object-src 'none'; base-uri 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline' https://esm.sh https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' https://api.github.com https://gist.githubusercontent.com https://generativelanguage.googleapis.com https://api.groq.com https://openrouter.ai https://api.mistral.ai https://cdn.jsdelivr.net https://esm.sh https://wandbox.org; img-src 'self' data: https: blob:; media-src 'self' data: https: blob:; frame-src 'self' blob:; worker-src 'self' blob:; form-action 'self'; object-src 'none'; base-uri 'self';">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#10131a">
   <meta name="mobile-web-app-capable" content="yes">
@@ -91,9 +91,6 @@
   <link rel="icon" type="image/png" sizes="512x512" href="./assets/icon-512.png">
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" crossorigin="anonymous">
   <link rel="stylesheet" href="./css/tokens.css">
   <link rel="stylesheet" href="./css/base.css">
   <link rel="stylesheet" href="./css/layout.css">
@@ -1697,6 +1694,12 @@
                 <p class="setting-info-desc" data-i18n="settings.about.termsSandbox">
                   Al conectar servicios externos opcionales (GitHub, Gemini, Groq, OpenRouter, Mistral o Wandbox), aceptás también sus propios términos y límites de uso.
                 </p>
+                <p class="setting-info-desc" data-i18n="settings.about.termsAi">
+                  Las respuestas y el código del asistente de IA son experimentales y pueden contener errores o vulnerabilidades: revisá y probá siempre el código antes de aplicarlo o publicarlo.
+                </p>
+                <p class="setting-info-desc" data-i18n="settings.about.termsAge">
+                  No dirigido a menores de 13 años (o 16 años en la UE sin autorización parental). Prohibido su uso para malware, ataques o infracciones de propiedad intelectual.
+                </p>
               </div>
             </details>
 
@@ -1704,13 +1707,13 @@
               <summary class="settings-legal-summary" data-i18n="settings.about.privacyTitle">Privacidad, cookies y almacenamiento local</summary>
               <div class="settings-legal-body">
                 <p class="setting-info-desc" data-i18n="settings.about.privacyIntro">
-                  Studio IDE no utiliza cookies de rastreo, publicidad ni analítica de terceros. No existe un servidor propio que recopile tus datos.
+                  Studio IDE no utiliza cookies de rastreo, publicidad ni analítica de terceros, ni carga Google Fonts remoto. No existe un servidor propio que recopile tus datos.
                 </p>
                 <p class="setting-info-desc" data-i18n="settings.about.privacyStorage">
                   Solo usamos almacenamiento local estrictamente funcional en tu navegador (IndexedDB, localStorage, sessionStorage y Cache Storage) para guardar proyectos, temas, idioma y las claves que elijas almacenar.
                 </p>
                 <p class="setting-info-desc" data-i18n="settings.about.privacyThirdParties">
-                  Las solicitudes a Google Fonts, CDNs (esm.sh, jsDelivr), GitHub, proveedores de IA y Wandbox se realizan directamente desde tu dispositivo al cargar recursos o usar esas integraciones opcionales.
+                  Las solicitudes a CDNs técnicos (esm.sh, jsDelivr), GitHub, proveedores de IA y Wandbox se realizan directamente desde tu dispositivo únicamente al cargar módulos/runtimes o usar esas integraciones opcionales.
                 </p>
                 <p class="setting-info-desc" data-i18n="settings.about.privacyControl">
                   Podés borrar tus credenciales en cualquier momento desde Configuración o eliminar todos los datos borrando el almacenamiento del sitio en tu navegador.

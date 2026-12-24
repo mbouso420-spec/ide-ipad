@@ -150,9 +150,7 @@ const APP_SHELL_URLS = [
 
 const CACHEABLE_CDN_HOSTS = new Set([
   "esm.sh",
-  "cdn.jsdelivr.net",
-  "fonts.googleapis.com",
-  "fonts.gstatic.com"
+  "cdn.jsdelivr.net"
 ]);
 
 const CDN_WARM_CONCURRENCY = 5;
@@ -189,9 +187,6 @@ function isCacheableCdnUrl(parsedUrl) {
 function isImmutableVersionedCdnUrl(parsedUrl) {
   if (!isCacheableCdnUrl(parsedUrl)) {
     return false;
-  }
-  if (parsedUrl.hostname === "fonts.gstatic.com") {
-    return true;
   }
   if (parsedUrl.hostname === "esm.sh") {
     return /@\d+\.\d+\.\d+(?:[-+][^/?#]+)?(?:\/|$)/.test(parsedUrl.pathname);

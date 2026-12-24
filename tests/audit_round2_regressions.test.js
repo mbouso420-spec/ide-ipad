@@ -1455,9 +1455,9 @@ describe("Ronda 2 — Parte 3: Editor, UI, CSS, A11y y PWA", () => {
     }
   });
 
-  test("index.html y sw.js cumplen atributos ARIA, crossorigin y reglas PWA críticas", () => {
+  test("index.html y sw.js cumplen atributos ARIA, privacidad sin Google Fonts remoto y reglas PWA críticas", () => {
     const html = fs.readFileSync(path.join(ROOT_DIR, "index.html"), "utf8");
-    assert.ok(/fonts\.googleapis\.com[^>]*crossorigin="anonymous"/i.test(html));
+    assert.equal(/fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(html), false, "index.html no debe cargar Google Fonts remoto por privacidad GDPR");
     assert.ok(/id="editor-split-divider"[^>]*role="separator"[^>]*aria-orientation="vertical"[^>]*tabindex="0"[^>]*aria-label=/i.test(html));
     assert.ok(/class="[^"]*preview-device-btn[^"]*"[^>]*role="radio"[^>]*aria-checked="/i.test(html));
     assert.ok(/role="tabpanel"[^>]*aria-labelledby="settings-tab-appearance"/i.test(html));
