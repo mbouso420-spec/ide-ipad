@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'self'; form-action 'none';">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="index, follow, max-snippet:-1">
+  <meta name="description" content="Términos y condiciones de uso, política de privacidad y aviso de cookies y almacenamiento local de Studio IDE (PWA 100% local-first sin cookies de rastreo).">
+  <link rel="canonical" href="https://mbouso420-spec.github.io/ide-ipad/legal.html">
+  <link rel="icon" type="image/png" sizes="512x512" href="./assets/icon-512.png">
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <title>Términos, Privacidad y Cookies — Studio IDE</title>
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #10131a;
+      --surface: #181d27;
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #eef1f7;
+      --muted: #b3bccd;
+      --accent: #5aa9ff;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f7fa;
+        --surface: #ffffff;
+        --border: rgba(15, 23, 42, 0.12);
+        --text: #111827;
+        --muted: #4b5563;
+        --accent: #1d4ed8;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 24px 16px 48px;
+    }
+    main {
+      max-width: 820px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    header, section, footer {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 22px;
+    }
+    h1 { margin: 0 0 8px; font-size: 1.65rem; }
+    h2 { margin: 0 0 10px; font-size: 1.2rem; }
+    h3 { margin: 14px 0 6px; font-size: 1rem; }
+    p, li { color: var(--muted); margin: 0 0 10px; }
+    ul { margin: 0 0 10px; padding-left: 20px; }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 0.85rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      vertical-align: top;
+    }
+    th { color: var(--text); font-weight: 600; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9em;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="badge">Studio IDE · Última actualización: 24 de diciembre de 2026</span>
+      <h1>Términos de Uso, Privacidad y Cookies</h1>
+      <p>
+        Studio IDE es una aplicación web de código abierto (licencia MIT), 100 % local-first y offline-first, alojada como sitio estático sin servidor backend propio.
+      </p>
+      <nav class="nav-links" aria-label="Navegación legal">
+        <a href="./">← Volver a Studio IDE</a>
+        <a href="#terminos">1. Términos y condiciones</a>
+        <a href="#privacidad">2. Política de privacidad</a>
+        <a href="#cookies">3. Cookies y almacenamiento local</a>
+        <a href="#contacto">4. Derechos y contacto</a>
+      </nav>
+    </header>
+
+    <section id="terminos">
+      <h2>1. Términos y Condiciones de Uso</h2>
+      <p>
+        Al utilizar Studio IDE aceptás las siguientes condiciones:
+      </p>
+      <ul>
+        <li><strong>Licencia de código abierto (MIT):</strong> Studio IDE se ofrece gratuitamente bajo la <a href="https://github.com/mbouso420-spec/ide-ipad/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Licencia MIT</a>, «tal cual» (<em>as is</em>), sin garantías expresas ni implícitas de disponibilidad continua, idoneidad para un propósito particular o ausencia de errores.</li>
+        <li><strong>Responsabilidad del usuario:</strong> sos el único responsable del código fuente, archivos, datos y credenciales que creás, importás, ejecutás o publicás mediante Studio IDE. Recomendamos mantener copias de seguridad periódicas (por ejemplo, exportación ZIP, repositorios GitHub o bóvedas cifradas <code>.vault.json</code>).</li>
+        <li><strong>Ejecución en sandbox:</strong> las vistas previas y runtimes se ejecutan localmente en el navegador en entornos aislados (<code>iframe sandbox</code> / Web Workers), salvo cuando invocás compilación remota opcional (Wandbox) o integraciones externas. No debés ejecutar código malicioso ni infringir derechos de terceros.</li>
+        <li><strong>Servicios externos opcionales:</strong> el uso de GitHub, proveedores de IA (Google Gemini, Groq, OpenRouter, Mistral) o Wandbox es voluntario y queda sujeto a los términos de servicio, políticas de privacidad y límites de cuota de cada proveedor.</li>
+        <li><strong>Actualizaciones:</strong> estos términos pueden actualizarse para reflejar mejoras técnicas o requisitos normativos; la fecha de última modificación se indica en la cabecera de este documento.</li>
+      </ul>
+    </section>
+
+    <section id="privacidad">
+      <h2>2. Política de Privacidad</h2>
+      <p>
+        <strong>Sin servidor propio ni telemetría:</strong> Studio IDE no opera ningún servidor backend propio, no requiere crear cuenta, no recopila estadísticas de uso y no vende ni comparte datos personales con terceros.
+      </p>
+
+      <h3>2.1 Datos tratados localmente en tu dispositivo</h3>
+      <p>
+        Tus proyectos, archivos, historial del editor, preferencias visuales, idioma y cualquier credencial que elijas guardar (token personal de GitHub o API keys de IA) residen exclusivamente en tu navegador. Si exportás una bóveda de credenciales, se cifra localmente en tu dispositivo mediante <code>AES-GCM 256</code> y <code>PBKDF2-SHA256</code> (600.000 iteraciones).
+      </p>
+
+      <h3>2.2 Infraestructura y recursos externos (dirección IP técnica)</h3>
+      <p>
+        Al cargar la aplicación o activar funciones opcionales, tu navegador se conecta directamente a los siguientes servicios externos, los cuales pueden procesar datos técnicos de conexión (como tu dirección IP y cabeceras HTTP estándar) bajo sus propias políticas de privacidad:
+      </p>
+      <ul>
+        <li><strong>Alojamiento estático:</strong> <a href="https://docs.github.com/es/site-policy/privacy-policies/github-general-privacy-statement" target="_blank" rel="noopener noreferrer">GitHub Pages</a> (entrega de archivos estáticos de la aplicación).</li>
+        <li><strong>Tipografías y runtimes bajo demanda (CDNs):</strong> <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Fonts</a> (fuentes tipográficas), <code>esm.sh</code> (CodeMirror 6 y Acorn) y <a href="https://www.jsdelivr.com/terms/privacy-policy-jsdelivr-net" target="_blank" rel="noopener noreferrer">jsDelivr</a> (Pyodide, sql.js WASM y Clang WASM cargados únicamente al ejecutar esos lenguajes).</li>
+        <li><strong>Integraciones opcionales iniciadas por el usuario:</strong>
+          <a href="https://docs.github.com/es/site-policy/privacy-policies/github-general-privacy-statement" target="_blank" rel="noopener noreferrer">GitHub API</a> (solo si conectás tu PAT),
+          <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google Gemini</a>,
+          <a href="https://groq.com/privacy-policy/" target="_blank" rel="noopener noreferrer">Groq</a>,
+          <a href="https://openrouter.ai/privacy" target="_blank" rel="noopener noreferrer">OpenRouter</a>,
+          <a href="https://mistral.ai/terms/#privacy-policy" target="_blank" rel="noopener noreferrer">Mistral</a> (solo si configurás una API key y enviás un mensaje al asistente), y
+          <a href="https://wandbox.org/" target="_blank" rel="noopener noreferrer">Wandbox</a> (solo al compilar/ejecutar lenguajes compilados con red cuando no se usa el modo offline estricto o Clang WASM local).
+        </li>
+      </ul>
+    </section>
+
+    <section id="cookies">
+      <h2>3. Política de Cookies y Almacenamiento Local</h2>
+      <p>
+        <strong>Studio IDE no utiliza cookies HTTP de rastreo, publicidad ni analítica de terceros.</strong>
+      </p>
+      <p>
+        Para prestar el servicio solicitado de forma local-first y offline-first (almacenamiento estrictamente necesario/funcional, exento de banners invasivos de seguimiento conforme al art. 5.3 de la Directiva ePrivacy), la aplicación emplea exclusivamente las siguientes APIs de almacenamiento del navegador:
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Mecanismo</th>
+            <th>Finalidad estrictamente funcional</th>
+            <th>Duración y control</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>IndexedDB</code></td>
+            <td>Guardar tus proyectos, archivos, historial de conversaciones locales y respaldo cifrado de credenciales (<code>AES-GCM</code>).</td>
+            <td>Persistente en el dispositivo hasta que elimines proyectos o borres los datos del sitio en tu navegador.</td>
+          </tr>
+          <tr>
+            <td><code>localStorage</code></td>
+            <td>Preferencias de interfaz (tema visual, idioma, tamaño de fuente, paneles, modo offline estricto), respaldo de emergencia y claves si elegís modo persistente.</td>
+            <td>Persistente hasta que las borres desde <em>Configuración</em> o desde los ajustes del navegador.</td>
+          </tr>
+          <tr>
+            <td><code>sessionStorage</code></td>
+            <td>Credenciales temporales cuando seleccionás el modo «Solo esta sesión» y estado transitorio de la pestaña.</td>
+            <td>Se elimina automáticamente al cerrar la pestaña o el navegador.</td>
+          </tr>
+          <tr>
+            <td><code>Cache Storage</code> (Service Worker)</td>
+            <td>Caché offline del App Shell y runtimes para que la PWA funcione sin conexión en iPadOS y escritorio.</td>
+            <td>Se actualiza de forma controlada mediante el aviso de actualización o al borrar la caché del sitio.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="contacto">
+      <h2>4. Derechos del Usuario y Contacto</h2>
+      <p>
+        Al no almacenar tus datos en servidores propios, tenés control directo e inmediato sobre toda tu información (en cumplimiento de GDPR, CCPA y Ley 25.326 de Protección de Datos Personales):
+      </p>
+      <ul>
+        <li><strong>Acceso y portabilidad:</strong> podés exportar tus proyectos completos en formato <code>.zip</code> y tus credenciales en una bóveda cifrada <code>.vault.json</code> en cualquier momento.</li>
+        <li><strong>Rectificación y supresión:</strong> podés modificar o eliminar archivos, proyectos y claves directamente desde la interfaz o borrar todo el almacenamiento del sitio desde Safari / Chrome / Edge.</li>
+        <li><strong>Contacto y reportes:</strong> para consultas sobre privacidad, seguridad o términos legales, abrí un reporte en el repositorio oficial de GitHub: <a href="https://github.com/mbouso420-spec/ide-ipad/issues" target="_blank" rel="noopener noreferrer">github.com/mbouso420-spec/ide-ipad/issues</a>.</li>
+      </ul>
+    </section>
+
+    <footer>
+      <p style="margin:0;">
+        © 2026 Studio IDE · Código abierto bajo licencia MIT · <a href="./">Abrir Studio IDE</a> · <a href="./llms.txt">llms.txt</a>
+      </p>
+    </footer>
+  </main>
+</body>
+</html>

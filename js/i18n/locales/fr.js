@@ -528,6 +528,17 @@ export default {
   "settings.about.repoLink": "Dépôt GitHub",
   "settings.about.readmeLink": "README",
   "settings.about.manualLink": "Manuel d'utilisation",
+  "settings.about.termsTitle": "Conditions générales d'utilisation",
+  "settings.about.termsIntro": "Studio IDE est fourni gratuitement et en open source (licence MIT), « en l'état », sans garantie expresse ou implicite.",
+  "settings.about.termsLicense": "Vous êtes responsable du code que vous créez, importez ou exécutez, ainsi que de la sauvegarde de vos projets et identifiants.",
+  "settings.about.termsSandbox": "En connectant des services externes optionnels (GitHub, Gemini, Groq, OpenRouter, Mistral ou Wandbox), vous acceptez également leurs propres conditions et limites d'utilisation.",
+  "settings.about.privacyTitle": "Confidentialité, cookies et stockage local",
+  "settings.about.privacyIntro": "Studio IDE n'utilise ni cookies de suivi, ni publicité, ni outils d'analyse tiers. Aucun serveur propriétaire ne collecte vos données.",
+  "settings.about.privacyStorage": "Nous utilisons uniquement le stockage local strictement fonctionnel de votre navigateur (IndexedDB, localStorage, sessionStorage et Cache Storage) pour enregistrer projets, thèmes, langue et clés choisies.",
+  "settings.about.privacyThirdParties": "Les requêtes vers Google Fonts, les CDN (esm.sh, jsDelivr), GitHub, les fournisseurs d'IA et Wandbox partent directement de votre appareil lors du chargement des ressources ou de l'utilisation de ces intégrations optionnelles.",
+  "settings.about.privacyControl": "Vous pouvez supprimer vos identifiants à tout moment dans les Paramètres ou effacer toutes les données en vidant le stockage du site dans votre navigateur.",
+  "settings.about.legalLink": "Voir le document légal complet",
+  "settings.about.legalUpdated": "Dernière mise à jour des conditions et de la confidentialité : décembre 2026.",
 
   // Nouveau projet
   "project.title": "Nouveau projet",

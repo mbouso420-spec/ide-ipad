@@ -528,6 +528,17 @@ export default {
   "settings.about.repoLink": "GitHub repository",
   "settings.about.readmeLink": "README",
   "settings.about.manualLink": "User manual",
+  "settings.about.termsTitle": "Terms and conditions of use",
+  "settings.about.termsIntro": "Studio IDE is provided free and open source (MIT License), \"as is\", without express or implied warranties.",
+  "settings.about.termsLicense": "You are responsible for the code you create, import, or execute, as well as keeping your own backups of projects and credentials.",
+  "settings.about.termsSandbox": "When connecting optional external services (GitHub, Gemini, Groq, OpenRouter, Mistral, or Wandbox), you also agree to their own terms and usage limits.",
+  "settings.about.privacyTitle": "Privacy, cookies, and local storage",
+  "settings.about.privacyIntro": "Studio IDE does not use tracking cookies, advertising, or third-party analytics. There is no proprietary backend collecting your data.",
+  "settings.about.privacyStorage": "We only use strictly functional browser storage (IndexedDB, localStorage, sessionStorage, and Cache Storage) to save projects, themes, language, and any keys you choose to store.",
+  "settings.about.privacyThirdParties": "Requests to Google Fonts, CDNs (esm.sh, jsDelivr), GitHub, AI providers, and Wandbox go directly from your device when loading resources or using those optional integrations.",
+  "settings.about.privacyControl": "You can clear your credentials at any time from Settings or remove all data by clearing this site's storage in your browser.",
+  "settings.about.legalLink": "View full legal document",
+  "settings.about.legalUpdated": "Last updated terms and privacy notice: December 2026.",
 
   // New project dialog
   "project.title": "New project",

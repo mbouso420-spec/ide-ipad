@@ -528,6 +528,17 @@ export default {
   "settings.about.repoLink": "GitHub-Repository",
   "settings.about.readmeLink": "README",
   "settings.about.manualLink": "Benutzerhandbuch",
+  "settings.about.termsTitle": "Nutzungsbedingungen",
+  "settings.about.termsIntro": "Studio IDE wird kostenlos und als Open Source (MIT-Lizenz) „wie besehen“ ohne ausdrückliche oder stillschweigende Garantien bereitgestellt.",
+  "settings.about.termsLicense": "Du bist selbst für den Code verantwortlich, den du erstellst, importierst oder ausführst, sowie für eigene Backups deiner Projekte und Zugangsdaten.",
+  "settings.about.termsSandbox": "Wenn du optionale externe Dienste verbindest (GitHub, Gemini, Groq, OpenRouter, Mistral oder Wandbox), gelten zusätzlich deren eigene Bedingungen und Nutzungslimits.",
+  "settings.about.privacyTitle": "Datenschutz, Cookies und lokaler Speicher",
+  "settings.about.privacyIntro": "Studio IDE verwendet keine Tracking-Cookies, keine Werbung und keine Analyse-Tools von Drittanbietern. Es gibt keinen eigenen Server, der deine Daten sammelt.",
+  "settings.about.privacyStorage": "Wir nutzen ausschließlich funktionalen Browser-Speicher (IndexedDB, localStorage, sessionStorage und Cache Storage) für Projekte, Themes, Sprache und von dir gespeicherte Schlüssel.",
+  "settings.about.privacyThirdParties": "Anfragen an Google Fonts, CDNs (esm.sh, jsDelivr), GitHub, KI-Anbieter und Wandbox erfolgen direkt von deinem Gerät beim Laden von Ressourcen oder Nutzen dieser optionalen Integrationen.",
+  "settings.about.privacyControl": "Du kannst deine Zugangsdaten jederzeit in den Einstellungen löschen oder alle Daten durch Leeren des Website-Speichers im Browser entfernen.",
+  "settings.about.legalLink": "Vollständiges Rechtsdokument ansehen",
+  "settings.about.legalUpdated": "Letzte Aktualisierung der Bedingungen und Datenschutzhinweise: Dezember 2026.",
 
   // Dialog „Neues Projekt“
   "project.title": "Neues Projekt",

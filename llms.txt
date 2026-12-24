@@ -1,0 +1,30 @@
+# Studio IDE
+
+> Studio IDE es un entorno de desarrollo web (IDE) 100% gratuito, local-first y offline-first, optimizado para iPadOS (PWA en Safari y Stage Manager) y escritorio. Funciona directamente en el navegador sin servidor intermedio ni registro obligatorio.
+
+## Características principales
+
+- **Editor de código avanzado:** CodeMirror 6 con resaltado de sintaxis, autocompletado, diagnósticos en vivo, minimapa, formateo, vista dividida (Split View) y búsqueda global en todo el proyecto.
+- **14+ lenguajes soportados:** HTML, CSS, JavaScript, TypeScript/JSX, Python 3 (Pyodide Web Worker), SQL/SQLite (sql.js WASM), C (C17), C++ (C++20 STL con Clang WASM offline y fallback a Wandbox), Rust, Go, Java, C#, Markdown y JSON.
+- **Vista previa responsiva en vivo:** ejecución aislada en `iframe sandbox` sin `allow-same-origin`, consola interactiva, Mini-REPL y simulador realista de dispositivos Apple (iPhone / iPad).
+- **Sincronización con GitHub:** conexión directa por token personal (PAT), clonado, ramas, diff, merge 3-way, historial de commits y respaldo en Gists privados.
+- **Asistente de IA gratuito (opcional):** integración directa desde el cliente con Google Gemini, Groq, OpenRouter y Mistral usando la clave propia del usuario (sin pasar por servidores propios).
+- **Multilingüe (i18n):** interfaz disponible en español, inglés, portugués, francés, alemán e italiano.
+- **PWA offline-first:** instalable en iPadOS y escritorio con Service Worker y almacenamiento local en IndexedDB.
+
+## Privacidad, seguridad y cookies
+
+- **Sin cookies de rastreo ni analítica:** Studio IDE no utiliza cookies de publicidad ni seguimiento de terceros.
+- **Almacenamiento local funcional:** los proyectos y preferencias se guardan exclusivamente en el navegador (`IndexedDB`, `localStorage`, `sessionStorage` y `Cache Storage`).
+- **Servicios externos bajo demanda:** la aplicación se aloja en GitHub Pages y carga fuentes/runtimes desde Google Fonts, `esm.sh` y `cdn.jsdelivr.net`; las integraciones con GitHub, Gemini, Groq, OpenRouter, Mistral y Wandbox son opcionales y se conectan directamente desde el navegador del usuario.
+- **Bóveda cifrada opcional:** exportación e importación de credenciales protegidas con `AES-GCM 256` y `PBKDF2-SHA256` (600.000 iteraciones).
+- **Licencia:** código abierto bajo licencia MIT.
+
+## Enlaces oficiales
+
+- [Aplicación web (Studio IDE)](https://mbouso420-spec.github.io/ide-ipad/)
+- [Términos, Privacidad y Cookies](https://mbouso420-spec.github.io/ide-ipad/legal.html)
+- [Repositorio en GitHub](https://github.com/mbouso420-spec/ide-ipad)
+- [Manual de usuario](https://github.com/mbouso420-spec/ide-ipad/blob/main/MANUAL_DE_USUARIO.md)
+- [README técnico](https://github.com/mbouso420-spec/ide-ipad/blob/main/README.md)
+- [Licencia MIT](https://github.com/mbouso420-spec/ide-ipad/blob/main/LICENSE)

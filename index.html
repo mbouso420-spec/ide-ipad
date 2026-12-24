@@ -12,10 +12,16 @@
   <meta name="apple-mobile-web-app-title" content="Studio IDE">
   <meta name="description" content="Studio IDE es un IDE para iPad (iPadOS) y escritorio 100% web, gratuito y offline-first. Editor de código con vista previa en vivo, C, C++, Python, JavaScript, TypeScript, HTML, CSS, SQL, Rust, Go, Java, C#, GitHub y asistente de IA gratuito.">
   <meta name="keywords" content="ide ipad, ide para ipad, editor de codigo ipad, ipados ide, pwa editor de codigo, studio ide, ide web gratis, programar en ipad, html css js python c++ sql, ia gratuita">
-  <meta name="robots" content="index, follow">
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
   <link rel="canonical" href="https://mbouso420-spec.github.io/ide-ipad/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="./llms.txt">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="es_AR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="pt_BR">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="de_DE">
+  <meta property="og:locale:alternate" content="it_IT">
   <meta property="og:site_name" content="Studio IDE">
   <meta property="og:title" content="Studio IDE — IDE para iPad (iPadOS) y Web con IA Gratuita">
   <meta property="og:description" content="Entorno de desarrollo web local-first y offline-first para iPad y escritorio: 14+ lenguajes, vista previa responsiva con marcos iPhone/iPad, sincronización con GitHub y asistencia de IA gratuita.">
@@ -51,7 +57,27 @@
           "image": "https://mbouso420-spec.github.io/ide-ipad/docs/screenshots/01-studio-ide-overview.png",
           "inLanguage": "es",
           "description": "IDE para iPad (iPadOS) y escritorio 100% web, local-first y offline-first con soporte para 14+ lenguajes, vista previa responsiva, sincronización con GitHub y asistente de IA gratuito.",
-          "softwareVersion": "1.9.0",
+          "softwareVersion": "1.9.1",
+          "dateModified": "2026-12-24",
+          "isAccessibleForFree": true,
+          "license": "https://github.com/mbouso420-spec/ide-ipad/blob/main/LICENSE",
+          "termsOfService": "https://mbouso420-spec.github.io/ide-ipad/legal.html",
+          "author": {
+            "@type": "Person",
+            "name": "mbouso420-spec",
+            "url": "https://github.com/mbouso420-spec"
+          },
+          "availableLanguage": ["es", "en", "pt", "fr", "de", "it"],
+          "featureList": [
+            "Editor CodeMirror 6 offline-first para iPadOS y escritorio",
+            "Soporte para 14+ lenguajes: HTML, CSS, JS, TS/JSX, Python, SQL, C, C++, Rust, Go, Java, C#, Markdown y JSON",
+            "Vista previa en vivo aislada con simulador de iPhone e iPad",
+            "Compilación C/C++20 offline con Clang WASM y consola interactiva",
+            "Python 3 en Web Worker (Pyodide) y SQLite en WASM (sql.js)",
+            "Sincronización directa con GitHub y bóveda cifrada AES-GCM 256",
+            "Asistente de IA opcional con Gemini, Groq, OpenRouter y Mistral",
+            "Sin cookies de rastreo ni servidores intermedios"
+          ],
           "offers": {
             "@type": "Offer",
             "price": "0",
@@ -1617,7 +1643,7 @@
           <!-- Pestaña 6: Acerca de -->
           <div id="settings-panel-about" class="settings-tab-panel" data-tab="about" role="tabpanel" aria-labelledby="settings-tab-about" hidden>
             <div class="setting-info-block">
-              <span class="setting-info-title">Studio IDE v1.9.0</span>
+              <span class="setting-info-title">Studio IDE v1.9.1</span>
               <span class="setting-info-desc" data-i18n="settings.about.desc">
                 Entorno de desarrollo web 100% local-first y offline-first optimizado para iPadOS (PWA) y escritorio, con soporte para 14+ lenguajes, vista previa responsiva, sincronización con GitHub y asistencia de IA gratuita.
               </span>
@@ -1658,6 +1684,55 @@
                 </a>
               </div>
             </div>
+
+            <details class="setting-info-block settings-legal-block">
+              <summary class="settings-legal-summary" data-i18n="settings.about.termsTitle">Términos y condiciones de uso</summary>
+              <div class="settings-legal-body">
+                <p class="setting-info-desc" data-i18n="settings.about.termsIntro">
+                  Studio IDE se ofrece de forma gratuita y de código abierto (licencia MIT), «tal cual», sin garantías expresas ni implícitas.
+                </p>
+                <p class="setting-info-desc" data-i18n="settings.about.termsLicense">
+                  Sos responsable del código que creás, importás o ejecutás, así como de mantener respaldos propios de tus proyectos y credenciales.
+                </p>
+                <p class="setting-info-desc" data-i18n="settings.about.termsSandbox">
+                  Al conectar servicios externos opcionales (GitHub, Gemini, Groq, OpenRouter, Mistral o Wandbox), aceptás también sus propios términos y límites de uso.
+                </p>
+              </div>
+            </details>
+
+            <details class="setting-info-block settings-legal-block">
+              <summary class="settings-legal-summary" data-i18n="settings.about.privacyTitle">Privacidad, cookies y almacenamiento local</summary>
+              <div class="settings-legal-body">
+                <p class="setting-info-desc" data-i18n="settings.about.privacyIntro">
+                  Studio IDE no utiliza cookies de rastreo, publicidad ni analítica de terceros. No existe un servidor propio que recopile tus datos.
+                </p>
+                <p class="setting-info-desc" data-i18n="settings.about.privacyStorage">
+                  Solo usamos almacenamiento local estrictamente funcional en tu navegador (IndexedDB, localStorage, sessionStorage y Cache Storage) para guardar proyectos, temas, idioma y las claves que elijas almacenar.
+                </p>
+                <p class="setting-info-desc" data-i18n="settings.about.privacyThirdParties">
+                  Las solicitudes a Google Fonts, CDNs (esm.sh, jsDelivr), GitHub, proveedores de IA y Wandbox se realizan directamente desde tu dispositivo al cargar recursos o usar esas integraciones opcionales.
+                </p>
+                <p class="setting-info-desc" data-i18n="settings.about.privacyControl">
+                  Podés borrar tus credenciales en cualquier momento desde Configuración o eliminar todos los datos borrando el almacenamiento del sitio en tu navegador.
+                </p>
+              </div>
+            </details>
+
+            <div class="field-row">
+              <a
+                href="./legal.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-ghost btn-sm"
+              >
+                <span data-icon="fileText"></span>
+                <span data-i18n="settings.about.legalLink">Ver documento legal completo</span>
+              </a>
+            </div>
+
+            <p class="setting-info-desc settings-legal-meta" data-i18n="settings.about.legalUpdated">
+              Última actualización de términos y privacidad: diciembre 2026.
+            </p>
           </div>
         </div>
       </div>
@@ -1731,6 +1806,13 @@
     </div>
   </dialog>
 
+  <noscript>
+    <div style="padding:24px;max-width:720px;margin:24px auto;font-family:system-ui,sans-serif;line-height:1.6;">
+      <h1>Studio IDE — IDE Web y PWA para iPadOS y Escritorio</h1>
+      <p>Studio IDE es un entorno de desarrollo gratuito, de código abierto (MIT), local-first y offline-first con soporte para HTML, CSS, JavaScript, TypeScript/JSX, Python 3, SQL/SQLite, C, C++20, Rust, Go, Java, C#, Markdown y JSON, vista previa responsiva en vivo, GitHub y asistente de IA opcional.</p>
+      <p>Activá JavaScript para ejecutar el editor. También podés consultar <a href="./legal.html">Términos, Privacidad y Cookies</a>, <a href="./llms.txt">resumen para IA (llms.txt)</a> o el <a href="https://github.com/mbouso420-spec/ide-ipad">repositorio oficial en GitHub</a>.</p>
+    </div>
+  </noscript>
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>

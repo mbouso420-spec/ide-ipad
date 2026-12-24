@@ -528,6 +528,17 @@ export default {
   "settings.about.repoLink": "Repositório no GitHub",
   "settings.about.readmeLink": "README",
   "settings.about.manualLink": "Manual do usuário",
+  "settings.about.termsTitle": "Termos e condições de uso",
+  "settings.about.termsIntro": "O Studio IDE é oferecido gratuitamente e em código aberto (licença MIT), «como está», sem garantias expressas ou implícitas.",
+  "settings.about.termsLicense": "Você é responsável pelo código que cria, importa ou executa, bem como por manter backups próprios dos seus projetos e credenciais.",
+  "settings.about.termsSandbox": "Ao conectar serviços externos opcionais (GitHub, Gemini, Groq, OpenRouter, Mistral ou Wandbox), você também aceita os termos e limites de uso deles.",
+  "settings.about.privacyTitle": "Privacidade, cookies e armazenamento local",
+  "settings.about.privacyIntro": "O Studio IDE não utiliza cookies de rastreamento, publicidade nem análise de terceiros. Não há servidor próprio coletando seus dados.",
+  "settings.about.privacyStorage": "Usamos apenas armazenamento local estritamente funcional no seu navegador (IndexedDB, localStorage, sessionStorage e Cache Storage) para salvar projetos, temas, idioma e as chaves que você escolher armazenar.",
+  "settings.about.privacyThirdParties": "As solicitações para Google Fonts, CDNs (esm.sh, jsDelivr), GitHub, provedores de IA e Wandbox partem diretamente do seu dispositivo ao carregar recursos ou usar essas integrações opcionais.",
+  "settings.about.privacyControl": "Você pode apagar suas credenciais a qualquer momento em Configurações ou remover todos os dados limpando o armazenamento do site no navegador.",
+  "settings.about.legalLink": "Abrir documento legal completo",
+  "settings.about.legalUpdated": "Última atualização dos termos e privacidade: dezembro de 2026.",
 
   // Diálogo de Novo Projeto
   "project.title": "Novo projeto",

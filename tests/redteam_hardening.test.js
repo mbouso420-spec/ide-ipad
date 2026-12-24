@@ -1072,9 +1072,9 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       }
     });
 
-    test("sw.js (v59) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa", async () => {
+    test("sw.js (v60) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa", async () => {
       const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-      assert.ok(swCode.includes('const SHELL_CACHE = "studio-ide-shell-v59";'));
+      assert.ok(swCode.includes('const SHELL_CACHE = "studio-ide-shell-v60";'));
 
       const listeners = new Map();
       const cacheStore = new Map();
@@ -1102,7 +1102,7 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
         setTimeout,
         clearTimeout,
         console: { warn() {}, error() {}, log() {} },
-        caches: { open: async () => fakeCache, keys: async () => ["studio-ide-shell-v59"], delete: async () => true },
+        caches: { open: async () => fakeCache, keys: async () => ["studio-ide-shell-v60"], delete: async () => true },
         fetch: async (input) => {
           const u = typeof input === "string" ? input : input.url;
           if (u.endsWith("/manifest.json")) {
