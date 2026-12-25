@@ -14,13 +14,31 @@ import {
 } from "./autocompleteCatalog.js";
 import { getIndentSize, getPathExtension } from "./languageConfig.js";
 import { createErrorMarkersController } from "./errorMarkersController.js";
-import { createFallbackEditor } from "./fallbackEditor.js";
-import {
-  isLiveLintablePath,
-  lintDocument,
-  LIVE_LINT_DEBOUNCE_MS,
-  MAX_LIVE_LINT_CHARS
-} from "./liveLinter.js";
+
+const LIVE_LINT_DEBOUNCE_MS = 500;
+const MAX_LIVE_LINT_CHARS = 350000;
+const LOCAL_LIVE_LINT_EXTENSIONS = new Set([
+  "js", "mjs", "cjs", "jsx", "ts", "tsx", "mts", "cts",
+  "json", "html", "htm", "css",
+  "c", "h", "cpp", "cxx", "cc", "hpp", "hxx", "hh",
+  "rs", "go", "java", "cs",
+  "py", "pyw", "sql", "md", "markdown"
+]);
+let lazyLiveLinterPromise = null;
+
+function isLiveLintablePath(filePath) {
+  return LOCAL_LIVE_LINT_EXTENSIONS.has(getPathExtension(filePath));
+}
+
+function loadLiveLinter() {
+  if (!lazyLiveLinterPromise) {
+    lazyLiveLinterPromise = import("./liveLinter.js").catch((err) => {
+      lazyLiveLinterPromise = null;
+      throw err;
+    });
+  }
+  return lazyLiveLinterPromise;
+}
 
 export { scoreLineSimilarity, computeSmartReplacement } from "./smartReplace.js";
 export {
@@ -36,6 +54,9 @@ const MAX_IDENT_SLICE_CHARS = 120000;
 
 const CM_LANG_IMPORTERS = {
   cpp: () => import("@codemirror/lang-cpp").then((m) => m?.cpp ?? null),
+  rust: () => import("https://esm.sh/@codemirror/lang-rust@6.0.1?deps=@codemirror/state@6.4.1,@codemirror/view@6.26.3,@codemirror/language@6.10.1,@lezer/common@1.2.1,@lezer/highlight@1.2.0").then((m) => m?.rust ?? null),
+  go: () => import("https://esm.sh/@codemirror/lang-go@6.0.1?deps=@codemirror/state@6.4.1,@codemirror/view@6.26.3,@codemirror/language@6.10.1,@lezer/common@1.2.1,@lezer/highlight@1.2.0").then((m) => m?.go ?? null),
+  java: () => import("https://esm.sh/@codemirror/lang-java@6.0.1?deps=@codemirror/state@6.4.1,@codemirror/view@6.26.3,@codemirror/language@6.10.1,@lezer/common@1.2.1,@lezer/highlight@1.2.0").then((m) => m?.java ?? null),
   html: () => import("@codemirror/lang-html").then((m) => m?.html ?? null),
   css: () => import("@codemirror/lang-css").then((m) => m?.css ?? null),
   javascript: () => import("@codemirror/lang-javascript").then((m) => m?.javascript ?? null),
@@ -44,6 +65,7 @@ const CM_LANG_IMPORTERS = {
   json: () => import("@codemirror/lang-json").then((m) => m?.json ?? null),
   sql: () => import("@codemirror/lang-sql").then((m) => m?.sql ?? null)
 };
+const C_FAMILY_FALLBACK_KEYS = new Set(["rust", "go", "java"]);
 const loadedLangFactories = new Map();
 const pendingLangFactories = new Map();
 
@@ -68,8 +90,11 @@ function resolveLangKeyForFile(lang) {
     case "json":
       return "json";
     case "rust":
+      return "rust";
     case "go":
+      return "go";
     case "java":
+      return "java";
     case "csharp":
     case "cpp":
     case "c":
@@ -94,13 +119,20 @@ function buildLoadedLangExtension(lang) {
   if (!key) return [];
   const factory = loadedLangFactories.get(key);
   if (typeof factory === "function") {
-    if (lang === "ts" || lang === "tsx") {
+    if (lang === "tsx") {
       return factory({ typescript: true, jsx: true });
+    }
+    if (lang === "ts") {
+      return factory({ typescript: true, jsx: false });
     }
     if (lang === "jsx") {
       return factory({ jsx: true });
     }
     return factory();
+  }
+  if (C_FAMILY_FALLBACK_KEYS.has(key)) {
+    const cppFactory = loadedLangFactories.get("cpp");
+    if (typeof cppFactory === "function") return cppFactory();
   }
   if (key === "json") {
     const jsFactory = loadedLangFactories.get("javascript");
@@ -130,6 +162,9 @@ function ensureLangFactoryLoaded(lang) {
     })
     .catch(() => {
       pendingLangFactories.delete(key);
+      if (C_FAMILY_FALLBACK_KEYS.has(key)) {
+        return ensureLangFactoryLoaded("cpp");
+      }
       return null;
     });
   pendingLangFactories.set(key, promise);
@@ -432,6 +467,7 @@ export async function createEditorManager({
   }
 
   if (!cm) {
+    const { createFallbackEditor } = await import("./fallbackEditor.js");
     return createFallbackEditor({
       mountEl,
       initialWrap: wordWrap,
@@ -721,7 +757,9 @@ export async function createEditorManager({
       if (view.state.doc.length > MAX_LIVE_LINT_CHARS) return;
       const docText = view.state.doc.toString();
       try {
-        const issues = await lintDocument(targetFileId, docText, {
+        const linterMod = await loadLiveLinter();
+        if (seq !== liveLintSeq || targetFileId !== activeFileId || !view) return;
+        const issues = await linterMod.lintDocument(targetFileId, docText, {
           projectPaths: resolveProjectPaths()
         });
         if (seq !== liveLintSeq || targetFileId !== activeFileId || !view) return;

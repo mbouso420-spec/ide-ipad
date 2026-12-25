@@ -158,7 +158,8 @@ body[data-keyboard-open="true"] .ide-workspace {
 }
 
 /* Divisores arrastrables (ocupan los 8px de separación entre islas + área táctil extendida) */
-.ide-resizer {
+.ide-resizer,
+.pane-resizer.pane-resizer-preview {
   width: var(--resizer-track);
   flex-shrink: 0;
   position: relative;
@@ -170,14 +171,20 @@ body[data-keyboard-open="true"] .ide-workspace {
   justify-content: center;
 }
 
-.ide-resizer::before {
+.pane-resizer.pane-resizer-preview[hidden] {
+  display: none;
+}
+
+.ide-resizer::before,
+.pane-resizer.pane-resizer-preview::before {
   content: "";
   position: absolute;
   inset: 0 -6px;
   z-index: var(--z-raised);
 }
 
-.ide-resizer::after {
+.ide-resizer::after,
+.pane-resizer.pane-resizer-preview::after {
   content: "";
   width: 2px;
   height: 36px;
@@ -191,7 +198,10 @@ body[data-keyboard-open="true"] .ide-workspace {
 
 .ide-resizer:hover::after,
 .ide-resizer:focus-visible::after,
-.ide-resizer.is-dragging::after {
+.ide-resizer.is-dragging::after,
+.pane-resizer.pane-resizer-preview:hover::after,
+.pane-resizer.pane-resizer-preview:focus-visible::after,
+.pane-resizer.pane-resizer-preview.is-dragging::after {
   opacity: 1;
   background: var(--color-accent-text);
 }
@@ -749,7 +759,7 @@ body[data-symbols-visible="false"] .symbol-bar {
 }
 
 .status-diagnostics-btn.has-warnings {
-  background: color-mix(in oklab, var(--color-warning) 16%, transparent);
+  background: var(--color-warning-soft);
   border-color: var(--color-warning);
   color: var(--color-warning);
 }
@@ -987,12 +997,12 @@ body[data-zen-mode="true"] .btn-exit-zen:focus-visible {
     transform var(--dur-micro) var(--ease-out);
 }
 
-.pwa-update-banner-btn:hover,
-.pwa-update-banner-btn:focus-visible {
+.pwa-update-banner-btn:hover {
   background: var(--color-accent-hover);
 }
 
 .pwa-update-banner-btn:focus-visible {
+  background: var(--color-accent-hover);
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
@@ -1026,13 +1036,14 @@ body[data-zen-mode="true"] .btn-exit-zen:focus-visible {
     background-color var(--dur-micro) var(--ease-out);
 }
 
-.pwa-update-banner-dismiss:hover,
-.pwa-update-banner-dismiss:focus-visible {
+.pwa-update-banner-dismiss:hover {
   color: var(--color-ink);
   background: var(--color-paper-2);
 }
 
 .pwa-update-banner-dismiss:focus-visible {
+  color: var(--color-ink);
+  background: var(--color-paper-2);
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
@@ -1051,15 +1062,17 @@ body[data-zen-mode="true"] .btn-exit-zen:focus-visible {
 
   .status-console-btn,
   .status-diagnostics-btn {
-    position: relative;
-    min-height: 32px;
+    min-height: 44px;
+    padding-inline: var(--space-xs);
   }
 
-  .status-console-btn::after,
-  .status-diagnostics-btn::after {
-    content: "";
-    position: absolute;
-    inset: -6px -4px;
+  .btn-status-action {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .btn-status-action::after {
+    content: none;
   }
 
   .symbol-key,
@@ -1073,61 +1086,11 @@ body[data-zen-mode="true"] .btn-exit-zen:focus-visible {
   body[data-zen-mode="true"] .btn-exit-zen {
     min-height: 44px;
   }
-
-  .btn-status-action::after {
-    inset: -10px;
-  }
 }
 
 /* ==========================================================================
    Live Preview Dock (Vista Previa acoplada lado a lado en escritorio / iPad horizontal)
    ========================================================================== */
-:root {
-  --preview-dock-w: 440px;
-}
-
-.pane-resizer.pane-resizer-preview {
-  width: var(--resizer-track);
-  flex-shrink: 0;
-  position: relative;
-  cursor: col-resize;
-  touch-action: none;
-  user-select: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pane-resizer.pane-resizer-preview[hidden] {
-  display: none;
-}
-
-.pane-resizer.pane-resizer-preview::before {
-  content: "";
-  position: absolute;
-  inset: 0 -6px;
-  z-index: var(--z-raised);
-}
-
-.pane-resizer.pane-resizer-preview::after {
-  content: "";
-  width: 2px;
-  height: 36px;
-  border-radius: var(--radius-pill);
-  background: var(--color-rule);
-  opacity: 0;
-  transition:
-    opacity var(--dur-micro) var(--ease-out),
-    background-color var(--dur-micro) var(--ease-out);
-}
-
-.pane-resizer.pane-resizer-preview:hover::after,
-.pane-resizer.pane-resizer-preview:focus-visible::after,
-.pane-resizer.pane-resizer-preview.is-dragging::after {
-  opacity: 1;
-  background: var(--color-accent-text);
-}
-
 .preview-dock-panel {
   width: var(--preview-dock-w, 440px);
   min-width: 260px;

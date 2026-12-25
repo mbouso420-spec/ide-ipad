@@ -120,7 +120,7 @@ export function showConfirmDialog({
 /**
  * Variante basada en Promesa del diálogo de confirmación accesible (#confirm-dialog).
  */
-export function confirmDialogAsync({ title, message, confirmText = "Confirmar", danger = false }) {
+export function confirmDialogAsync({ title, message, confirmText = t("common.confirm"), danger = false }) {
   return new Promise((resolve) => {
     showConfirmDialog({
       title,

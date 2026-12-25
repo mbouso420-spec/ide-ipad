@@ -37,23 +37,42 @@ export function initBroadcastSync({
   openOrFocusFile,
   getSplitController,
   github,
-  onKeyStorageModeBroadcast
+  onKeyStorageModeBroadcast,
+  onRemoteConflict
 }) {
   let destroyed = false;
   let eventQueue = Promise.resolve();
 
+  function notifyRemoteConflict(projectId, filePath) {
+    if (typeof onRemoteConflict === "function") {
+      onRemoteConflict({ projectId, path: filePath });
+    }
+    if (typeof document !== "undefined" && typeof document.dispatchEvent === "function") {
+      const ev = typeof CustomEvent === "function"
+        ? new CustomEvent("studio-remote-file-conflict", { detail: { projectId, path: filePath } })
+        : { type: "studio-remote-file-conflict", detail: { projectId, path: filePath } };
+      document.dispatchEvent(ev);
+    }
+    if (typeof console !== "undefined" && typeof console.info === "function") {
+      console.info(`[BroadcastSync] Cambio remoto recibido en "${filePath}" con ediciones locales pendientes.`);
+    }
+    statusBar?.updateStatusBar?.();
+  }
+
+  function openFileDetached(filePath) {
+    if (typeof openOrFocusFile !== "function") return;
+    Promise.resolve()
+      .then(() => {
+        if (destroyed) return;
+        return openOrFocusFile(filePath);
+      })
+      .catch((err) => {
+        console.warn("[BroadcastSync] Error abriendo archivo remoto en segundo plano:", err?.message || err);
+      });
+  }
+
   async function processWorkspaceEvent(event) {
     if (destroyed || !event || typeof event !== "object" || typeof event.type !== "string") return;
-
-    if (event.type === "KEY_STORAGE_MODE_CHANGED" && (event.mode === "session" || event.mode === "local")) {
-      onKeyStorageModeBroadcast?.(event.mode);
-      return;
-    }
-
-    if (event.type === "THEME_CHANGED" && typeof event.theme === "string") {
-      applyTheme(event.theme, { persist: false, broadcast: false });
-      return;
-    }
 
     if (typeof event.projectId !== "string" || !event.projectId) return;
     const activeProject = getActiveProject();
@@ -65,9 +84,9 @@ export function initBroadcastSync({
     const safeNewPath = sanitizeBroadcastPath(event.newPath);
 
     if (event.type === "ENTRY_UPSERTED") {
-      if (safeEventPath && !event.isFolder && autosaveManager.hasPendingTimer(activeProject.id, safeEventPath)) {
-        return;
-      }
+      const hasLocalEditBeforeReload = Boolean(
+        safeEventPath && !event.isFolder && autosaveManager.hasPendingTimer(activeProject.id, safeEventPath)
+      );
 
       await reloadProjectEntries();
       const currentProject = getActiveProject();
@@ -76,13 +95,25 @@ export function initBroadcastSync({
       }
 
       if (!event.isFolder && safeEventPath) {
-        if (autosaveManager.hasPendingTimer(currentProject.id, safeEventPath)) {
-          return;
-        }
-        const upserted = getFilesOnly().find((f) => f.id === safeEventPath);
-        editor.dropFileState(safeEventPath);
-        if (upserted) {
-          splitController?.handleRemoteFileUpdated?.(safeEventPath, upserted);
+        const hasLocalEdit =
+          hasLocalEditBeforeReload || autosaveManager.hasPendingTimer(currentProject.id, safeEventPath);
+        if (hasLocalEdit) {
+          // Conservar el buffer local sin pisar las teclas pendientes (tanto en CM6 como en fallbackEditor),
+          // refrescar pestañas/badge y notificar el conflicto en lugar de descartar silenciosamente.
+          notifyRemoteConflict(currentProject.id, safeEventPath);
+          const activeId = getActiveFileId();
+          const activeHasLocalEdit = Boolean(activeId && autosaveManager.hasPendingTimer(currentProject.id, activeId));
+          if (safeEventPath === activeId || activeHasLocalEdit) {
+            tabManager.renderTabs();
+            await github.refreshTopbarBadge();
+            return;
+          }
+        } else {
+          const upserted = getFilesOnly().find((f) => f.id === safeEventPath);
+          editor.dropFileState(safeEventPath);
+          if (upserted) {
+            splitController?.handleRemoteFileUpdated?.(safeEventPath, upserted);
+          }
         }
       }
 
@@ -93,13 +124,21 @@ export function initBroadcastSync({
 
     // Actualización de contenido de archivo emitida por otra pestaña (contrato FILE_UPDATED)
     if (event.type === "FILE_UPDATED" && safeEventPath) {
-      if (autosaveManager.hasPendingTimer(activeProject.id, safeEventPath)) {
-        return;
-      }
+      const hasLocalEditBeforeReload = autosaveManager.hasPendingTimer(activeProject.id, safeEventPath);
 
       await reloadProjectEntries();
       const currentProject = getActiveProject();
-      if (destroyed || !currentProject || event.projectId !== currentProject.id || autosaveManager.hasPendingTimer(currentProject.id, safeEventPath)) {
+      if (destroyed || !currentProject || event.projectId !== currentProject.id) {
+        return;
+      }
+
+      const hasLocalEdit =
+        hasLocalEditBeforeReload || autosaveManager.hasPendingTimer(currentProject.id, safeEventPath);
+      if (hasLocalEdit) {
+        // No sobrescribir ediciones locales pendientes; refrescar badge y notificar conflicto remoto.
+        notifyRemoteConflict(currentProject.id, safeEventPath);
+        tabManager.renderTabs();
+        await github.refreshTopbarBadge();
         return;
       }
 
@@ -109,7 +148,7 @@ export function initBroadcastSync({
       if (safeEventPath === getActiveFileId()) {
         editor.dropFileState(safeEventPath);
         if (updated.contentLoaded === false && typeof openOrFocusFile === "function") {
-          await openOrFocusFile(safeEventPath);
+          openFileDetached(safeEventPath);
         } else if (isBinaryFile(updated)) {
           if (editorMountEl) editorMountEl.hidden = true;
           binaryPreview.render(updated);
@@ -227,7 +266,8 @@ export function initBroadcastSync({
     const nextActiveId = getActiveFileId();
     const nextActiveFile = nextActiveId ? getFilesOnly().find((f) => f.id === nextActiveId) : null;
     if (nextActiveFile && nextActiveFile.contentLoaded === false && typeof openOrFocusFile === "function") {
-      await openOrFocusFile(nextActiveId);
+      renderWorkspaceView();
+      openFileDetached(nextActiveId);
     } else {
       renderWorkspaceView();
     }
@@ -235,6 +275,15 @@ export function initBroadcastSync({
   }
 
   const unsubscribe = onWorkspaceBroadcast((event) => {
+    if (destroyed || !event || typeof event !== "object" || typeof event.type !== "string") return;
+    if (event.type === "KEY_STORAGE_MODE_CHANGED" && (event.mode === "session" || event.mode === "local")) {
+      onKeyStorageModeBroadcast?.(event.mode);
+      return;
+    }
+    if (event.type === "THEME_CHANGED" && typeof event.theme === "string") {
+      applyTheme(event.theme, { persist: false, broadcast: false });
+      return;
+    }
     eventQueue = eventQueue
       .then(() => processWorkspaceEvent(event))
       .catch((err) => {

@@ -13,7 +13,7 @@ import {
 import { isArrowGenericAhead } from "./typeStripper.js";
 import { indexToLineCol } from "../../editor/languageConfig.js";
 
-export const JSX_RUNTIME_HELPER = `const __studioFragment = Symbol.for("studio.jsx.fragment");
+export const JSX_RUNTIME_HELPER = `function __studioFragment() {}
 function __studioJsx(type, props) {
   var children = [];
   for (var i = 2; i < arguments.length; i += 1) {
@@ -23,6 +23,14 @@ function __studioJsx(type, props) {
     var reactType = type === __studioFragment && React.Fragment ? React.Fragment : type;
     return React.createElement.apply(React, [reactType, props].concat(children));
   }
+  if (type === __studioFragment) {
+    if (typeof document === "undefined") {
+      return { type: type, props: props || {}, children: children };
+    }
+    var frag = document.createDocumentFragment();
+    __studioAppendChildren(frag, children);
+    return frag;
+  }
   if (typeof type === "function") {
     var compProps = Object.assign({}, props || {});
     if (children.length === 1) compProps.children = children[0];
@@ -31,11 +39,6 @@ function __studioJsx(type, props) {
   }
   if (typeof document === "undefined") {
     return { type: type, props: props || {}, children: children };
-  }
-  if (type === __studioFragment) {
-    var frag = document.createDocumentFragment();
-    __studioAppendChildren(frag, children);
-    return frag;
   }
   var el = document.createElement(String(type));
   if (props) {
@@ -517,8 +520,17 @@ export function expandJsxInSource(source, fileName, transpileExprFn) {
         : tagName;
     const propsArg = propParts.length > 0 ? `{ ${propParts.join(", ")} }` : "null";
     const allArgs = [typeArg, propsArg, ...childArgs].join(", ");
+    let origNewlines = 0;
+    for (let idx = ltIdx; idx < p; idx += 1) {
+      if (src.charCodeAt(idx) === 10) origNewlines += 1;
+    }
+    let emittedNewlines = 0;
+    for (let idx = 0; idx < allArgs.length; idx += 1) {
+      if (allArgs.charCodeAt(idx) === 10) emittedNewlines += 1;
+    }
+    const padNewlines = origNewlines > emittedNewlines ? "\n".repeat(origNewlines - emittedNewlines) : "";
     return {
-      js: `__studioJsx(${allArgs})`,
+      js: `__studioJsx(${allArgs}${padNewlines})`,
       endIdx: p
     };
   }

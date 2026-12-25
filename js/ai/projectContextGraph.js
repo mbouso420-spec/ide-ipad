@@ -27,6 +27,9 @@ const HTML_EXTS = new Set(["html", "htm", "svg"]);
 const CSS_EXTS = new Set(["css", "scss", "less"]);
 const PY_EXTS = new Set(["py", "pyw", "python"]);
 const RS_EXTS = new Set(["rs", "rust"]);
+const GO_EXTS = new Set(["go", "golang"]);
+const JAVA_EXTS = new Set(["java"]);
+const CS_EXTS = new Set(["cs", "csharp"]);
 const C_CPP_ALL_EXTS = new Set([...C_SOURCE_EXTS, ...C_HEADER_EXTS]);
 
 const GENERIC_EXTENSIONS = [
@@ -104,6 +107,9 @@ export function extractFileReferenceSpecifiers(content, langOrPath = "") {
   const isCpp = C_CPP_ALL_EXTS.has(ext);
   const isPy = PY_EXTS.has(ext);
   const isRust = RS_EXTS.has(ext);
+  const isGo = GO_EXTS.has(ext);
+  const isJava = JAVA_EXTS.has(ext);
+  const isCs = CS_EXTS.has(ext);
 
   if (isHtml) {
     collectRegexMatches(
@@ -160,6 +166,38 @@ export function extractFileReferenceSpecifiers(content, langOrPath = "") {
       source,
       /^\s*(?:pub(?:\([^)\r\n]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/gm,
       "rust",
+      addSpec
+    );
+  }
+
+  if (isGo) {
+    collectRegexMatches(
+      source,
+      /^\s*import\s+(?:[A-Za-z_][A-Za-z0-9_]*|\.|_)?\s*"([^"\r\n]+)"/gm,
+      "go",
+      addSpec
+    );
+    const goBlockRe = /^\s*import\s*\(([\s\S]*?)\)/gm;
+    let gb;
+    while ((gb = goBlockRe.exec(source)) !== null) {
+      collectRegexMatches(gb[1] || "", /"([^"\r\n]+)"/g, "go", addSpec);
+    }
+  }
+
+  if (isJava) {
+    collectRegexMatches(
+      source,
+      /^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)\s*;/gm,
+      "java",
+      addSpec
+    );
+  }
+
+  if (isCs) {
+    collectRegexMatches(
+      source,
+      /^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?([A-Za-z_][A-Za-z0-9_.]*)\s*;/gm,
+      "csharp",
       addSpec
     );
   }
@@ -300,6 +338,85 @@ export function resolveSpecifierToProjectPath(spec, sourceFilePath, pathIndex) {
     for (const cand of candidates) {
       const found = lookupProjectPath(cand, pathIndex);
       if (found) return found;
+    }
+    return null;
+  }
+
+  if (kind === "go") {
+    const cleanPkg = cleaned.replace(/^\/+|\/+$/g, "");
+    if (!cleanPkg) return null;
+    const pkgParts = cleanPkg.split("/").filter(Boolean);
+    const lastSeg = pkgParts[pkgParts.length - 1] || "";
+    const candidates = [];
+    for (let start = 0; start < pkgParts.length; start += 1) {
+      const suffix = pkgParts.slice(start).join("/");
+      if (suffix) candidates.push(suffix.toLowerCase());
+    }
+    const allGo = [...pathIndex.exactSet].filter((p) => p.toLowerCase().endsWith(".go") && !p.toLowerCase().endsWith("_test.go"));
+    for (const suf of candidates) {
+      const match = allGo.find((p) => {
+        const dir = getParentFolder(p).toLowerCase();
+        return dir === suf || dir.endsWith(`/${suf}`);
+      });
+      if (match) return match;
+    }
+    if (lastSeg) {
+      const byFile = pathIndex.byBasename.get(`${lastSeg.toLowerCase()}.go`) || [];
+      if (byFile.length > 0) return byFile[0];
+    }
+    return null;
+  }
+
+  if (kind === "java") {
+    const cleanJava = cleaned.replace(/\.\*$/, "");
+    const relPath = cleanJava.replace(/\./g, "/");
+    if (!relPath) return null;
+    const candidates = [
+      `${relPath}.java`,
+      `src/main/java/${relPath}.java`,
+      `src/${relPath}.java`
+    ];
+    for (const cand of candidates) {
+      const hit = lookupProjectPath(cand, pathIndex);
+      if (hit) return hit;
+    }
+    const segs = cleanJava.split(".").filter(Boolean);
+    const clsName = segs[segs.length - 1] || "";
+    if (clsName) {
+      const byBase = pathIndex.byBasename.get(`${clsName.toLowerCase()}.java`) || [];
+      if (byBase.length === 1) return byBase[0];
+      if (segs.length >= 2) {
+        const suffix = `${segs.slice(-2).join("/")}.java`.toLowerCase();
+        const hit = byBase.find((p) => p.toLowerCase().endsWith(suffix));
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  if (kind === "csharp") {
+    const relNs = cleaned.replace(/\./g, "/");
+    if (!relNs) return null;
+    const candidates = [
+      `${relNs}.cs`,
+      `src/${relNs}.cs`
+    ];
+    for (const cand of candidates) {
+      const hit = lookupProjectPath(cand, pathIndex);
+      if (hit) return hit;
+    }
+    const segs = cleaned.split(".").filter(Boolean);
+    const last = segs[segs.length - 1] || "";
+    const lowerRel = relNs.toLowerCase();
+    const allCs = [...pathIndex.exactSet].filter((p) => p.toLowerCase().endsWith(".cs"));
+    const dirHit = allCs.find((p) => {
+      const dir = getParentFolder(p).toLowerCase();
+      return dir === lowerRel || dir.endsWith(`/${lowerRel}`);
+    });
+    if (dirHit) return dirHit;
+    if (last) {
+      const byBase = pathIndex.byBasename.get(`${last.toLowerCase()}.cs`) || [];
+      if (byBase.length === 1) return byBase[0];
     }
     return null;
   }

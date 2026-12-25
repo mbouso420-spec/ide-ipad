@@ -1191,23 +1191,27 @@
   font-weight: 600;
 }
 
-.preview-log-ai-btn:hover,
-.preview-log-ai-btn:focus-visible,
-.c-err-ai-btn:hover,
-.c-err-ai-btn:focus-visible {
-  background: var(--color-accent);
-  color: var(--color-accent-ink);
+.c-err-ai-btn {
+  flex-shrink: 0;
 }
 
-.preview-log-jump-btn:focus-visible,
-.preview-log-ai-btn:focus-visible,
-.c-err-ai-btn:focus-visible {
+.preview-log-jump-btn:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
 
-.c-err-ai-btn {
-  flex-shrink: 0;
+.preview-log-ai-btn:hover,
+.c-err-ai-btn:hover {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.preview-log-ai-btn:focus-visible,
+.c-err-ai-btn:focus-visible {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
 }
 
 .preview-log-item.is-warn {
@@ -1366,7 +1370,7 @@
 /* Menú contextual flotante para pulsación prolongada y click secundario */
 .tree-context-menu {
   position: fixed;
-  z-index: calc(var(--z-modal) + 10);
+  z-index: var(--z-context-menu);
   min-width: 170px;
   background: var(--color-paper-2);
   border: var(--rule-hair) solid var(--color-rule-strong);
@@ -1940,6 +1944,14 @@
   .preview-log-jump-btn,
   .preview-log-ai-btn,
   .c-err-ai-btn,
+  .tree-confirm-delete,
+  .gh-history-summary,
+  .gh-history-file-btn,
+  .gh-history-link,
+  .gh-conflict-choice,
+  .gh-change-select-label,
+  .diff-multi-file-btn,
+  .c-compiler-select,
   #btn-preview-dock,
   #btn-preview-autoreload {
     min-height: 44px;
@@ -1956,18 +1968,27 @@
   }
 
   .tree-icon-btn {
-    width: 34px;
-    height: 34px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .tree-icon-btn .icon-svg {
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 16px;
   }
 
   .gh-change-check {
-    width: 20px;
-    height: 20px;
+    position: relative;
+    width: 22px;
+    height: 22px;
+  }
+
+  .gh-change-check::after {
+    content: "";
+    position: absolute;
+    inset: -11px;
   }
 
   .template-card {

@@ -2,8 +2,9 @@ import { describe, test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { SHELL_CACHE } from "./helpers/appMeta.js";
+import { createSwHarness } from "./helpers/swHarness.js";
 
 import {
   applyPendingPwaUpdate,
@@ -355,56 +356,23 @@ describe("PWA One-Tap Update Banner & SW SKIP_WAITING", () => {
 
   test("sw.js maneja el mensaje SKIP_WAITING llamando a self.skipWaiting() e ignora otros mensajes", () => {
     const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-    assert.ok(swCode.includes('SHELL_CACHE = "studio-ide-shell-v60"'));
+    assert.ok(swCode.includes(`SHELL_CACHE = "${SHELL_CACHE}"`));
 
-    const listeners = new Map();
-    let skipWaitingCalls = 0;
+    const harness = createSwHarness({
+      rootDir: ROOT_DIR,
+      origin: "https://ide.local",
+      fetch: async () => ({ ok: true, status: 200, type: "basic", clone: () => ({}) })
+    });
 
-    const sandbox = {
-      URL,
-      Set,
-      Map,
-      Promise,
-      Number,
-      Math,
-      Array,
-      Date,
-      AbortController,
-      setTimeout,
-      clearTimeout,
-      console,
-      fetch: async () => ({ ok: true, status: 200, type: "basic", clone: () => ({}) }),
-      caches: {
-        open: async () => ({}),
-        keys: async () => [],
-        delete: async () => true
-      },
-      self: {
-        location: { origin: "https://ide.local" },
-        AbortController,
-        addEventListener(type, fn) {
-          listeners.set(type, fn);
-        },
-        skipWaiting() {
-          skipWaitingCalls += 1;
-          return Promise.resolve();
-        },
-        clients: { claim: async () => {} }
-      }
-    };
+    assert.equal(typeof harness.listeners.get("message"), "function", "sw.js debe registrar listener 'message'");
 
-    vm.runInNewContext(swCode, sandbox);
+    harness.triggerMessage({ type: "OTHER_MESSAGE" });
+    harness.triggerMessage(null);
+    harness.triggerMessage(undefined);
+    assert.equal(harness.getSkipWaitingCalls(), 0, "No debe llamar skipWaiting para otros mensajes");
 
-    const messageHandler = listeners.get("message");
-    assert.equal(typeof messageHandler, "function", "sw.js debe registrar listener 'message'");
-
-    messageHandler({ data: { type: "OTHER_MESSAGE" } });
-    messageHandler({ data: null });
-    messageHandler({});
-    assert.equal(skipWaitingCalls, 0, "No debe llamar skipWaiting para otros mensajes");
-
-    messageHandler({ data: { type: "SKIP_WAITING" } });
-    assert.equal(skipWaitingCalls, 1, "Debe llamar self.skipWaiting() al recibir SKIP_WAITING");
+    harness.triggerMessage({ type: "SKIP_WAITING" });
+    assert.equal(harness.getSkipWaitingCalls(), 1, "Debe llamar self.skipWaiting() al recibir SKIP_WAITING");
   });
 
   test("applyPendingPwaUpdate(), hasPendingPwaUpdate() y onPwaUpdateAvailable() permiten aplicar la actualización desde Configuración", async () => {

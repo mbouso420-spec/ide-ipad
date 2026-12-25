@@ -2,8 +2,9 @@ import { describe, test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { RUNTIME_CACHE, SHELL_CACHE } from "./helpers/appMeta.js";
+import { createSwHarness } from "./helpers/swHarness.js";
 
 import {
   THEME_STORAGE_KEY,
@@ -465,130 +466,31 @@ describe("ThemeManager, Palette, BroadcastSync & WCAG Tokens", () => {
   });
 });
 
-describe("Service Worker v36 — Navigate Fix, Pinned Core Bundles & LRU Hardening", () => {
+describe("Service Worker — Navigate Fix, Pinned Core Bundles & LRU Hardening", () => {
   function createSwTestHarness() {
-    const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-    const listeners = new Map();
-    const cacheBuckets = new Map();
-    const fetchCalls = [];
-
-    const makeMockRes = (url, { status = 200, body = "ok", contentLength = null, contentType = "text/html" } = {}) => ({
-      ok: status >= 200 && status < 300,
-      status,
-      type: "basic",
-      url,
-      headers: {
-        get(name) {
-          const lower = String(name).toLowerCase();
-          if (lower === "content-length") return contentLength !== null ? String(contentLength) : null;
-          if (lower === "content-type") return contentType;
-          return null;
-        }
-      },
-      clone() {
-        return makeMockRes(url, { status, body, contentLength, contentType });
-      },
-      async text() {
-        return body;
-      }
-    });
-
-    const getBucket = (name) => {
-      if (!cacheBuckets.has(name)) {
-        const store = new Map();
-        cacheBuckets.set(name, {
-          store,
-          async keys() {
-            return Array.from(store.keys()).map((u) => ({ url: u }));
-          },
-          async match(req) {
-            const key = typeof req === "string" ? req : req.url;
-            return store.get(key);
-          },
-          async put(req, res) {
-            const key = typeof req === "string" ? req : req.url;
-            store.set(key, res);
-          },
-          async delete(req) {
-            const key = typeof req === "string" ? req : req.url;
-            return store.delete(key);
-          }
-        });
-      }
-      return cacheBuckets.get(name);
-    };
-
-    const sandbox = {
-      URL,
-      Request: class MockRequest {
-        constructor(u, init = {}) {
-          this.url = typeof u === "string" ? u : u.url;
-          this.method = init.method || "GET";
-          this.mode = init.mode || "cors";
-          this.cache = init.cache || "default";
-        }
-      },
-      Response: class MockResponse {
-        constructor(body, init = {}) {
-          this._body = String(body ?? "");
-          this.status = init.status || 200;
-          this.ok = this.status >= 200 && this.status < 300;
-          this.type = "basic";
-          this.headers = { get: () => null };
-        }
-        clone() {
-          return new sandbox.Response(this._body, { status: this.status });
-        }
-        async text() {
-          return this._body;
-        }
-      },
-      Set,
-      Map,
-      Promise,
-      Number,
-      Math,
-      Array,
-      Date,
-      AbortController,
-      setTimeout,
-      clearTimeout,
-      console,
+    const harness = createSwHarness({
+      rootDir: ROOT_DIR,
+      origin: "https://ide.local",
+      exposeGlobals: [
+        "pruneRuntimeCache",
+        "estimateResponseBytes",
+        "ACORN_CDN_URL",
+        "IMPORTMAP_CDN_URLS"
+      ],
       fetch: async (input, init) => {
         // Simular especificación Fetch / WebKit: fetch(Request{mode:"navigate"}, nonEmptyInit) lanza TypeError
         if (input && typeof input === "object" && input.mode === "navigate" && init && Object.keys(init).length > 0) {
           throw new TypeError("Cannot construct a Request with mode 'navigate' and non-empty init");
         }
         const url = typeof input === "string" ? input : input.url;
-        fetchCalls.push({ inputType: typeof input, url, init });
-        return makeMockRes(url, { status: 200, body: "<html>fresh-v35</html>" });
-      },
-      caches: {
-        open: async (name) => getBucket(name),
-        keys: async () => Array.from(cacheBuckets.keys()),
-        delete: async (name) => cacheBuckets.delete(name)
-      },
-      self: {
-        location: { origin: "https://ide.local" },
-        AbortController,
-        addEventListener(type, fn) {
-          listeners.set(type, fn);
-        },
-        skipWaiting: async () => {},
-        clients: { claim: async () => {} }
+        return harness.makeMockRes(url, { status: 200, body: "<html>fresh-navigate</html>" });
       }
-    };
-
-    vm.runInNewContext(
-      `${swCode}
-      globalThis.__pruneRuntimeCache = pruneRuntimeCache;
-      globalThis.__estimateResponseBytes = estimateResponseBytes;
-      globalThis.__ACORN_CDN_URL = ACORN_CDN_URL;
-      globalThis.__IMPORTMAP_CDN_URLS = IMPORTMAP_CDN_URLS;`,
-      sandbox
-    );
-
-    return { sandbox, listeners, getBucket, fetchCalls, makeMockRes };
+    });
+    harness.sandbox.__pruneRuntimeCache = harness.exposed.pruneRuntimeCache;
+    harness.sandbox.__estimateResponseBytes = harness.exposed.estimateResponseBytes;
+    harness.sandbox.__ACORN_CDN_URL = harness.exposed.ACORN_CDN_URL;
+    harness.sandbox.__IMPORTMAP_CDN_URLS = harness.exposed.IMPORTMAP_CDN_URLS;
+    return harness;
   }
 
   test("sw.js fetch maneja mode:'navigate' con request.url string sin TypeError y cachea fresh 200 en './' y './index.html'", async () => {
@@ -616,21 +518,21 @@ describe("Service Worker v36 — Navigate Fix, Pinned Core Bundles & LRU Hardeni
     });
     const res = await navPromise;
     assert.equal(res.status, 200);
-    assert.equal(await res.text(), "<html>fresh-v35</html>");
+    assert.equal(await res.text(), "<html>fresh-navigate</html>");
     assert.equal(fetchCalls.length, 1);
     assert.equal(fetchCalls[0].inputType, "string", "navigate debe invocar fetch con request.url string");
     assert.equal(fetchCalls[0].init.cache, "no-cache");
     assert.equal(fetchCalls[0].init.credentials, "same-origin");
     assert.equal(fetchCalls[0].init.redirect, "follow");
 
-    const shellBucket = getBucket("studio-ide-shell-v60");
+    const shellBucket = getBucket(SHELL_CACHE);
     assert.ok(shellBucket.store.has("./"), "Debe cachear navegación fresca bajo './'");
     assert.ok(shellBucket.store.has("./index.html"), "Debe cachear navegación fresca bajo './index.html'");
   });
 
   test("pruneRuntimeCache protege entradas pineadas de CodeMirror/Acorn y estima .zip/.whl/.bin en 2 MB", async () => {
     const { sandbox, getBucket, makeMockRes } = createSwTestHarness();
-    const runtimeBucket = getBucket("studio-ide-runtime-v2");
+    const runtimeBucket = getBucket(RUNTIME_CACHE);
 
     // Verificar estimación realista para .zip / .whl / .bin sin content-length
     const zipBytes = sandbox.__estimateResponseBytes("https://cdn.jsdelivr.net/pyodide/v0.27.3/full/python_stdlib.zip", null);

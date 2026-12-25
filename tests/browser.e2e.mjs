@@ -1,26 +1,14 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { SHELL_CACHE } from "./helpers/appMeta.js";
+import { startStaticServer } from "./helpers/staticServer.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
-
-const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".mjs": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".ico": "image/x-icon",
-  ".webmanifest": "application/manifest+json"
-};
 
 function findBrowserExecutable() {
   const candidates = [
@@ -55,33 +43,9 @@ describe("Studio IDE — Pruebas E2E Reales en Navegador (Chromium/Edge)", () =>
     const executablePath = findBrowserExecutable();
     assert.ok(executablePath, "No se encontró ningún ejecutable Chrome/Chromium/Edge en el sistema.");
 
-    server = http.createServer((req, res) => {
-      const cleanUrl = (req.url || "/").split("?")[0];
-      const relPath = cleanUrl === "/" ? "index.html" : decodeURIComponent(cleanUrl.replace(/^\/+/, ""));
-      const resolved = path.resolve(ROOT_DIR, relPath);
-      if (!resolved.startsWith(ROOT_DIR)) {
-        res.writeHead(403);
-        res.end("Forbidden");
-        return;
-      }
-      if (!fs.existsSync(resolved)) {
-        res.writeHead(404);
-        res.end("Not found");
-        return;
-      }
-      const stat = fs.statSync(resolved);
-      const target = stat.isDirectory() ? path.join(resolved, "index.html") : resolved;
-      const ext = path.extname(target).toLowerCase();
-      res.writeHead(200, {
-        "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
-        "Cache-Control": "no-cache"
-      });
-      fs.createReadStream(target).pipe(res);
-    });
-
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    baseUrl = `http://127.0.0.1:${addr.port}`;
+    const started = await startStaticServer(ROOT_DIR);
+    server = started;
+    baseUrl = started.baseUrl;
 
     const puppeteerPath = path.join(
       ROOT_DIR,
@@ -114,7 +78,7 @@ describe("Studio IDE — Pruebas E2E Reales en Navegador (Chromium/Edge)", () =>
       await browser.close().catch(() => {});
     }
     if (server) {
-      await new Promise((resolve) => server.close(resolve));
+      await server.close();
     }
     if (tempUserDataDir && fs.existsSync(tempUserDataDir)) {
       fs.rmSync(tempUserDataDir, { recursive: true, force: true });
@@ -146,15 +110,15 @@ describe("Studio IDE — Pruebas E2E Reales en Navegador (Chromium/Edge)", () =>
       "En arranque frío no debe descargarse ningún runtime pesado (Pyodide/SQLite/tsc)"
     );
 
-    // Verificar sw.js accesible, versión v60 y API de Cache Storage activa en localhost
-    const swAssetOk = await page.evaluate(async () => {
+    // Verificar sw.js accesible, versión vigente SHELL_CACHE y API de Cache Storage activa en localhost
+    const swAssetOk = await page.evaluate(async (expectedCache) => {
       if (!("serviceWorker" in navigator) || !("caches" in window)) return false;
       const res = await fetch("./sw.js");
       if (!res.ok) return false;
       const text = await res.text();
-      return text.includes("studio-ide-shell-v60");
-    });
-    assert.equal(swAssetOk, true, "sw.js debe responder HTTP 200 con studio-ide-shell-v60");
+      return text.includes(expectedCache);
+    }, SHELL_CACHE);
+    assert.equal(swAssetOk, true, `sw.js debe responder HTTP 200 con ${SHELL_CACHE}`);
 
     // 2. Crear archivos E2E vía IndexedDB, recargar, abrir desde árbol, formatear y comprobar persistencia
     await page.evaluate(async () => {
@@ -860,7 +824,7 @@ describe("Studio IDE — Pruebas E2E Reales en Navegador (Chromium/Edge)", () =>
 
     await htmlFrame.evaluate(() => {
       document.open();
-      document.write('<!DOCTYPE html><html><body><p>reloaded</p><script>console.log("AFTER_DOC_OPEN_LEAK");<\/script></body></html>');
+      document.write('<!DOCTYPE html><html><body><p>reloaded</p><script>console.log("AFTER_DOC_OPEN_LEAK");</script></body></html>');
       document.close();
     });
     await new Promise((r) => setTimeout(r, 300));
@@ -953,7 +917,7 @@ describe("Studio IDE — Pruebas E2E Reales en Navegador (Chromium/Edge)", () =>
           iframe.srcdoc =
             "<!DOCTYPE html><html><head><script>" +
             buildLoopGuardRuntime(120) +
-            "<\/script></head><body><script>" +
+            "</script></head><body><script>" +
             "Promise.resolve().then(async function () {" +
             "  try {" +
             "    await (async function () { " + instrumented + " })();" +
@@ -962,7 +926,7 @@ describe("Studio IDE — Pruebas E2E Reales en Navegador (Chromium/Edge)", () =>
             "    parent.postMessage({ source: 'lg-e2e', ok: Boolean(err && err.isLoopGuardError), msg: String(err && err.message || err) }, '*');" +
             "  }" +
             "});" +
-            "<\/script></body></html>";
+            "</script></body></html>";
           document.body.appendChild(iframe);
         });
 

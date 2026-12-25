@@ -1,30 +1,43 @@
 # Studio IDE
 
-> Studio IDE es un entorno de desarrollo web (IDE) 100% gratuito, local-first y offline-first, optimizado para iPadOS (PWA en Safari y Stage Manager) y escritorio. Funciona directamente en el navegador sin servidor intermedio ni registro obligatorio.
+> **Versión:** `1.9.2` | **Actualizado:** `2026-12-24` | **Licencia:** MIT | **Autor:** Mateo Bouso (`mbouso420-spec`)
+
+> Studio IDE es un entorno de desarrollo web (IDE) 100% gratuito, local-first y offline-first, optimizado para iPadOS (PWA a pantalla completa en Safari y Stage Manager) y escritorio. Funciona directamente en el navegador sin servidor intermedio ni registro obligatorio.
 
 ## Características principales
 
-- **Editor de código avanzado:** CodeMirror 6 con resaltado de sintaxis, autocompletado, diagnósticos en vivo, minimapa, formateo, vista dividida (Split View) y búsqueda global en todo el proyecto.
-- **14+ lenguajes soportados:** HTML, CSS, JavaScript, TypeScript/JSX, Python 3 (Pyodide Web Worker), SQL/SQLite (sql.js WASM), C (C17), C++ (C++20 STL con Clang WASM offline y fallback a Wandbox), Rust, Go, Java, C#, Markdown y JSON.
-- **Vista previa responsiva en vivo:** ejecución aislada en `iframe sandbox` sin `allow-same-origin`, consola interactiva, Mini-REPL y simulador realista de dispositivos Apple (iPhone / iPad).
-- **Sincronización con GitHub:** conexión directa por token personal (PAT), clonado, ramas, diff, merge 3-way, historial de commits y respaldo en Gists privados.
-- **Asistente de IA gratuito (opcional):** integración directa desde el cliente con Google Gemini, Groq, OpenRouter y Mistral usando la clave propia del usuario (sin pasar por servidores propios).
-- **Multilingüe (i18n):** interfaz disponible en español, inglés, portugués, francés, alemán e italiano.
-- **PWA offline-first:** instalable en iPadOS y escritorio con Service Worker y almacenamiento local en IndexedDB.
+- **Interfaz Bento Edge C.2:** riel lateral delgado (`#ide-activity-rail`), 3 islas redimensionables (Explorador, Editor, Asistente IA), cajón inferior integrado de **Consola y Problemas** (`Cmd/Ctrl + \``), menús `···` y **10 temas visuales WCAG 2.1 AA** (8 oscuros y 2 claros).
+- **Editor de código avanzado:** CodeMirror 6 con resaltado de sintaxis, autocompletado, diagnósticos táctiles en vivo, minimapa, formateo offline, vista dividida (Split View), búsqueda global anti-ReDoS y **5 plantillas de proyecto**.
+- **14+ lenguajes soportados:** HTML, CSS, JavaScript, TypeScript/JSX, Python 3 (Pyodide Web Worker), SQL/SQLite (`sql.js` WASM en Blob Web Worker), C (C17), C++ (C++20 STL con `@yowasp/clang` WASM offline y fallback a Wandbox), Rust, Go, Java, C#, Markdown y JSON.
+- **Vista previa responsiva y segura:** ejecución aislada en `iframe sandbox` sin `allow-same-origin`, puente `MessageChannel` efímero con nonce criptográfico, protección anti-bucle **`LoopGuard`** (AST, microtasks y ReDoS), previews standalone para **HTML, JS, TS/TSX, JSON, CSS, Markdown e imágenes**, Live Preview Dock acoplable y simulador realista de dispositivos Apple (iPhone / iPad).
+- **Caché WASM dedicado (`WASM_RUNTIME_CACHE`):** los binarios pesados (`@yowasp/clang`, `pyodide`, `sql.js`) se cachean bajo demanda en un caché separado del App Shell y con botón de limpieza en Configuración, sin evicción por límite de módulos ESM.
+- **Sincronización con GitHub:** conexión directa por token personal (PAT), clonado perezoso, ramas, diff, merge 3-way, historial de commits, Secret Scanner pre-push y respaldo en Gists privados.
+- **Asistente de IA gratuito (opcional):** integración directa desde el cliente con Google Gemini (`gemini-3-flash-preview`), Groq, OpenRouter, Mistral y endpoint opcional OpenAI-compatible, usando la clave propia del usuario, con controles de temperatura y presupuesto de contexto, menciones `@archivo`, planes multi-archivo con Diff y hasta 5 hilos por proyecto.
+- **Multilingüe (i18n — 6 idiomas):** interfaz disponible en español (`es`, idioma base), inglés (`en`), portugués (`pt`), francés (`fr`), alemán (`de`) e italiano (`it`) con carga diferida de locales.
+- **PWA offline-first:** instalable en iPadOS y escritorio con Service Worker (`SKIP_WAITING` controlado por banner de 1 toque), `legal.html` y `llms.txt` disponibles offline, y almacenamiento local en `IndexedDB`.
 
 ## Privacidad, seguridad y cookies
 
-- **Sin cookies de rastreo ni Google Fonts remoto:** Studio IDE no utiliza cookies de publicidad ni seguimiento de terceros, y emplea tipografías locales/del sistema sin peticiones a `fonts.googleapis.com` ni `fonts.gstatic.com`.
-- **Almacenamiento local funcional:** los proyectos y preferencias se guardan exclusivamente en el navegador (`IndexedDB`, `localStorage`, `sessionStorage` y `Cache Storage`).
-- **Servicios externos bajo demanda:** la aplicación se aloja en GitHub Pages y carga módulos/runtimes técnicos desde `esm.sh` y `cdn.jsdelivr.net`; las integraciones con GitHub, Gemini, Groq, OpenRouter, Mistral y Wandbox son opcionales y se conectan directamente desde el navegador del usuario.
-- **Bóveda cifrada opcional:** exportación e importación de credenciales protegidas con `AES-GCM 256` y `PBKDF2-SHA256` (600.000 iteraciones).
-- **Licencia:** código abierto bajo licencia MIT.
+- **Sin cookies de rastreo ni Google Fonts remoto:** Studio IDE no utiliza cookies de publicidad ni seguimiento de terceros, y emplea tipografías locales/del sistema (`font-src 'self' data:`) sin peticiones a `fonts.googleapis.com` ni `fonts.gstatic.com`.
+- **Almacenamiento local funcional:** proyectos, hilos de chat IA, historiales SQL/`stdin`, contadores de bloqueo anti-fuerza bruta y preferencias se guardan exclusivamente en el navegador (`IndexedDB`, `localStorage`, `sessionStorage` y `Cache Storage`).
+- **Servicios externos bajo demanda:** la aplicación se aloja en GitHub Pages y carga módulos/runtimes técnicos desde `esm.sh` y `cdn.jsdelivr.net`; las integraciones con GitHub, Gemini, Groq, OpenRouter, Mistral, Wandbox o un endpoint OpenAI-compatible son opcionales y se conectan directamente desde el navegador del usuario.
+- **Bóveda cifrada opcional:** exportación e importación de credenciales protegidas con `AES-GCM 256` y `PBKDF2-SHA256` (600.000 iteraciones OWASP 2023).
+- **Seguridad y divulgación responsable:** política privada documentada en `SECURITY.md`.
 
-## Enlaces oficiales
+## English Summary
 
-- [Aplicación web (Studio IDE)](https://mbouso420-spec.github.io/ide-ipad/)
-- [Términos, Privacidad y Cookies](https://mbouso420-spec.github.io/ide-ipad/legal.html)
+> **Version:** `1.9.2` | **Updated:** `2026-12-24` | **License:** MIT | **Author:** Mateo Bouso (`mbouso420-spec`)
+
+Studio IDE is a free, open-source, 100% local-first and offline-first web IDE tailored for **iPadOS** (installable Safari PWA with Stage Manager support) and desktop browsers, requiring no backend server or account sign-up. It features a **Bento Edge C.2** workspace with **10 WCAG 2.1 AA themes**, **5 starter templates**, **6 UI languages** (`es`, `en`, `pt`, `fr`, `de`, `it` with lazy-loaded locales), CodeMirror 6 editing across **14+ languages** (including Python 3 Pyodide Worker, SQLite `sql.js` Worker, C17/C++20 Clang WASM offline + Wandbox fallback, Rust, Go, Java, C#, TypeScript/JSX, HTML, CSS, JSON, and Markdown), a dedicated **`WASM_RUNTIME_CACHE`** (~100 MB Clang WASM with one-tap clear in Settings), standalone **JSON/CSS/HTML/JS/TS/Markdown/image previews**, strict `iframe sandbox` isolation without `allow-same-origin`, ephemeral nonce-authenticated **`MessageChannel`** bridges, **`LoopGuard`** infinite-loop/microtask/ReDoS protection, optional client-side AI providers (Gemini `gemini-3-flash-preview`, Groq, OpenRouter, Mistral, and optional OpenAI-compatible endpoints) with temperature and context-budget controls, direct GitHub REST v3 sync with Secret Scanner, zero tracking cookies, zero remote Google Fonts requests, and optional `AES-GCM 256` (`PBKDF2 600k`) key vaults.
+
+## Enlaces oficiales / Official Links
+
+- [Aplicación web / Live App (Studio IDE)](https://mbouso420-spec.github.io/ide-ipad/)
+- [Términos, Privacidad y Cookies / Legal Notice (ES/EN)](https://mbouso420-spec.github.io/ide-ipad/legal.html)
 - [Repositorio en GitHub](https://github.com/mbouso420-spec/ide-ipad)
 - [Manual de usuario](https://github.com/mbouso420-spec/ide-ipad/blob/main/MANUAL_DE_USUARIO.md)
 - [README técnico](https://github.com/mbouso420-spec/ide-ipad/blob/main/README.md)
+- [Changelog](https://github.com/mbouso420-spec/ide-ipad/blob/main/CHANGELOG.md)
+- [Política de seguridad / Security Policy](https://github.com/mbouso420-spec/ide-ipad/blob/main/SECURITY.md)
+- [Guía de contribución / Contributing](https://github.com/mbouso420-spec/ide-ipad/blob/main/CONTRIBUTING.md)
 - [Licencia MIT](https://github.com/mbouso420-spec/ide-ipad/blob/main/LICENSE)

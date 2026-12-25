@@ -78,7 +78,8 @@ const mountedRunnerInstances = new WeakMap();
  *   activeFile: { path: string, shortName?: string, content: string },
  *   companionFiles?: Array<{ path: string, shortName?: string, content: string }>,
  *   onCompilerResult?: (res: { success: boolean, errors: Array<{ line: number, column: number, severity: string, message: string }> }) => void,
- *   onGoToLine?: (lineNum: number) => void,
+ *   onGoToLine?: (lineNum: number, filePath?: string | null) => void,
+ *   onConfirmWasmDownload?: ((info: { reason: string, estimatedSizeMb: number }) => Promise<boolean> | boolean) | null,
  *   onOutputEvent?: ((evt: { type: "meta" | "clear" | "log", level?: string, text?: string, source?: string, filePath?: string }) => void) | null,
  *   fetchFn?: typeof fetch
  * }} options
@@ -90,6 +91,7 @@ export function mountCRunnerView(containerEl, {
   onCompilerResult = () => {},
   onGoToLine = () => {},
   onAskAiFix = null,
+  onConfirmWasmDownload = null,
   onOutputEvent = null,
   fetchFn = (typeof window !== "undefined" ? window.fetch : fetch),
   initialMode = COMPILER_MODES.AUTO,
@@ -481,28 +483,55 @@ export function mountCRunnerView(containerEl, {
       return cachedWasmPayload;
     };
 
+    let wasmDownloadProgressTimer = null;
+    const stopWasmDownloadProgress = () => {
+      if (wasmDownloadProgressTimer) {
+        clearInterval(wasmDownloadProgressTimer);
+        wasmDownloadProgressTimer = null;
+      }
+    };
+
     const runWasm = (wp) => {
       const resolvedPayload = wp || getLazyWasmPayload();
       if (wasmFn) {
         return wasmFn(resolvedPayload);
       }
+      const downloadStartedAt = Date.now();
       return compileAndRunClangWorker(resolvedPayload, {
-        timeoutMs: 90000,
+        timeoutMs: 180000,
         signal: activeRequestController?.signal || null,
         workerFactory,
         workerRef: wasmWorkerRef,
         onPhase: (phase) => {
-          if (isDestroyed) return;
+          if (isDestroyed) {
+            stopWasmDownloadProgress();
+            return;
+          }
           if (phase === "loading-toolchain") {
-            termStatus.textContent = "Descargando Clang WASM (~100 MB, 1ra vez)...";
-          } else if (phase === "compiling") {
-            termStatus.textContent = "Compilando offline en Clang WASM...";
-          } else if (phase === "running-cached") {
-            termStatus.textContent = "Ejecutando binario WASM en caché local...";
-          } else if (phase === "running") {
-            termStatus.textContent = "Ejecutando binario WebAssembly...";
+            termStatus.textContent = "Descargando Clang WASM (~100 MB, 1ra vez, 0s / 180s)...";
+            stopWasmDownloadProgress();
+            wasmDownloadProgressTimer = setInterval(() => {
+              if (isDestroyed) {
+                stopWasmDownloadProgress();
+                return;
+              }
+              const elapsedSec = Math.min(180, Math.round((Date.now() - downloadStartedAt) / 1000));
+              termStatus.textContent = `Descargando Clang WASM (~100 MB, 1ra vez, ${elapsedSec}s / 180s)...`;
+            }, 1000);
+            if (typeof wasmDownloadProgressTimer?.unref === "function") wasmDownloadProgressTimer.unref();
+          } else {
+            stopWasmDownloadProgress();
+            if (phase === "compiling") {
+              termStatus.textContent = "Compilando offline en Clang WASM...";
+            } else if (phase === "running-cached") {
+              termStatus.textContent = "Ejecutando binario WASM en caché local...";
+            } else if (phase === "running") {
+              termStatus.textContent = "Ejecutando binario WebAssembly...";
+            }
           }
         }
+      }).finally(() => {
+        stopWasmDownloadProgress();
       });
     };
 
@@ -551,6 +580,7 @@ export function mountCRunnerView(containerEl, {
           }
         },
         wasmFn: runWasm,
+        onConfirmWasmDownload,
         signal: activeRequestController?.signal || null,
         onStatus: (msg) => {
           if (!isDestroyed) termStatus.textContent = msg;
@@ -638,15 +668,16 @@ export function mountCRunnerView(containerEl, {
               errLineEl.dataset.line = String(targetLine);
               errLineEl.title = `Saltar a línea ${targetLine} en el editor`;
               errLineEl.textContent = lineText;
+              const resolvedFile = matched.file ? resolveCompiledErrorFilePath(matched.file) : null;
               errLineEl.addEventListener("click", (evt) => {
                 evt?.stopPropagation?.();
-                onGoToLine(targetLine);
+                onGoToLine(targetLine, resolvedFile);
               }, errLineOpts);
               errLineEl.addEventListener("keydown", (evt) => {
                 if (evt.key === "Enter" || evt.key === " ") {
                   evt.preventDefault();
                   evt.stopPropagation();
-                  onGoToLine(targetLine);
+                  onGoToLine(targetLine, resolvedFile);
                 }
               }, errLineOpts);
               if (typeof onAskAiFix === "function") {

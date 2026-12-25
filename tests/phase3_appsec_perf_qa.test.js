@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { registerHooks } from "node:module";
 import * as acorn from "acorn";
+import { createSwHarness } from "./helpers/swHarness.js";
 
 import { hasUnsafeReDoSPattern, searchInFiles } from "../js/search/projectSearch.js";
 import {
@@ -819,33 +820,12 @@ describe("Fase 3 QA: AppSec, Integridad, Concurrencia y Estrés", () => {
       assert.equal(swCode.includes("cdnjs.cloudflare.com"), false, "sw.js no debe incluir cdnjs.cloudflare.com");
 
       // Ejecutar sw.js en contexto VM controlado para verificar APP_SHELL_URLS y comportamiento real de fetch/cache
-      const swListeners = new Map();
-      const cachePuts = [];
-      const mockCache = {
-        match: async () => undefined,
-        put: async (key, res) => { cachePuts.push({ key: String(key?.url || key), res }); }
-      };
-      let lastFetchInit = null;
-      const sandbox = {
-        URL,
-        Request: class MockReq {
-          constructor(u, init = {}) {
-            this.url = typeof u === "string" ? u : u.url;
-            this.method = init.method || "GET";
-            this.mode = init.mode || "cors";
-          }
-        },
-        Response,
-        Headers,
-        Set,
-        Map,
-        Promise,
-        AbortController,
-        setTimeout,
-        clearTimeout,
-        console,
-        fetch: async (req, init) => {
-          lastFetchInit = init || null;
+      const harness = createSwHarness({
+        rootDir: ROOT_DIR,
+        origin: "https://studio-ide.local",
+        useNativeResponse: true,
+        exposeGlobals: ["APP_SHELL_URLS", "hasSafeRedirectOrigin", "isCacheableCdnUrl"],
+        fetch: async (req) => {
           const reqUrl = typeof req === "string" ? req : req.url;
           if (reqUrl.includes("redirect-http")) {
             return { ok: true, status: 200, type: "basic", url: "http://esm.sh/pkg.js", clone() { return this; } };
@@ -854,22 +834,13 @@ describe("Fase 3 QA: AppSec, Integridad, Concurrencia y Estrés", () => {
             return { ok: true, status: 200, type: "basic", url: "https://evil.example/pkg.js", clone() { return this; } };
           }
           return { ok: true, status: 200, type: "basic", url: reqUrl, clone() { return this; } };
-        },
-        caches: {
-          open: async () => mockCache,
-          keys: async () => [],
-          delete: async () => true
-        },
-        self: {
-          location: { origin: "https://studio-ide.local" },
-          AbortController,
-          addEventListener(type, fn) { swListeners.set(type, fn); },
-          skipWaiting: async () => {},
-          clients: { claim: async () => {} }
         }
-      };
-
-      vm.runInNewContext(`${swCode}\nglobalThis.__APP_SHELL = APP_SHELL_URLS;\nglobalThis.__hasSafeRedirectOrigin = hasSafeRedirectOrigin;\nglobalThis.__isCacheableCdnUrl = isCacheableCdnUrl;`, sandbox);
+      });
+      const { sandbox, cachePuts, listeners: swListeners } = harness;
+      sandbox.__APP_SHELL = harness.exposed.APP_SHELL_URLS;
+      sandbox.__hasSafeRedirectOrigin = harness.exposed.hasSafeRedirectOrigin;
+      sandbox.__isCacheableCdnUrl = harness.exposed.isCacheableCdnUrl;
+      const lastFetchInitProxy = () => harness.getLastFetchInit();
 
       for (const modUrl of expected13Modules) {
         assert.ok(sandbox.__APP_SHELL.includes(modUrl), `APP_SHELL_URLS debe incluir ${modUrl}`);
@@ -928,6 +899,7 @@ describe("Fase 3 QA: AppSec, Integridad, Concurrencia y Estrés", () => {
         respondWith(p) { shellResponsePromise = p; }
       });
       await shellResponsePromise;
+      const lastFetchInit = lastFetchInitProxy();
       assert.ok(lastFetchInit && lastFetchInit.signal instanceof AbortSignal, "App Shell debe usar fetchWithTimeout con AbortSignal");
     });
   });

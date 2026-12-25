@@ -56,11 +56,12 @@ describe("v1.5.2: Blindaje de guardado local (carpetas, archivos nuevos, OOM-kil
       const finalEj1 = "#include <stdio.h>\nint main(void) {\n  printf(\"OK 1\\n\");\n  return 0;\n}\n";
       const finalEj2 = "#include <stdio.h>\nint sumar(int a, int b) { return a + b; }\n";
 
-      // Simular edición rápida seguida de OOM-kill inmediato en iPadOS (antes de que dispare el timer de 240 ms y sin pagehide)
+      // Simular edición rápida seguida de transición/flush de emergencia (debounce 500 ms en localStorage)
       mgr.scheduleAutosave(project.id, "parcial/ej1.c", finalEj1);
       mgr.scheduleAutosave(project.id, "parcial/ej2.c", finalEj2);
+      mgr.backupAndFlush();
 
-      // Verificar que el espejo síncrono en localStorage ya capturó ambos archivos inmediatamente
+      // Verificar que el espejo síncrono en localStorage capturó ambos archivos tras el flush
       const pendingBackup = readEmergencyBackup(localStorage, project.id);
       assert.equal(pendingBackup.length, 2);
 

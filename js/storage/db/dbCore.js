@@ -476,35 +476,40 @@ function getCredentialsCrypto() {
   return null;
 }
 
-async function generateAndStoreCredentialsKey(cryptoApi) {
-  const key = await cryptoApi.subtle.generateKey(
+async function generateCredentialsKey(cryptoApi) {
+  return cryptoApi.subtle.generateKey(
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"]
   );
-  await putRecord(STORE_CRYPTO_KEYS, {
-    id: CREDENTIALS_CRYPTO_KEY_ID,
-    key,
-    updatedAt: Date.now()
-  });
-  return key;
 }
 
-async function getOrCreateCredentialsCryptoKey(cryptoApi) {
+async function getCredentialsCryptoKeyCandidate(cryptoApi) {
   const existing = await getRecord(STORE_CRYPTO_KEYS, CREDENTIALS_CRYPTO_KEY_ID);
   if (existing && existing.key) {
-    return existing.key;
+    return { key: existing.key, isNew: false };
   }
-  return generateAndStoreCredentialsKey(cryptoApi);
+  const key = await generateCredentialsKey(cryptoApi);
+  return { key, isNew: true };
 }
 
-function commitCredentialsBackupRecord(record) {
+function commitCredentialsBackupRecord(record, cryptoKeyToStore = null) {
   const legacyKey = makeFileKey("__system__", "credentials");
+  const stores = cryptoKeyToStore
+    ? [STORE_CRYPTO_KEYS, STORE_SECURE_BACKUPS, STORE_FILES]
+    : [STORE_SECURE_BACKUPS, STORE_FILES];
   return openDbTransaction(
-    [STORE_SECURE_BACKUPS, STORE_FILES],
+    stores,
     "readwrite",
     (tx) =>
       new Promise((resolve, reject) => {
+        if (cryptoKeyToStore) {
+          tx.objectStore(STORE_CRYPTO_KEYS).put({
+            id: CREDENTIALS_CRYPTO_KEY_ID,
+            key: cryptoKeyToStore,
+            updatedAt: Date.now()
+          });
+        }
         tx.objectStore(STORE_SECURE_BACKUPS).put(record);
         tx.objectStore(STORE_FILES).delete(legacyKey);
         tx.oncomplete = () => resolve();
@@ -530,48 +535,47 @@ function deleteAllCredentialsBackups() {
   );
 }
 
-async function writeEncryptedOrFallbackBackup(rawJson) {
+async function writeEncryptedBackup(rawJson) {
   const valueStr = String(rawJson);
   const cryptoApi = getCredentialsCrypto();
-  if (cryptoApi) {
-    const plainBytes = new TextEncoder().encode(valueStr);
+  if (!cryptoApi) {
+    throw new Error("WebCrypto no disponible: no se respaldaron credenciales en texto plano.");
+  }
+  const plainBytes = new TextEncoder().encode(valueStr);
+  try {
+    let { key, isNew } = await getCredentialsCryptoKeyCandidate(cryptoApi);
+    let iv = cryptoApi.getRandomValues(new Uint8Array(CREDENTIALS_IV_BYTES));
+    let cipherBuffer;
     try {
-      const iv = cryptoApi.getRandomValues(new Uint8Array(CREDENTIALS_IV_BYTES));
-      let key = await getOrCreateCredentialsCryptoKey(cryptoApi);
-      let cipherBuffer;
-      try {
-        cipherBuffer = await cryptoApi.subtle.encrypt(
-          { name: "AES-GCM", iv },
-          key,
-          plainBytes
-        );
-      } catch {
-        key = await generateAndStoreCredentialsKey(cryptoApi);
-        cipherBuffer = await cryptoApi.subtle.encrypt(
-          { name: "AES-GCM", iv },
-          key,
-          plainBytes
-        );
-      }
-      await commitCredentialsBackupRecord({
+      cipherBuffer = await cryptoApi.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        key,
+        plainBytes
+      );
+    } catch {
+      // Generar clave candidata en memoria sin sobrescribir CREDENTIALS_CRYPTO_KEY_ID antes del commit atómico.
+      key = await generateCredentialsKey(cryptoApi);
+      isNew = true;
+      iv = cryptoApi.getRandomValues(new Uint8Array(CREDENTIALS_IV_BYTES));
+      cipherBuffer = await cryptoApi.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        key,
+        plainBytes
+      );
+    }
+    await commitCredentialsBackupRecord(
+      {
         id: CREDENTIALS_BACKUP_ID,
         enc: CREDENTIALS_ENC_VERSION,
         iv: bytesToBase64(iv),
         ct: bytesToBase64(new Uint8Array(cipherBuffer)),
         updatedAt: Date.now()
-      });
-      return;
-    } catch {
-      // Contexto sin WebCrypto funcional o mock restringido: respaldar en formato compatible
-    } finally {
-      plainBytes.fill(0);
-    }
+      },
+      isNew ? key : null
+    );
+  } finally {
+    plainBytes.fill(0);
   }
-  await commitCredentialsBackupRecord({
-    id: CREDENTIALS_BACKUP_ID,
-    content: valueStr,
-    updatedAt: Date.now()
-  });
 }
 
 async function decryptSecureBackupRecord(record) {
@@ -596,9 +600,9 @@ async function decryptSecureBackupRecord(record) {
 
 /**
  * Guarda un respaldo persistente de las credenciales (claves IA y token GitHub) en IndexedDB
- * cifrado con AES-GCM 256 mediante una CryptoKey no exportable cuando WebCrypto está disponible,
- * para protegerlas si Safari / iPadOS vacía el localStorage durante recargas o suspensión de memoria.
- * Serializado en cadena para garantizar que el purgado en modo sesión se complete en orden.
+ * cifrado con AES-GCM 256 mediante una CryptoKey no exportable.
+ * Nunca degrada silenciosamente a texto plano en `STORE_SECURE_BACKUPS` y rota la clave de forma
+ * atómica junto con el registro cifrado para evitar dejar backups previos ilegibles.
  * @param {string} rawJson
  */
 export function saveCredentialsBackup(rawJson) {
@@ -608,9 +612,11 @@ export function saveCredentialsBackup(rawJson) {
         await deleteAllCredentialsBackups();
         return;
       }
-      await writeEncryptedOrFallbackBackup(rawJson);
-    } catch {
-      // Entorno restringido o sin soporte
+      await writeEncryptedBackup(rawJson);
+    } catch (err) {
+      if (typeof console !== "undefined" && typeof console.warn === "function") {
+        console.warn("[dbCore] No se pudo guardar el respaldo cifrado de credenciales:", err?.message || "error");
+      }
     }
   };
   const op = credentialsBackupChain.then(run, run);
@@ -620,7 +626,7 @@ export function saveCredentialsBackup(rawJson) {
 
 /**
  * Lee el respaldo persistente de credenciales desde IndexedDB (esperando cualquier escritura/purgado pendiente).
- * Migra de forma transparente registros heredados en texto plano desde `STORE_FILES` hacia `STORE_SECURE_BACKUPS`.
+ * Mantiene compatibilidad de lectura con respaldos heredados en texto plano y los migra a cifrado cuando WebCrypto está disponible.
  * @returns {Promise<string>}
  */
 export async function readCredentialsBackup() {
@@ -636,7 +642,22 @@ export async function readCredentialsBackup() {
         return await decryptSecureBackupRecord(secureRecord);
       }
       if (typeof secureRecord.content === "string") {
-        return secureRecord.content;
+        const legacyPlaintext = secureRecord.content;
+        if (legacyPlaintext && getCredentialsCrypto()) {
+          const migrateSecureOp = credentialsBackupChain.then(async () => {
+            try {
+              const latest = await getRecord(STORE_SECURE_BACKUPS, CREDENTIALS_BACKUP_ID);
+              if (latest && latest.enc !== CREDENTIALS_ENC_VERSION && typeof latest.content === "string") {
+                await writeEncryptedBackup(latest.content);
+              }
+            } catch {
+              // Conservar lectura retrocompatible si falla la migración cifrada
+            }
+          });
+          credentialsBackupChain = migrateSecureOp.catch(() => {});
+          await migrateSecureOp;
+        }
+        return legacyPlaintext;
       }
       return "";
     }
@@ -650,7 +671,7 @@ export async function readCredentialsBackup() {
           try {
             const currentSecure = await getRecord(STORE_SECURE_BACKUPS, CREDENTIALS_BACKUP_ID);
             if (!currentSecure) {
-              await writeEncryptedOrFallbackBackup(plaintext);
+              await writeEncryptedBackup(plaintext);
             } else {
               await deleteRecord(STORE_FILES, legacyKey).catch(() => {});
             }

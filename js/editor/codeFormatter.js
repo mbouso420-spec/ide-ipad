@@ -57,7 +57,28 @@ const SQL_KEYWORDS = new Set([
   "OFFSET",
   "DISTINCT",
   "UNION",
+  "EXCEPT",
+  "INTERSECT",
   "ALL",
+  "LIKE",
+  "ILIKE",
+  "BETWEEN",
+  "WITH",
+  "RECURSIVE",
+  "OVER",
+  "PARTITION",
+  "WINDOW",
+  "COUNT",
+  "SUM",
+  "AVG",
+  "MIN",
+  "MAX",
+  "COALESCE",
+  "IFNULL",
+  "CAST",
+  "ROW_NUMBER",
+  "RANK",
+  "RETURNING",
   "INSERT",
   "INTO",
   "VALUES",
@@ -1019,25 +1040,99 @@ function formatSql(code) {
 
 function formatPythonSafe(code) {
   const rawLines = normalizeLineEndings(code).split("\n");
-  const lines = rawLines.map((line) => {
+  const rawLineIndices = new Set();
+  const lines = [];
+  let activeTriple = null;
+
+  for (let idx = 0; idx < rawLines.length; idx += 1) {
+    const line = rawLines[idx];
+    if (activeTriple) {
+      rawLineIndices.add(idx);
+      lines.push(line);
+      let scan = 0;
+      while (scan < line.length) {
+        if (line[scan] === "\\") {
+          scan += 2;
+          continue;
+        }
+        if (line.startsWith(activeTriple, scan)) {
+          activeTriple = null;
+          scan += 3;
+          break;
+        }
+        scan += 1;
+      }
+      continue;
+    }
+
     const leadingMatch = line.match(/^[ \t]*/);
     const leading = (leadingMatch ? leadingMatch[0] : "").replace(/\t/g, "    ");
     const rest = line.slice(leadingMatch ? leadingMatch[0].length : 0).replace(/[ \t]+$/, "");
-    return rest === "" ? "" : `${leading}${rest}`;
-  });
-  return finalizeOutput(lines, null, 2);
+    lines.push(rest === "" ? "" : `${leading}${rest}`);
+
+    // Detectar apertura de docstring / cadena triple multilínea fuera de comentarios o strings simples
+    let inQuote = "";
+    for (let s = 0; s < rest.length; s += 1) {
+      const ch = rest[s];
+      if (inQuote) {
+        if (ch === "\\") {
+          s += 1;
+          continue;
+        }
+        if (ch === inQuote) inQuote = "";
+        continue;
+      }
+      if (ch === "#") break;
+      if ((ch === '"' || ch === "'") && rest[s + 1] === ch && rest[s + 2] === ch) {
+        const triple = ch.repeat(3);
+        const closePos = rest.indexOf(triple, s + 3);
+        if (closePos === -1) {
+          activeTriple = triple;
+          break;
+        }
+        s = closePos + 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        inQuote = ch;
+      }
+    }
+  }
+  return finalizeOutput(lines, rawLineIndices, 2);
 }
 
 function formatMarkdownOrText(code, preserveMarkdownBreaks = false) {
   const rawLines = normalizeLineEndings(code).split("\n");
-  const lines = rawLines.map((line) => {
+  const rawLineIndices = new Set();
+  let openFence = null;
+  const lines = rawLines.map((line, idx) => {
+    if (preserveMarkdownBreaks) {
+      const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        if (!openFence) {
+          openFence = { char: marker[0], len: marker.length };
+          rawLineIndices.add(idx);
+          return line;
+        }
+        if (marker[0] === openFence.char && marker.length >= openFence.len && line.trim().length === marker.length) {
+          openFence = null;
+          rawLineIndices.add(idx);
+          return line;
+        }
+      }
+      if (openFence) {
+        rawLineIndices.add(idx);
+        return line;
+      }
+    }
     const isHeading = /^#{1,6}\s/.test(line.trimStart());
     if (preserveMarkdownBreaks && !isHeading && line.trim().length > 0 && / {2,}$/.test(line)) {
       return `${line.replace(/[ \t]+$/, "")}  `;
     }
     return line.replace(/[ \t]+$/, "");
   });
-  return finalizeOutput(lines);
+  return finalizeOutput(lines, rawLineIndices);
 }
 
 /**

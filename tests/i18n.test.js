@@ -239,6 +239,7 @@ test("i18n runtime: t(), interpolación, fallback, setLanguage(), persistencia, 
       SUPPORTED_LANGUAGE_CODES,
       getLanguage,
       setLanguage,
+      setLanguageAsync,
       t,
       applyTranslations
     } = mod;
@@ -246,8 +247,8 @@ test("i18n runtime: t(), interpolación, fallback, setLanguage(), persistencia, 
     assert.deepEqual([...SUPPORTED_LANGUAGE_CODES], ["es", "en", "pt", "fr", "de", "it"]);
     assert.equal(LANGUAGE_STORAGE_KEY, "ide.ui.language");
 
-    // setLanguage -> en + persistencia + <html lang> + DOM + evento
-    setLanguage("en");
+    // setLanguageAsync -> en (lazy load real) + persistencia + <html lang> + DOM + evento
+    await setLanguageAsync("en");
     assert.equal(getLanguage(), "en");
     assert.equal(docEl.lang, "en");
     assert.equal(store.get("ide.ui.language"), "en");
@@ -280,7 +281,7 @@ test("i18n runtime: t(), interpolación, fallback, setLanguage(), persistencia, 
 
     // applyTranslations directo en elemento aislado con payload en textContent
     const isolated = makeFakeElement({ "data-i18n": "common.cancel" });
-    setLanguage("it", { persist: false, apply: false });
+    await setLanguageAsync("it", { persist: false, apply: false });
     applyTranslations(isolated);
     assert.equal(isolated.textContent, it["common.cancel"]);
     assert.equal(isolated.innerHTML, "__UNCHANGED__");

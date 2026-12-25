@@ -17,9 +17,11 @@ if (typeof globalThis.window.removeEventListener !== "function") globalThis.wind
 globalThis.localStorage = new MemoryStorage();
 globalThis.sessionStorage = new MemoryStorage();
 if (!globalThis.navigator) globalThis.navigator = {};
+const testLocale = (process.env.STUDIO_TEST_LOCALE || "es-ES").trim().replace("_", "-").split(".")[0] || "es-ES";
+const testLangBase = testLocale.split("-")[0] || "es";
 try {
-  Object.defineProperty(globalThis.navigator, "language", { value: "es-ES", configurable: true });
-  Object.defineProperty(globalThis.navigator, "languages", { value: ["es-ES", "es"], configurable: true });
+  Object.defineProperty(globalThis.navigator, "language", { value: testLocale, configurable: true });
+  Object.defineProperty(globalThis.navigator, "languages", { value: [testLocale, testLangBase], configurable: true });
 } catch {
   // Entornos donde navigator no permite redefinir propiedades
 }
@@ -233,6 +235,13 @@ class MockElement {
   appendChild(child) {
     if (child) child.parentElement = this;
     this.children.push(child);
+    return child;
+  }
+  insertBefore(child, refNode) {
+    if (child) child.parentElement = this;
+    const idx = refNode ? this.children.indexOf(refNode) : -1;
+    if (idx === -1) this.children.push(child);
+    else this.children.splice(idx, 0, child);
     return child;
   }
   append(...children) { children.forEach(c => this.appendChild(c)); }

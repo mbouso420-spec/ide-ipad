@@ -10,6 +10,8 @@ import { findBestHtmlEntrypoint, findTargetHtmlFile } from "../js/ui/livePreview
 import { parseGccErrors, hasMainFunction } from "../js/preview/cRunner.js";
 import { convertResultsToCsv, convertResultsToJson, buildSqlRunnerPreview } from "../js/preview/sqlRunner.js";
 import { createRepoBranch } from "../js/github/githubService.js";
+import { APP_VERSION, SHELL_CACHE, APP_SHELL_URLS } from "./helpers/appMeta.js";
+import { createSwHarness } from "./helpers/swHarness.js";
 
 describe("BLOQUE 1 — Editor de Código, Memoria y Ergonomía Táctil", () => {
   test("1.1 Gestión de Memoria en CM6: abrir y cerrar 20 archivos libera estados (dropFileState)", async () => {
@@ -334,14 +336,15 @@ app.c:12:3: error: unknown type name 'intt'; did you mean 'int'?
 });
 
 describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
-  test("6.1 Caché Offline: versión vigente studio-ide-shell-v60 y 100% de módulos js/css/assets + importmap precacheados en sw.js", async () => {
+  test("6.1 Caché Offline: versión vigente SHELL_CACHE y 100% de módulos js/css/assets + importmap precacheados en sw.js", async () => {
     const fs = await import("node:fs/promises");
     const path = await import("node:path");
     const { fileURLToPath } = await import("node:url");
     const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
     const swContent = await fs.readFile(path.join(rootDir, "sw.js"), "utf-8");
     const htmlContent = await fs.readFile(path.join(rootDir, "index.html"), "utf-8");
-    assert.ok(swContent.includes('SHELL_CACHE = "studio-ide-shell-v60"'));
+    assert.ok(swContent.includes(`SHELL_CACHE = "${SHELL_CACHE}"`));
+    assert.match(SHELL_CACHE, /^studio-ide-shell-v\d+$/);
     assert.ok(swContent.includes("credentialGuard.js"));
     assert.ok(swContent.includes("keyVaultCrypto.js"));
     assert.ok(swContent.includes("githubMerge.js"));
@@ -364,9 +367,7 @@ describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
       assert.ok(swContent.includes(`"${cdnUrl}"`), `Falta precalentar URL del importmap en sw.js: ${cdnUrl}`);
     }
 
-    const shellArrayMatch = swContent.match(/const APP_SHELL_URLS = (\[[\s\S]*?\]);/);
-    assert.ok(shellArrayMatch, "sw.js debe declarar const APP_SHELL_URLS = [...]");
-    const appShellList = JSON.parse(shellArrayMatch[1]);
+    const appShellList = APP_SHELL_URLS;
     const uniqueShellSet = new Set(appShellList);
     assert.equal(uniqueShellSet.size, appShellList.length, "APP_SHELL_URLS no debe contener rutas duplicadas");
 
@@ -410,20 +411,12 @@ describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
       assert.ok(uniqueShellSet.has(relPath), `Falta precachear ${relPath} en APP_SHELL_URLS de sw.js`);
     }
 
-    const expectedRootAndAssets = new Set(["./", "./index.html", "./manifest.json", ...expectedAssets]);
+    const expectedRootAndAssets = new Set(["./", "./index.html", "./legal.html", "./llms.txt", "./manifest.json", ...expectedAssets]);
     const staleShellEntries = appShellList.filter((entry) => !expectedRootAndAssets.has(entry));
     assert.deepEqual(staleShellEntries, [], "APP_SHELL_URLS no debe referenciar archivos inexistentes u obsoletos");
   });
 
-  test("6.1b Service Worker v35: poda LRU acotada en RUNTIME_CACHE y omite re-escaneo .text() en caché caliente", async () => {
-    const fs = await import("node:fs/promises");
-    const path = await import("node:path");
-    const vm = await import("node:vm");
-    const { fileURLToPath } = await import("node:url");
-    const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-    const swCode = await fs.readFile(path.join(rootDir, "sw.js"), "utf-8");
-
-    const store = new Map();
+  test("6.1b Service Worker: poda LRU acotada en RUNTIME_CACHE y omite re-escaneo .text() en caché caliente", async () => {
     let textCalls = 0;
     const makeMockRes = (url, contentLength, body = "") => ({
       ok: true,
@@ -447,72 +440,21 @@ describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
       }
     });
 
-    const mockCache = {
-      async keys() {
-        return Array.from(store.keys()).map((u) => ({ url: u }));
-      },
-      async match(req) {
-        const key = typeof req === "string" ? req : req.url;
-        return store.get(key);
-      },
-      async put(req, res) {
-        const key = typeof req === "string" ? req : req.url;
-        store.set(key, res);
-      },
-      async delete(req) {
-        const key = typeof req === "string" ? req : req.url;
-        return store.delete(key);
-      }
-    };
-
-    const sandbox = {
-      URL,
-      Request: class MockReq {
-        constructor(u, init = {}) {
-          this.url = typeof u === "string" ? u : u.url;
-          this.method = init.method || "GET";
-        }
-      },
-      Response,
-      Set,
-      Map,
-      Promise,
-      Number,
-      Math,
-      Array,
-      AbortController,
-      setTimeout,
-      clearTimeout,
-      console,
+    const harness = createSwHarness({
+      origin: "https://studio-ide.local",
+      useNativeResponse: true,
       fetch: async () => {
         throw new Error("no debe ir a red para entradas ya cacheadas");
       },
-      caches: {
-        open: async () => mockCache,
-        keys: async () => [],
-        delete: async () => true
-      },
-      self: {
-        location: { origin: "https://studio-ide.local" },
-        AbortController,
-        addEventListener() {},
-        skipWaiting: async () => {},
-        clients: { claim: async () => {} }
-      }
-    };
-
-    vm.runInNewContext(
-      `${swCode}
-      globalThis.__warmExternalScriptUrl = warmExternalScriptUrl;
-      globalThis.__touchRuntimeLru = touchRuntimeLru;
-      globalThis.__pruneRuntimeCache = pruneRuntimeCache;`,
-      sandbox
-    );
+      exposeGlobals: ["warmExternalScriptUrl", "touchRuntimeLru", "pruneRuntimeCache"]
+    });
+    const mockCache = harness.getBucket("test-runtime");
+    const store = mockCache.store;
 
     // 1. Entrada ya en caché no dispara .text() ni re-escaneo regex
     const cachedUrl = "https://esm.sh/@codemirror/state@6.4.1";
     await mockCache.put(cachedUrl, makeMockRes(cachedUrl, 1024, 'import "./chunk.js";'));
-    await sandbox.__warmExternalScriptUrl(mockCache, cachedUrl, { visited: new Set() }, 0);
+    await harness.exposed.warmExternalScriptUrl(mockCache, cachedUrl, { visited: new Set() }, 0);
     assert.equal(textCalls, 0, "Entrada esm.sh ya cacheada no debe invocar .text()");
 
     // 2. Poda LRU por maxEntries y maxBytes conserva las entradas tocadas recientemente
@@ -523,8 +465,8 @@ describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
     await mockCache.put(u1, makeMockRes(u1, 1000));
     await mockCache.put(u2, makeMockRes(u2, 1000));
     await mockCache.put(u3, makeMockRes(u3, 5000));
-    sandbox.__touchRuntimeLru(u2, store.get(u2));
-    await sandbox.__pruneRuntimeCache(mockCache, { maxEntries: 2, maxBytes: 5500 });
+    harness.exposed.touchRuntimeLru(u2, store.get(u2));
+    await harness.exposed.pruneRuntimeCache(mockCache, { maxEntries: 2, maxBytes: 5500 });
     assert.equal(store.has(u1), false, "La entrada más antigua (u1) debe ser podada primero");
     assert.equal(store.has(u2), true, "La entrada tocada recientemente (u2) debe conservarse");
     assert.equal(store.size <= 2, true, "Debe respetar el límite maxEntries");
@@ -602,7 +544,7 @@ describe("BLOQUE 6 — PWA, Service Worker y Responsividad", () => {
     const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
     const pkg = JSON.parse(await fs.readFile(path.join(rootDir, "tests/package.json"), "utf-8"));
-    assert.equal(pkg.version, "1.9.1");
+    assert.equal(pkg.version, APP_VERSION);
     assert.ok(pkg.scripts?.test.includes("node --test"), "npm --prefix tests test debe invocar node --test");
     assert.ok(pkg.scripts?.test.includes(".test.js"), "npm --prefix tests test debe restringirse a *.test.js");
     for (const forbidden of ["browser.e2e.mjs", "webkit.e2e.mjs", "take_real_screenshots", "playwright", "puppeteer"]) {

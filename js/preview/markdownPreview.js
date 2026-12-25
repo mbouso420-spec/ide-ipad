@@ -465,10 +465,9 @@ function renderMarkdownProseBlock(text, options = {}, headingState = null) {
   const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
   const out = [];
   let para = [];
-  let listTag = null;
   let listItems = [];
-  let listHasTasks = false;
   let tableRows = [];
+  let quoteLines = [];
 
   const flushPara = () => {
     if (para.length > 0) {
@@ -476,13 +475,64 @@ function renderMarkdownProseBlock(text, options = {}, headingState = null) {
       para = [];
     }
   };
+  const flushQuote = () => {
+    if (quoteLines.length > 0) {
+      out.push(`<blockquote>${quoteLines.map((q) => formatMdInline(q, options)).join("<br>")}</blockquote>`);
+      quoteLines = [];
+    }
+  };
+  const buildNestedListHtml = (items) => {
+    let html = "";
+    const stack = [];
+    for (const item of items) {
+      const { indent, tag, isTask, checkedAttr, text } = item;
+      const top = stack[stack.length - 1];
+      if (!top) {
+        const cls = tag === "ul" && isTask ? ' class="md-task-list"' : "";
+        html += `<${tag}${cls}>`;
+        stack.push({ indent, tag, openLi: false });
+      } else if (indent > top.indent) {
+        const cls = tag === "ul" && isTask ? ' class="md-task-list"' : "";
+        html += `<${tag}${cls}>`;
+        stack.push({ indent, tag, openLi: false });
+      } else {
+        while (stack.length > 1 && stack[stack.length - 1].indent > indent) {
+          const closed = stack.pop();
+          if (closed.openLi) html += "</li>";
+          html += `</${closed.tag}>`;
+        }
+        const cur = stack[stack.length - 1];
+        if (cur.openLi) {
+          html += "</li>";
+          cur.openLi = false;
+        }
+        if (cur.tag !== tag) {
+          html += `</${cur.tag}>`;
+          stack.pop();
+          const cls = tag === "ul" && isTask ? ' class="md-task-list"' : "";
+          html += `<${tag}${cls}>`;
+          stack.push({ indent, tag, openLi: false });
+        }
+      }
+      const curTop = stack[stack.length - 1];
+      if (isTask) {
+        html += `<li class="md-task-item"><label class="md-task-label"><input type="checkbox" class="md-task-checkbox"${checkedAttr}><span>${formatMdInline(text, options)}</span></label>`;
+      } else {
+        html += `<li>${formatMdInline(text, options)}`;
+      }
+      curTop.openLi = true;
+    }
+    while (stack.length > 0) {
+      const closed = stack.pop();
+      if (closed.openLi) html += "</li>";
+      html += `</${closed.tag}>`;
+    }
+    return html;
+  };
   const flushList = () => {
-    if (listTag && listItems.length > 0) {
-      const listClass = listTag === "ul" && listHasTasks ? ' class="md-task-list"' : "";
-      out.push(`<${listTag}${listClass}>${listItems.join("")}</${listTag}>`);
-      listTag = null;
+    if (listItems.length > 0) {
+      out.push(buildNestedListHtml(listItems));
       listItems = [];
-      listHasTasks = false;
     }
   };
   const flushTable = () => {
@@ -509,6 +559,7 @@ function renderMarkdownProseBlock(text, options = {}, headingState = null) {
     const trimmed = line.trim();
     if (!trimmed) {
       flushPara();
+      flushQuote();
       flushList();
       flushTable();
       continue;
@@ -516,6 +567,7 @@ function renderMarkdownProseBlock(text, options = {}, headingState = null) {
 
     if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
       flushPara();
+      flushQuote();
       flushList();
       tableRows.push(trimmed);
       continue;
@@ -524,6 +576,7 @@ function renderMarkdownProseBlock(text, options = {}, headingState = null) {
 
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       flushPara();
+      flushQuote();
       flushList();
       out.push("<hr>");
       continue;
@@ -532,6 +585,7 @@ function renderMarkdownProseBlock(text, options = {}, headingState = null) {
     const hMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (hMatch) {
       flushPara();
+      flushQuote();
       flushList();
       const lvl = hMatch[1].length;
       const rawHeading = hMatch[2];
@@ -553,34 +607,30 @@ function renderMarkdownProseBlock(text, options = {}, headingState = null) {
     if (qMatch) {
       flushPara();
       flushList();
-      out.push(`<blockquote>${formatMdInline(qMatch[1], options)}</blockquote>`);
+      quoteLines.push(qMatch[1]);
       continue;
     }
+    flushQuote();
 
-    const ulMatch = line.match(/^\s*[-*+]\s+(.+)$/);
+    const ulMatch = line.match(/^(\s*)[-*+]\s+(.+)$/);
     if (ulMatch) {
       flushPara();
-      if (listTag && listTag !== "ul") flushList();
-      listTag = "ul";
-      const taskMatch = ulMatch[1].match(/^\[([ xX])\]\s+(.+)$/);
+      const indent = ulMatch[1].replace(/\t/g, "  ").length;
+      const taskMatch = ulMatch[2].match(/^\[([ xX])\]\s+(.+)$/);
       if (taskMatch) {
-        listHasTasks = true;
         const checkedAttr = taskMatch[1].toLowerCase() === "x" ? " checked" : "";
-        listItems.push(
-          `<li class="md-task-item"><label class="md-task-label"><input type="checkbox" class="md-task-checkbox"${checkedAttr}><span>${formatMdInline(taskMatch[2], options)}</span></label></li>`
-        );
+        listItems.push({ indent, tag: "ul", isTask: true, checkedAttr, text: taskMatch[2] });
       } else {
-        listItems.push(`<li>${formatMdInline(ulMatch[1], options)}</li>`);
+        listItems.push({ indent, tag: "ul", isTask: false, checkedAttr: "", text: ulMatch[2] });
       }
       continue;
     }
 
-    const olMatch = line.match(/^\s*\d+\.\s+(.+)$/);
+    const olMatch = line.match(/^(\s*)\d+\.\s+(.+)$/);
     if (olMatch) {
       flushPara();
-      if (listTag && listTag !== "ol") flushList();
-      listTag = "ol";
-      listItems.push(`<li>${formatMdInline(olMatch[1], options)}</li>`);
+      const indent = olMatch[1].replace(/\t/g, "  ").length;
+      listItems.push({ indent, tag: "ol", isTask: false, checkedAttr: "", text: olMatch[2] });
       continue;
     }
 
@@ -589,6 +639,7 @@ function renderMarkdownProseBlock(text, options = {}, headingState = null) {
   }
 
   flushPara();
+  flushQuote();
   flushList();
   flushTable();
   return out.join("\n");
@@ -615,8 +666,11 @@ export function formatMdInline(str, options = {}) {
 
   const applyEmphasis = (text) =>
     text
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+      .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
+      .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^A-Za-z0-9_])__([^_\n]+)__(?=$|[^A-Za-z0-9_])/g, "$1<strong>$2</strong>")
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+      .replace(/(^|[^A-Za-z0-9_])_([^_\n]+)_(?=$|[^A-Za-z0-9_])/g, "$1<em>$2</em>");
 
   // Imágenes Markdown: ![alt](url "title") — evaluar antes de escapeHtml para no alterar '&' o '\'' en rutas locales
   working = working.replace(
@@ -725,6 +779,15 @@ export function formatMdInline(str, options = {}) {
       }
       const i = links.length;
       links.push(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${applyEmphasis(escapeHtml(label))}</a>`);
+      return `\u0000L${i}\u0000`;
+    }
+  );
+  working = working.replace(
+    /\[([^\]]+)\]\((mailto:[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\?[a-zA-Z0-9=&%._+-]+)?)\)/gi,
+    (fullMatch, label, mailUrl) => {
+      if (isBlockedPreviewUrlScheme(mailUrl)) return escapeHtml(fullMatch);
+      const i = links.length;
+      links.push(`<a href="${escapeHtml(mailUrl)}">${applyEmphasis(escapeHtml(label))}</a>`);
       return `\u0000L${i}\u0000`;
     }
   );

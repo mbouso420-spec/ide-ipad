@@ -8,6 +8,8 @@ import { requestPersistentStorage } from "../storage/workspaceDb.js";
 import { isQuotaExceededError, readStoredValue } from "../utils/storage.js";
 
 export const AUTOSAVE_STORAGE_KEY = "studio_autosave_delay";
+const EMERGENCY_BACKUP_DEBOUNCE_MS = 500;
+const MAX_MONOTONIC_AHEAD_MS = 60_000;
 
 /**
  * Administra temporizadores de autoguardado por archivo, volcado síncrono de emergencia
@@ -24,6 +26,8 @@ export function createAutosaveManager({
   const saveTimers = new Map();
   /** @type {Map<string, Promise<unknown>>} */
   const inFlightByKey = new Map();
+  /** @type {Map<string, number>} */
+  const backupTimersByProject = new Map();
   const tabInstanceId = getTabInstanceId();
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const listenOpts = controller ? { signal: controller.signal } : undefined;
@@ -33,11 +37,45 @@ export function createAutosaveManager({
 
   function nextMonotonicEditTimestamp() {
     const now = Date.now();
+    // Si el reloj del sistema retrocedió más de la tolerancia, reanclar para no envenenar updatedAt en el futuro.
+    if (lastEditTimestamp - now > MAX_MONOTONIC_AHEAD_MS) {
+      lastEditTimestamp = now;
+      return lastEditTimestamp;
+    }
     lastEditTimestamp = now > lastEditTimestamp ? now : lastEditTimestamp + 1;
     return lastEditTimestamp;
   }
 
+  function clearEmergencyBackupTimer(projectId) {
+    if (!projectId) return;
+    const tid = backupTimersByProject.get(projectId);
+    if (tid) {
+      clearTimer(tid);
+      backupTimersByProject.delete(projectId);
+    }
+  }
+
+  function clearAllEmergencyBackupTimers() {
+    for (const tid of backupTimersByProject.values()) {
+      if (tid) {
+        clearTimer(tid);
+      }
+    }
+    backupTimersByProject.clear();
+  }
+
+  function computeBackupSavedAt(items) {
+    let maxEditedAt = Date.now();
+    for (const it of items) {
+      if (typeof it?.editedAt === "number" && Number.isFinite(it.editedAt) && it.editedAt > maxEditedAt) {
+        maxEditedAt = it.editedAt;
+      }
+    }
+    return maxEditedAt;
+  }
+
   function snapshotProjectToEmergencyBackup(projectId) {
+    clearEmergencyBackupTimer(projectId);
     const storage = typeof window !== "undefined" ? window.localStorage : null;
     if (!storage || !projectId) return;
     const items = [];
@@ -47,11 +85,25 @@ export function createAutosaveManager({
       }
     }
     if (items.length > 0) {
-      const ok = writeEmergencyBackup(items, storage, projectId, tabInstanceId);
+      const ok = writeEmergencyBackup(items, storage, projectId, tabInstanceId, {
+        savedAt: computeBackupSavedAt(items)
+      });
       if (!ok) {
-        setAutosaveStatus?.("Respaldo rápido omitido (supera 2 MB): guardado en IndexedDB");
+        setAutosaveStatus?.("Respaldo rápido omitido (supera 2 MB o cuota llena): guardado en IndexedDB");
       }
     }
+  }
+
+  function scheduleEmergencyBackupSnapshot(projectId) {
+    if (destroyed || !projectId) return;
+    clearEmergencyBackupTimer(projectId);
+    const tid = setTimer(() => {
+      backupTimersByProject.delete(projectId);
+      if (!destroyed) {
+        snapshotProjectToEmergencyBackup(projectId);
+      }
+    }, EMERGENCY_BACKUP_DEBOUNCE_MS);
+    backupTimersByProject.set(projectId, tid);
   }
   const setTimer = typeof window !== "undefined" && typeof window.setTimeout === "function"
     ? window.setTimeout.bind(window)
@@ -79,6 +131,7 @@ export function createAutosaveManager({
 
   function clearProjectEmergencyBackupIfIdle(projectId) {
     if (!projectId || hasPendingSavesForProject(projectId)) return;
+    clearEmergencyBackupTimer(projectId);
     if (typeof window !== "undefined" && window.localStorage) {
       clearEmergencyBackup(window.localStorage, projectId, tabInstanceId);
     }
@@ -180,7 +233,7 @@ export function createAutosaveManager({
     const editedAt = nextMonotonicEditTimestamp();
     if (delay < 0) {
       saveTimers.set(timerKey, { timerId: 0, projectId, filePath, content, editedAt, inFlight: null });
-      snapshotProjectToEmergencyBackup(projectId);
+      scheduleEmergencyBackupSnapshot(projectId);
       setAutosaveStatus?.("Modificado (Guardar con Cmd+S)");
       return;
     }
@@ -188,9 +241,9 @@ export function createAutosaveManager({
     setAutosaveStatus?.("Guardando…");
     const item = { timerId: 0, projectId, filePath, content, editedAt, inFlight: null };
     saveTimers.set(timerKey, item);
-    // Respaldo síncrono inmediato en localStorage antes del debounce de IndexedDB:
-    // protege contra cierres abruptos u OOM-kill en Split View de iPadOS sin perder texto.
-    snapshotProjectToEmergencyBackup(projectId);
+    // Respaldo síncrono con debounce (500 ms) para evitar serializar MB en localStorage por tecla;
+    // visibilitychange/freeze/pagehide/beforeunload disparan flush inmediato sin esperar el debounce.
+    scheduleEmergencyBackupSnapshot(projectId);
     item.timerId = setTimer(async () => {
       item.timerId = 0;
       if (destroyed) return;
@@ -309,6 +362,7 @@ export function createAutosaveManager({
   let isFlushingBackup = false;
 
   function backupAndFlush() {
+    clearAllEmergencyBackupTimers();
     if (destroyed || saveTimers.size === 0) return;
     const storage = typeof window !== "undefined" ? window.localStorage : null;
     if (storage) {
@@ -323,7 +377,9 @@ export function createAutosaveManager({
         list.push(item);
       }
       for (const [pid, items] of byProject.entries()) {
-        writeEmergencyBackup(items, storage, pid, tabInstanceId);
+        writeEmergencyBackup(items, storage, pid, tabInstanceId, {
+          savedAt: computeBackupSavedAt(items)
+        });
       }
     }
     if (isFlushingBackup) return;
@@ -367,6 +423,7 @@ export function createAutosaveManager({
     destroy() {
       destroyed = true;
       controller?.abort();
+      clearAllEmergencyBackupTimers();
       for (const item of saveTimers.values()) {
         if (item?.timerId) {
           clearTimer(item.timerId);

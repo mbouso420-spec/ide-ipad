@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as acorn from "acorn";
+import { SHELL_CACHE } from "./helpers/appMeta.js";
 
 import "./setup.js";
 
@@ -538,8 +539,9 @@ describe("Studio IDE v1.3.0 — Suite Integral de Features, Refactorización y S
       assert.equal(isLiveLintablePath("src/app.js"), true);
       assert.equal(isLiveLintablePath("data.json"), true);
       assert.equal(isLiveLintablePath("index.html"), true);
-      assert.equal(isLiveLintablePath("main.c"), false);
-      assert.equal(isLiveLintablePath("main.py"), false);
+      assert.equal(isLiveLintablePath("main.c"), true);
+      assert.equal(isLiveLintablePath("main.py"), true);
+      assert.equal(isLiveLintablePath("notes.unknownext"), false);
     });
 
     test("lintJson detecta errores con línea exacta e ignora archivos vacíos o válidos", () => {
@@ -591,7 +593,7 @@ describe("Studio IDE v1.3.0 — Suite Integral de Features, Refactorización y S
     });
   });
 
-  describe("7. Auditoría Cruzada AppSec, PWA SW v31 y Código Muerto", () => {
+  describe("7. Auditoría Cruzada AppSec, PWA SW y Código Muerto", () => {
     test("ningún nuevo módulo UI o app.js debilita CSP, sandbox ni usa eval/localStorage.setItem", () => {
       const html = fs.readFileSync(path.join(ROOT_DIR, "index.html"), "utf-8");
       assert.match(html, /id="preview-iframe"[^>]*sandbox="allow-scripts"/);
@@ -602,7 +604,7 @@ describe("Studio IDE v1.3.0 — Suite Integral de Features, Refactorización y S
       assert.equal(/\beval\s*\(|new\s+Function\s*\(/.test(appJs), false);
 
       const swJs = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf-8");
-      assert.ok(swJs.includes('SHELL_CACHE = "studio-ide-shell-v60"'));
+      assert.ok(swJs.includes(`SHELL_CACHE = "${SHELL_CACHE}"`));
       assert.equal(swJs.includes("@yowasp/clang"), false, "sw.js no debe precalentar ~23MB de Clang en install");
     });
   });

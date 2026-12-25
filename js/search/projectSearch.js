@@ -1273,12 +1273,63 @@ export function searchInFiles(files, query, options = {}) {
 
 export const searchInProjectFiles = searchInFiles;
 
+function applyRegexReplaceSafe(text, regex, replacementStr) {
+  const re = new RegExp(regex.source, regex.flags);
+  let count = 0;
+  const out = text.replace(re, (...args) => {
+    const matchStr = args[0];
+    if (!matchStr) return matchStr;
+    count += 1;
+
+    const lastArg = args[args.length - 1];
+    const hasGroups = lastArg !== null && typeof lastArg === "object";
+    const groups = hasGroups ? lastArg : undefined;
+    const input = hasGroups ? args[args.length - 2] : args[args.length - 1];
+    const offset = hasGroups ? args[args.length - 3] : args[args.length - 2];
+    const captures = args.slice(1, hasGroups ? args.length - 3 : args.length - 2);
+
+    return replacementStr.replace(/\$(?:\$|&|`|'|\d{1,2}|<([^>]+)>)/g, (token, groupName) => {
+      if (token === "$$") return "$";
+      if (token === "$&") return matchStr;
+      if (token === "$`") return input.slice(0, offset);
+      if (token === "$'") return input.slice(offset + matchStr.length);
+      if (groupName !== undefined) {
+        if (!groups) return token;
+        return Object.prototype.hasOwnProperty.call(groups, groupName)
+          ? (groups[groupName] ?? "")
+          : "";
+      }
+      const digits = token.slice(1);
+      if (digits.length === 2) {
+        const twoDigit = Number(digits);
+        if (twoDigit >= 1 && twoDigit <= captures.length) {
+          return captures[twoDigit - 1] ?? "";
+        }
+        const firstDigit = Number(digits[0]);
+        if (firstDigit >= 1 && firstDigit <= captures.length) {
+          return (captures[firstDigit - 1] ?? "") + digits[1];
+        }
+        return token;
+      }
+      const singleDigit = Number(digits);
+      if (singleDigit >= 1 && singleDigit <= captures.length) {
+        return captures[singleDigit - 1] ?? "";
+      }
+      return token;
+    });
+  });
+  return { text: out, count };
+}
+
 function replaceLineText(lineText, compiled, replacementStr, isRegex) {
   if (compiled.useLiteralFastPath) {
     return lineText.split(compiled.rawQuery).join(replacementStr);
   }
-  const re = new RegExp(compiled.regex.source, compiled.regex.flags);
-  return lineText.replace(re, isRegex ? replacementStr : () => replacementStr);
+  if (!isRegex) {
+    const re = new RegExp(compiled.regex.source, compiled.regex.flags);
+    return lineText.replace(re, (matchStr) => (matchStr ? replacementStr : matchStr));
+  }
+  return applyRegexReplaceSafe(lineText, compiled.regex, replacementStr).text;
 }
 
 /**
@@ -1448,7 +1499,6 @@ export function replaceInProjectFiles(files, query, replacement = "", options = 
   const includeFilter = resolveCompiledFilter(includePattern);
   const excludeFilter = resolveCompiledFilter(excludePattern);
 
-  const isAnchoredRegex = Boolean(isRegex && hasAnchorOutsideClass(compiled.rawQuery));
   const changes = [];
   let totalReplacements = 0;
   let unloadedFiles = 0;
@@ -1483,13 +1533,13 @@ export function replaceInProjectFiles(files, query, replacement = "", options = 
         return replacementStr;
       });
       fileReplacements = count;
-    } else if (isAnchoredRegex) {
+    } else {
+      // Alinear la semántica multilínea con searchInFiles (línea por línea, preservando \r y \n)
+      // y proteger contra coincidencias regex vacías (p. ej. "foo|") en el callback de .replace().
       const outParts = [];
       let count = 0;
       let lineStart = 0;
       const contentLen = oldContent.length;
-      const countRe = new RegExp(compiled.regex.source, compiled.regex.flags);
-      const replaceRe = new RegExp(compiled.regex.source, compiled.regex.flags);
       while (lineStart <= contentLen) {
         const nlIdx = oldContent.indexOf("\n", lineStart);
         const hasNl = nlIdx !== -1;
@@ -1497,23 +1547,10 @@ export function replaceInProjectFiles(files, query, replacement = "", options = 
         const hasCr = rawEnd > lineStart && oldContent.charCodeAt(rawEnd - 1) === 13;
         const lineEnd = hasCr ? rawEnd - 1 : rawEnd;
         const lineText = oldContent.slice(lineStart, lineEnd);
-        let lineCount = 0;
         if (lineEnd > lineStart) {
-          countRe.lastIndex = 0;
-          let m;
-          while ((m = countRe.exec(lineText)) !== null) {
-            if (m[0].length === 0) {
-              const cp = lineText.codePointAt(countRe.lastIndex);
-              countRe.lastIndex += cp !== undefined && cp > 0xffff ? 2 : 1;
-              continue;
-            }
-            lineCount += 1;
-          }
-        }
-        if (lineCount > 0) {
-          count += lineCount;
-          replaceRe.lastIndex = 0;
-          outParts.push(lineText.replace(replaceRe, replacementStr));
+          const replaced = applyRegexReplaceSafe(lineText, compiled.regex, replacementStr);
+          count += replaced.count;
+          outParts.push(replaced.count > 0 ? replaced.text : lineText);
         } else {
           outParts.push(lineText);
         }
@@ -1525,23 +1562,6 @@ export function replaceInProjectFiles(files, query, replacement = "", options = 
       fileReplacements = count;
       if (count > 0) {
         newContent = outParts.join("");
-      }
-    } else {
-      const re = new RegExp(compiled.regex.source, compiled.regex.flags);
-      let count = 0;
-      let m;
-      while ((m = re.exec(oldContent)) !== null) {
-        if (m[0].length === 0) {
-          const cp = oldContent.codePointAt(re.lastIndex);
-          re.lastIndex += cp !== undefined && cp > 0xffff ? 2 : 1;
-          continue;
-        }
-        count += 1;
-      }
-      fileReplacements = count;
-      if (count > 0) {
-        const replaceRe = new RegExp(compiled.regex.source, compiled.regex.flags);
-        newContent = oldContent.replace(replaceRe, replacementStr);
       }
     }
 

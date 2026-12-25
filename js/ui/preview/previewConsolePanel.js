@@ -10,6 +10,7 @@ import {
   redactSensitiveTokens
 } from "../../security/credentialGuard.js";
 import { parseConsoleErrorLocation, resolveErrorTargetFile } from "../../preview/consoleErrorParser.js";
+import { t } from "../../i18n/i18n.js";
 
 export const MAX_CONSOLE_LINES = 500;
 export const MAX_CONSOLE_LINE_CHARS = 10000;
@@ -59,7 +60,7 @@ export function formatSafeConsoleText(text, knownSecrets = []) {
   try {
     rawStr = typeof text === "string" ? text : String(text ?? "");
   } catch {
-    rawStr = "[valor no serializable]";
+    rawStr = t("preview.console.nonSerializable");
   }
   const preSlice =
     rawStr.length > MAX_CONSOLE_LINE_CHARS + 512
@@ -69,10 +70,10 @@ export function formatSafeConsoleText(text, knownSecrets = []) {
   try {
     redacted = redactSensitiveTokens(preSlice, knownSecrets);
   } catch {
-    redacted = "[salida omitida por error de redacción]";
+    redacted = t("preview.console.redactionError");
   }
   return rawStr.length > MAX_CONSOLE_LINE_CHARS || redacted.length > MAX_CONSOLE_LINE_CHARS
-    ? `${redacted.slice(0, MAX_CONSOLE_LINE_CHARS)}… [truncado]`
+    ? `${redacted.slice(0, MAX_CONSOLE_LINE_CHARS)}${t("preview.console.truncated")}`
     : redacted;
 }
 
@@ -180,12 +181,15 @@ export function createPreviewConsolePanel({
       jumpBtn.type = "button";
       jumpBtn.className = "preview-log-jump-btn";
       const shortName = resolvedPath ? resolvedPath.split("/").pop() : "";
-      jumpBtn.textContent = shortName ? `Ir a ${shortName}:L${line}` : `Ir a L${line}`;
+      jumpBtn.textContent = shortName
+        ? t("preview.console.jumpFile", { file: shortName, line })
+        : t("preview.console.jumpLine", { line });
+      const colSuffix = column ? t("preview.console.jumpColSuffix", { col: column }) : "";
       jumpBtn.setAttribute(
         "title",
         resolvedPath
-          ? `Ir a ${resolvedPath} línea ${line}${column ? `, columna ${column}` : ""}`
-          : `Ir a la línea ${line}`
+          ? t("preview.console.jumpFileTitle", { path: resolvedPath, line, col: colSuffix })
+          : t("preview.console.jumpLineTitle", { line })
       );
       consoleActionMeta.set(jumpBtn, { filePath: resolvedPath, line, column: column || 1 });
       actionsEl.appendChild(jumpBtn);
@@ -195,8 +199,8 @@ export function createPreviewConsolePanel({
       const aiBtn = document.createElement("button");
       aiBtn.type = "button";
       aiBtn.className = "preview-log-ai-btn";
-      aiBtn.textContent = "Corregir con IA";
-      aiBtn.setAttribute("title", "Enviar este error al asistente IA para analizar y corregir");
+      aiBtn.textContent = t("preview.console.aiFix");
+      aiBtn.setAttribute("title", t("preview.console.aiFixTitle"));
       consoleActionMeta.set(aiBtn, {
         filePath: resolvedPath,
         line: line || undefined,
@@ -349,7 +353,7 @@ export function createPreviewConsolePanel({
     if (replForm) replForm.hidden = true;
   }
 
-  function configure({ consoleTitle = "Consola JS", hasConsole = true, hasRepl = true } = {}) {
+  function configure({ consoleTitle = t("preview.console.js"), hasConsole = true, hasRepl = true } = {}) {
     if (consoleTitleEl) consoleTitleEl.textContent = consoleTitle;
     if (toggleConsoleBtn) {
       toggleConsoleBtn.hidden = !hasConsole;

@@ -9,11 +9,12 @@ import {
   getStrictOfflinePreviewMode
 } from "../preview/previewUtils.js";
 import { PYTHON_FS_SAFE_EXTENSIONS, MAX_PYTHON_FS_FILES } from "../preview/pythonRunner.js";
-import { downloadBlob, isTouchOrMobileDevice } from "../utils/dom.js";
+import { downloadBlob, escapeHtml, isTouchOrMobileDevice } from "../utils/dom.js";
 import { readStoredValue, saveStoredValue } from "../utils/storage.js";
 import { createPreviewConsolePanel } from "./preview/previewConsolePanel.js";
 import { createDeviceFrameController } from "./preview/deviceFrameController.js";
-import { t } from "../i18n/i18n.js";
+import { confirmDialogAsync } from "./confirmDialog.js";
+import { getLanguage, t } from "../i18n/i18n.js";
 
 const PREVIEW_DOCK_MODE_KEY = "ide.preview.dockMode";
 const PREVIEW_AUTORELOAD_KEY = "ide.preview.autoReload";
@@ -38,11 +39,178 @@ function defaultGenerateBridgeNonce() {
 
 const PREVIEW_SANDBOX_BY_MODE = Object.freeze({
   markdown: "",
+  json: "",
+  css: "",
   image: "allow-scripts",
   python: "allow-scripts",
   sql: "allow-scripts",
   web: "allow-scripts allow-forms allow-popups"
 });
+
+const JSON_EXTENSIONS = new Set(["json"]);
+const MAX_JSON_TREE_NODES = 600;
+const MAX_JSON_TREE_DEPTH = 10;
+
+function renderJsonTreeNode(key, value, depth, budget) {
+  const keyHtml = key !== null ? `<span class="jk">"${escapeHtml(String(key))}"</span>: ` : "";
+  if (budget.count >= MAX_JSON_TREE_NODES) {
+    return `<div class="jl">${keyHtml}<span class="jt">…</span></div>`;
+  }
+  budget.count += 1;
+
+  if (value === null) {
+    return `<div class="jl">${keyHtml}<span class="jnull">null</span></div>`;
+  }
+  const type = typeof value;
+  if (type === "boolean") {
+    return `<div class="jl">${keyHtml}<span class="jbool">${value ? "true" : "false"}</span></div>`;
+  }
+  if (type === "number") {
+    return `<div class="jl">${keyHtml}<span class="jnum">${escapeHtml(String(value))}</span></div>`;
+  }
+  if (type === "string") {
+    return `<div class="jl">${keyHtml}<span class="jstr">"${escapeHtml(value)}"</span></div>`;
+  }
+  if (Array.isArray(value)) {
+    const countLabel = escapeHtml(t("preview.json.items", { count: value.length }));
+    if (value.length === 0) {
+      return `<div class="jl">${keyHtml}<span class="jp">[]</span></div>`;
+    }
+    if (depth >= MAX_JSON_TREE_DEPTH) {
+      return `<div class="jl">${keyHtml}<span class="jp">[ ${countLabel} ]</span></div>`;
+    }
+    const openAttr = depth < 2 ? " open" : "";
+    const children = value
+      .map((item, idx) => renderJsonTreeNode(null, item, depth + 1, budget) || String(idx))
+      .join("");
+    return `<details class="jd"${openAttr}><summary>${keyHtml}<span class="jp">[</span> <span class="jm">${countLabel}</span> <span class="jp">]</span></summary><div class="jc">${children}</div></details>`;
+  }
+  if (type === "object") {
+    const keys = Object.keys(value);
+    const countLabel = escapeHtml(t("preview.json.keys", { count: keys.length }));
+    if (keys.length === 0) {
+      return `<div class="jl">${keyHtml}<span class="jp">{}</span></div>`;
+    }
+    if (depth >= MAX_JSON_TREE_DEPTH) {
+      return `<div class="jl">${keyHtml}<span class="jp">{ ${countLabel} }</span></div>`;
+    }
+    const openAttr = depth < 2 ? " open" : "";
+    const children = keys
+      .map((k) => renderJsonTreeNode(k, value[k], depth + 1, budget))
+      .join("");
+    return `<details class="jd"${openAttr}><summary>${keyHtml}<span class="jp">{</span> <span class="jm">${countLabel}</span> <span class="jp">}</span></summary><div class="jc">${children}</div></details>`;
+  }
+  return `<div class="jl">${keyHtml}${escapeHtml(String(value))}</div>`;
+}
+
+function buildStandaloneJsonPreview(jsonFile) {
+  const raw = typeof jsonFile?.content === "string" ? jsonFile.content : "";
+  const csp = "default-src 'none'; style-src 'unsafe-inline';";
+  let statusClass = "ok";
+  let statusText = "";
+  let bodyHtml = "";
+  let formatted = raw;
+
+  if (!raw.trim()) {
+    statusClass = "warn";
+    statusText = escapeHtml(t("preview.json.empty"));
+    bodyHtml = `<pre class="raw"></pre>`;
+  } else {
+    try {
+      const parsed = JSON.parse(raw);
+      formatted = JSON.stringify(parsed, null, 2);
+      const summary = Array.isArray(parsed)
+        ? ` · ${escapeHtml(t("preview.json.items", { count: parsed.length }))}`
+        : parsed && typeof parsed === "object"
+          ? ` · ${escapeHtml(t("preview.json.keys", { count: Object.keys(parsed).length }))}`
+          : "";
+      statusText = `${escapeHtml(t("preview.json.valid"))}${summary}`;
+      bodyHtml = `<div class="tree">${renderJsonTreeNode(null, parsed, 0, { count: 0 })}</div>`;
+    } catch (err) {
+      statusClass = "err";
+      const message = err instanceof Error ? err.message : String(err);
+      statusText = escapeHtml(t("preview.json.invalid", { message }));
+      bodyHtml = `<pre class="raw">${escapeHtml(raw)}</pre>`;
+    }
+  }
+
+  const html = `<!doctype html>
+<html lang="${escapeHtml(getLanguage())}">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="${csp}" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 16px; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #0f131a; color: #e6edf3; }
+  .status { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px; margin-bottom: 12px; font-weight: 600; font-size: 12px; }
+  .status.ok { background: rgba(46, 160, 67, 0.16); color: #7ee787; border: 1px solid rgba(46, 160, 67, 0.35); }
+  .status.warn { background: rgba(210, 153, 34, 0.16); color: #e3b341; border: 1px solid rgba(210, 153, 34, 0.35); }
+  .status.err { background: rgba(248, 81, 73, 0.16); color: #ffa198; border: 1px solid rgba(248, 81, 73, 0.35); }
+  .jd { margin-left: 14px; }
+  .jd > summary { cursor: pointer; list-style-position: outside; padding: 1px 0; }
+  .jc { margin-left: 14px; border-left: 1px solid rgba(139, 148, 158, 0.28); padding-left: 10px; }
+  .jl { padding: 1px 0; white-space: pre-wrap; word-break: break-word; }
+  .jk { color: #79c0ff; }
+  .jstr { color: #a5d6ff; }
+  .jnum { color: #f2cc60; }
+  .jbool { color: #ff7b72; font-weight: 600; }
+  .jnull { color: #8b949e; font-style: italic; }
+  .jp, .jt { color: #8b949e; }
+  .jm { color: #8b949e; font-size: 11px; }
+  .raw { margin: 0; white-space: pre-wrap; word-break: break-word; padding: 12px; border-radius: 8px; background: rgba(255,255,255,0.04); }
+</style>
+</head>
+<body>
+  <div class="status ${statusClass}">${statusText}</div>
+  ${bodyHtml}
+</body>
+</html>`;
+  return { html, formatted };
+}
+
+function buildStandaloneCssPreview(cssFile, { strictOffline = false } = {}) {
+  const rawCss = typeof cssFile?.content === "string" ? cssFile.content : "";
+  const safeCss = rawCss.replace(/<\/style/gi, "<\\/style");
+  const csp = strictOffline
+    ? "default-src 'none'; style-src 'unsafe-inline'; img-src data:;"
+    : "default-src 'none'; style-src 'unsafe-inline'; img-src data: https:;";
+  return `<!doctype html>
+<html lang="${escapeHtml(getLanguage())}">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="${csp}" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 24px; line-height: 1.5; }
+  .studio-css-demo { display: grid; gap: 16px; max-width: 720px; }
+  .studio-css-card { padding: 16px; border: 1px solid #cbd5e1; border-radius: 8px; }
+  .studio-css-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+</style>
+<style>${safeCss}</style>
+</head>
+<body>
+  <main class="studio-css-demo container">
+    <header>
+      <h1>${escapeHtml(t("preview.css.showcaseHeading"))}</h1>
+      <p>${escapeHtml(t("preview.css.showcaseLead"))}</p>
+    </header>
+    <section class="card studio-css-card">
+      <h2>${escapeHtml(t("preview.css.showcaseCardTitle"))}</h2>
+      <p>${escapeHtml(t("preview.css.showcaseCardBody"))}</p>
+      <div class="studio-css-row">
+        <button type="button" class="btn btn-primary">${escapeHtml(t("preview.css.showcaseButton"))}</button>
+        <a href="#">${escapeHtml(t("preview.css.showcaseLink"))}</a>
+      </div>
+    </section>
+    <form class="studio-css-card">
+      <label for="demo-input">${escapeHtml(t("preview.css.showcaseInputLabel"))}</label><br />
+      <input id="demo-input" type="text" placeholder="${escapeHtml(t("preview.css.showcaseInputPlaceholder"))}" />
+    </form>
+  </main>
+</body>
+</html>`;
+}
 
 const BRIDGE_SANDBOX_MODES = new Set(["web", "sql", "python"]);
 
@@ -108,7 +276,6 @@ import {
   TS_EXTENSIONS,
   getFileExtension,
   getParentFolder,
-  filterFolderScopeFiles,
   buildWorkspaceAssetMap,
   extractReferencedAssetPaths,
   extractCssImportPaths,
@@ -680,7 +847,7 @@ export function initLivePreviewModal({
     });
 
     showRunnableIframe({
-      headerTitle: "Vista previa de HTML",
+      headerTitle: t("preview.title.html"),
       badgeText: targetFile.path,
       compiledHtml,
       siblingHtml: null,
@@ -1104,9 +1271,35 @@ export function initLivePreviewModal({
       } else if (event.key === "Home") {
         event.preventDefault();
         applyDockWidth(DOCK_DEFAULT_WIDTH, { persist: true });
+      } else if (event.key === "End") {
+        event.preventDefault();
+        applyDockWidth(getMaxDockWidth(), { persist: true });
       }
     }, listenOpts);
   }
+
+  let lastFormattedJson = "";
+  let jsonCopyResetTimer = null;
+
+  window?.addEventListener?.("studio:language-change", () => {
+    if (destroyed) return;
+    if (iframe && typeof iframe.setAttribute === "function") {
+      iframe.setAttribute("title", t("preview.iframe.title"));
+    }
+    if (previewSessionActive) {
+      const snap = typeof getWorkspaceSnapshot === "function" ? getWorkspaceSnapshot() : null;
+      const files = Array.isArray(snap?.files) ? snap.files : [];
+      const activeFile = snap?.activeFileId
+        ? files.find((f) => f && f.path && normalizePath(f.path) === normalizePath(snap.activeFileId)) || null
+        : null;
+      if (titleEl) {
+        titleEl.textContent = resolvePreviewHeaderTitle(activeFile);
+      }
+      if (jsModeBtn && !jsModeBtn.hidden && JSON_EXTENSIONS.has(activePreviewExt)) {
+        jsModeBtn.textContent = t("preview.json.copy");
+      }
+    }
+  }, listenOpts);
 
   window?.addEventListener?.("resize", () => {
     if (destroyed) return;
@@ -1138,7 +1331,7 @@ export function initLivePreviewModal({
 
   window?.addEventListener?.("studio:preview-settings-changed", () => {
     if (destroyed || !previewSessionActive || (!isDockedActive && !dialog?.open)) return;
-    if (currentSandboxMode === "web" || currentSandboxMode === "markdown") {
+    if (currentSandboxMode === "web" || currentSandboxMode === "markdown" || currentSandboxMode === "css") {
       reloadCurrentPreview();
     }
   }, listenOpts);
@@ -1147,7 +1340,27 @@ export function initLivePreviewModal({
 
   jsModeBtn?.addEventListener("click", () => {
     if (destroyed) return;
-    if (TS_EXTENSIONS.has(activePreviewExt)) {
+    if (JSON_EXTENSIONS.has(activePreviewExt)) {
+      if (typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function") {
+        void navigator.clipboard.writeText(lastFormattedJson).then(
+          () => {
+            if (!jsModeBtn || destroyed) return;
+            jsModeBtn.textContent = t("preview.json.copied");
+            clearTimeout(jsonCopyResetTimer);
+            jsonCopyResetTimer = setTimeout(() => {
+              if (jsModeBtn && !destroyed && JSON_EXTENSIONS.has(activePreviewExt)) {
+                jsModeBtn.textContent = t("preview.json.copy");
+              }
+            }, 1500);
+          },
+          () => {
+            if (jsModeBtn && !destroyed) jsModeBtn.textContent = t("preview.json.copyError");
+          }
+        );
+      }
+      return;
+    }
+    if (activePreviewExt === "jsx" || TS_EXTENSIONS.has(activePreviewExt)) {
       tsRunOverride = tsRunOverride === "compiler" ? "browser" : "compiler";
     } else if (IMAGE_EXTENSIONS.has(activePreviewExt)) {
       imageRunOverride = imageRunOverride === "folder" ? "standalone" : "folder";
@@ -1463,10 +1676,11 @@ export function initLivePreviewModal({
     if (CSS_EXTENSIONS.has(ext)) return t("preview.title.css");
     if (PYTHON_EXTENSIONS.has(ext)) return t("preview.title.python");
     if (MARKDOWN_EXTENSIONS.has(ext)) return t("preview.title.markdown");
+    if (JSON_EXTENSIONS.has(ext)) return t("preview.title.json");
     if (SQL_EXTENSIONS.has(ext)) return t("preview.title.sql");
-    if (TS_EXTENSIONS.has(ext)) {
+    if (ext === "jsx" || TS_EXTENSIONS.has(ext)) {
       if (tsRunOverride === "compiler") return t("preview.title.tsCompiler");
-      return ext === "tsx" ? t("preview.title.tsxOffline") : t("preview.title.tsOffline");
+      return ext === "tsx" || ext === "jsx" ? t("preview.title.tsxOffline") : t("preview.title.tsOffline");
     }
     if (ext === "rs") return t("preview.title.rust");
     if (ext === "go") return t("preview.title.go");
@@ -1519,8 +1733,22 @@ export function initLivePreviewModal({
       }
       if (destroyed || openSeq !== renderSeq) return;
     }
-    await acornPromise;
-    if (destroyed || openSeq !== renderSeq) return;
+    // No bloquear apertura para modos no-JS/HTML (Markdown, JSON, CSS, Imágenes, Python, SQL, C/C++/Rust/Go/Java/C#)
+    const preSnap = typeof getWorkspaceSnapshot === "function" ? getWorkspaceSnapshot() : null;
+    const preFiles = Array.isArray(preSnap?.files) ? preSnap.files : [];
+    const preActiveFile = preSnap?.activeFileId
+      ? preFiles.find((f) => f && f.path && normalizePath(f.path) === normalizePath(preSnap.activeFileId)) || null
+      : null;
+    const preExt = getFileExtension(preActiveFile?.path || "");
+    const needsAcornUpfront =
+      HTML_EXTENSIONS.has(preExt) ||
+      JS_EXTENSIONS.has(preExt) ||
+      TS_EXTENSIONS.has(preExt) ||
+      preExt === "jsx";
+    if (needsAcornUpfront) {
+      await acornPromise;
+      if (destroyed || openSeq !== renderSeq) return;
+    }
     primePreviewHeaderForOpen();
     if (preferredDockMode === "dock" && canDockInCurrentViewport()) {
       mountShellIntoDock();
@@ -1566,7 +1794,7 @@ export function initLivePreviewModal({
     badgeText,
     compiledHtml,
     siblingHtml,
-    consoleTitle = "Consola JS",
+    consoleTitle = t("preview.console.js"),
     hasConsole = true,
     hasRepl = true,
     modeLabel = null,
@@ -1574,7 +1802,7 @@ export function initLivePreviewModal({
     bridgeNonce = ""
   }) {
     previewSessionActive = true;
-    currentConsoleSource = headerTitle || consoleTitle || "Vista previa";
+    currentConsoleSource = headerTitle || consoleTitle || t("preview.console.generic");
     stopIframe({ resetSrcdoc: false });
     clearConsoleOutput();
     emitConsoleEvent({
@@ -1620,7 +1848,7 @@ export function initLivePreviewModal({
         freshIframe.setAttribute("referrerpolicy", iframe.getAttribute("referrerpolicy") || "no-referrer");
         const allowAttr = iframe.getAttribute("allow");
         if (allowAttr) freshIframe.setAttribute("allow", allowAttr);
-        freshIframe.title = iframe.title || "Vista previa web en vivo";
+        freshIframe.title = iframe.title || t("preview.iframe.title");
         freshIframe.hidden = false;
         iframeLoadController?.abort();
         iframe.parentNode.replaceChild(freshIframe, iframe);
@@ -1657,8 +1885,8 @@ export function initLivePreviewModal({
         jsModeBtn.hidden = false;
         jsModeBtn.textContent =
           jsRunOverride === "folder"
-            ? "Ejecutar solo este .js"
-            : `Ver junto a ${siblingHtml.shortName}`;
+            ? t("preview.runOnlyJs")
+            : t("preview.runSiblingHtml", { name: siblingHtml.shortName });
       } else {
         jsModeBtn.hidden = true;
       }
@@ -1696,9 +1924,9 @@ export function initLivePreviewModal({
     if (iframeWrapper) iframeWrapper.hidden = true;
     consolePanelCtrl.hidePanel({ hideToggleButton: true });
     if (jsModeBtn) {
-      if (TS_EXTENSIONS.has(ext)) {
+      if (ext === "jsx" || TS_EXTENSIONS.has(ext)) {
         jsModeBtn.hidden = false;
-        jsModeBtn.textContent = "Ejecutar offline (TS/JSX)";
+        jsModeBtn.textContent = t("preview.runTsOffline");
       } else {
         jsModeBtn.hidden = true;
       }
@@ -1747,16 +1975,24 @@ export function initLivePreviewModal({
             }
           }
         },
-        onGoToLine(lineNum) {
+        onGoToLine(lineNum, targetFilePath = null) {
           if (!isDockedActive) {
             closePreview();
           }
-          if (typeof onOpenFileAtLine === "function" && activeFile?.path) {
-            onOpenFileAtLine(activeFile.path, lineNum, 1);
+          const resolvedPath =
+            (typeof targetFilePath === "string" && targetFilePath.trim()) || activeFile?.path || "";
+          if (typeof onOpenFileAtLine === "function" && resolvedPath) {
+            onOpenFileAtLine(resolvedPath, lineNum, 1);
           } else if (typeof onGoToLine === "function") {
             onGoToLine(lineNum);
           }
         },
+        onConfirmWasmDownload: () =>
+          confirmDialogAsync({
+            title: t("preview.wasm.confirmTitle"),
+            message: t("preview.wasm.confirmMessage"),
+            confirmText: t("preview.wasm.confirmBtn")
+          }),
         onAskAiFix:
           typeof onAskAiFix === "function"
             ? (payload) => {
@@ -1782,10 +2018,10 @@ export function initLivePreviewModal({
 
     if (!activeFile) {
       showUnavailableState({
-        headerTitle: "Vista previa",
+        headerTitle: t("preview.title.generic"),
         badgeText: "",
-        messageTitle: "No hay ninguna pestaña activa",
-        messageDesc: "Abrí un archivo en el editor central para ver su vista previa."
+        messageTitle: t("preview.noActiveTab.title"),
+        messageDesc: t("preview.noActiveTab.desc")
       });
       return;
     }
@@ -1794,11 +2030,13 @@ export function initLivePreviewModal({
 
     const ext = getFileExtension(activeFile.path);
     activePreviewExt = ext;
-    const extLabel = ext ? `.${ext}` : "sin extensión";
+    const extLabel = ext ? `.${ext}` : t("preview.unsupported.noExt");
     const folder = getParentFolder(activeFile.path);
 
     // 1. Pestaña HTML: ensambla recursos relativos de todo el proyecto web
     if (HTML_EXTENSIONS.has(ext)) {
+      await loadAcorn().catch(() => {});
+      if (isStale()) return;
       savePreviewHtml(projectId, activeFile.path);
       resetPreviewHistory(files, activeFile.path);
 
@@ -1810,7 +2048,7 @@ export function initLivePreviewModal({
         strictOffline: getStrictOfflinePreviewMode()
       });
       showRunnableIframe({
-        headerTitle: "Vista previa de HTML",
+        headerTitle: t("preview.title.html"),
         badgeText: activeFile.path,
         compiledHtml,
         siblingHtml: null,
@@ -1820,8 +2058,69 @@ export function initLivePreviewModal({
       return;
     }
 
-    // 2. Pestaña JS: ejecuta el archivo .js (asociado al HTML del proyecto o en sandbox aislado)
+    // 2. TypeScript / TSX / JSX (.ts / .tsx / .jsx) antes de JS_EXTENSIONS para garantizar transpilación JSX
+    if (ext === "jsx" || TS_EXTENSIONS.has(ext)) {
+      await loadAcorn().catch(() => {});
+      if (isStale()) return;
+      if (tsRunOverride === "compiler") {
+        await showCRunnerView(activeFile, files, seq, projectId);
+        return;
+      }
+      const savedHtml = getSavedPreviewHtml(projectId);
+      const bestHtml = findBestHtmlEntrypoint(files, activeFile, savedHtml);
+      if (bestHtml) {
+        resetPreviewHistory(files, bestHtml.path);
+
+        const { html, assetMap } = await prepareHtmlForPreview(bestHtml, files);
+        if (isStale()) return;
+        assetMap.set(normalizePath(activeFile.path), activeFile);
+        const renderNonce = String(generateBridgeNonce() || "");
+        const compiledHtml = bundleHtmlWithFolderAssets(
+          bestHtml.path,
+          html,
+          assetMap,
+          activeFile,
+          guardJs,
+          null,
+          true,
+          { bridgeNonce: renderNonce, strictOffline: getStrictOfflinePreviewMode() }
+        );
+        showRunnableIframe({
+          headerTitle: ext === "tsx" || ext === "jsx" ? t("preview.title.tsxOffline") : t("preview.title.tsOffline"),
+          badgeText: `${activeFile.path} (${bestHtml.shortName || bestHtml.path})`,
+          compiledHtml,
+          siblingHtml: bestHtml,
+          modeLabel: t("preview.useRemoteCompiler"),
+          sandboxMode: "web",
+          bridgeNonce: renderNonce
+        });
+        return;
+      }
+      hideWebNavigationControls();
+      await ensureStandaloneDepsLoaded(activeFile, files);
+      if (isStale()) return;
+      const renderNonce = String(generateBridgeNonce() || "");
+      const compiledTsHtml = buildStandaloneTsPreview(activeFile, guardJs, {
+        assetMap: buildWorkspaceAssetMap(files),
+        bridgeNonce: renderNonce,
+        strictOffline: getStrictOfflinePreviewMode()
+      });
+      showRunnableIframe({
+        headerTitle: ext === "tsx" || ext === "jsx" ? t("preview.title.tsxOffline") : t("preview.title.tsOffline"),
+        badgeText: activeFile.path,
+        compiledHtml: compiledTsHtml,
+        siblingHtml: null,
+        modeLabel: t("preview.useRemoteCompiler"),
+        sandboxMode: "web",
+        bridgeNonce: renderNonce
+      });
+      return;
+    }
+
+    // 3. Pestaña JS: ejecuta el archivo .js (asociado al HTML del proyecto o en sandbox aislado)
     if (JS_EXTENSIONS.has(ext)) {
+      await loadAcorn().catch(() => {});
+      if (isStale()) return;
       const savedHtml = getSavedPreviewHtml(projectId);
       const bestHtml = findBestHtmlEntrypoint(files, activeFile, savedHtml);
 
@@ -1848,7 +2147,7 @@ export function initLivePreviewModal({
           { bridgeNonce: renderNonce, strictOffline: getStrictOfflinePreviewMode() }
         );
         showRunnableIframe({
-          headerTitle: "Vista previa de JS",
+          headerTitle: t("preview.title.js"),
           badgeText: `${activeFile.path} (${bestHtml.shortName || bestHtml.path})`,
           compiledHtml,
           siblingHtml: bestHtml,
@@ -1864,10 +2163,11 @@ export function initLivePreviewModal({
       const renderNonce = String(generateBridgeNonce() || "");
       const compiledJsHtml = buildStandaloneJsPreview(activeFile, guardJs, {
         assetMap: buildWorkspaceAssetMap(files),
-        bridgeNonce: renderNonce
+        bridgeNonce: renderNonce,
+        strictOffline: getStrictOfflinePreviewMode()
       });
       showRunnableIframe({
-        headerTitle: "Vista previa de JS",
+        headerTitle: t("preview.title.js"),
         badgeText: activeFile.path,
         compiledHtml: compiledJsHtml,
         siblingHtml: bestHtml,
@@ -1877,7 +2177,7 @@ export function initLivePreviewModal({
       return;
     }
 
-    // 3. Pestaña CSS: se previsualiza resolviendo de forma inteligente el HTML principal del proyecto
+    // 4. Pestaña CSS: sobre HTML del proyecto o muestrario HTML sandbox independiente
     if (CSS_EXTENSIONS.has(ext)) {
       const savedHtml = getSavedPreviewHtml(projectId);
       const bestHtml = findBestHtmlEntrypoint(files, activeFile, savedHtml);
@@ -1900,7 +2200,7 @@ export function initLivePreviewModal({
           { bridgeNonce: renderNonce, strictOffline: getStrictOfflinePreviewMode() }
         );
         showRunnableIframe({
-          headerTitle: "Vista previa de CSS",
+          headerTitle: t("preview.title.css"),
           badgeText: `${activeFile.path} (${bestHtml.shortName || bestHtml.path})`,
           compiledHtml,
           siblingHtml: null,
@@ -1909,21 +2209,52 @@ export function initLivePreviewModal({
         });
       } else {
         hideWebNavigationControls();
-        showUnavailableState({
-          headerTitle: "Vista previa de CSS",
-          badgeText: activeFile.path,
-          messageTitle: `No hay ningún archivo .html en el proyecto para ${activeFile.shortName}`,
-          messageDesc: "Creá un archivo .html en el proyecto para ver estos estilos aplicados en vivo."
+        if (isFileContentUnloaded(activeFile) && typeof ensureFileLoaded === "function") {
+          await ensureFileLoaded(activeFile);
+          if (isStale()) return;
+        }
+        const compiledCssHtml = buildStandaloneCssPreview(activeFile, {
+          strictOffline: getStrictOfflinePreviewMode()
+        });
+        showRunnableIframe({
+          headerTitle: t("preview.title.css"),
+          badgeText: t("preview.css.standaloneBadge", { path: activeFile.path }),
+          compiledHtml: compiledCssHtml,
+          siblingHtml: null,
+          hasConsole: false,
+          hasRepl: false,
+          sandboxMode: "css",
+          bridgeNonce: ""
         });
       }
       return;
     }
 
-    // Asegurar carga de activeFile y archivos compañeros de la carpeta si provienen de GitHub lazy
+    // Asegurar carga de activeFile y archivos compañeros si provienen de GitHub lazy
     if (isFileContentUnloaded(activeFile) && typeof ensureFileLoaded === "function") {
       await ensureFileLoaded(activeFile);
       if (isStale()) return;
     }
+
+    // 4b. Pestaña JSON (.json): árbol colapsable formateado + validación + copiar (sin scripts)
+    if (JSON_EXTENSIONS.has(ext)) {
+      hideWebNavigationControls();
+      const { html: compiledJsonHtml, formatted } = buildStandaloneJsonPreview(activeFile);
+      lastFormattedJson = formatted;
+      showRunnableIframe({
+        headerTitle: t("preview.title.json"),
+        badgeText: activeFile.path,
+        compiledHtml: compiledJsonHtml,
+        siblingHtml: null,
+        modeLabel: t("preview.json.copy"),
+        hasConsole: false,
+        hasRepl: false,
+        sandboxMode: "json",
+        bridgeNonce: ""
+      });
+      return;
+    }
+
     const folderPrefix = folder ? `${folder}/` : "";
     let unloadedFolderCompanions = [];
     if (PYTHON_EXTENSIONS.has(ext)) {
@@ -1942,12 +2273,30 @@ export function initLivePreviewModal({
       }
       unloadedFolderCompanions = [...pySameFolder, ...pyOtherFolder].slice(0, MAX_PYTHON_FS_FILES);
     } else {
+      const isCompiledLang =
+        C_EXTENSIONS.has(ext) ||
+        CPP_EXTENSIONS.has(ext) ||
+        RUST_EXTENSIONS.has(ext) ||
+        GO_EXTENSIONS.has(ext) ||
+        JAVA_EXTENSIONS.has(ext) ||
+        CSHARP_EXTENSIONS.has(ext);
       unloadedFolderCompanions = (files || []).filter((f) => {
         if (!f || !f.path || !isFileContentUnloaded(f)) return false;
         const clean = normalizePath(f.path);
         if (isIgnoredPreviewPath(clean)) return false;
         if (MARKDOWN_EXTENSIONS.has(ext)) {
           return IMAGE_EXTENSIONS.has(getFileExtension(clean));
+        }
+        if (isCompiledLang) {
+          const fExt = getFileExtension(clean);
+          return (
+            C_EXTENSIONS.has(fExt) ||
+            CPP_EXTENSIONS.has(fExt) ||
+            RUST_EXTENSIONS.has(fExt) ||
+            GO_EXTENSIONS.has(fExt) ||
+            JAVA_EXTENSIONS.has(fExt) ||
+            CSHARP_EXTENSIONS.has(fExt)
+          );
         }
         return !folderPrefix || clean.startsWith(folderPrefix);
       }).slice(0, MAX_PROJECT_IMAGE_PRELOADS_DYNAMIC_DESKTOP);
@@ -1956,9 +2305,8 @@ export function initLivePreviewModal({
       await loadFilesBatch(unloadedFolderCompanions);
       if (isStale()) return;
     }
-    const hydratedSameFolderFiles = filterFolderScopeFiles(files, folder);
 
-    // 4. Pestaña Python: ejecuta Python 3 real en el navegador (Pyodide WebAssembly) con entrada inline sin popups
+    // 5. Pestaña Python: ejecuta Python 3 real en el navegador (Pyodide WebAssembly) con entrada inline sin popups
     if (PYTHON_EXTENSIONS.has(ext)) {
       ensureOriginPreconnect("https://cdn.jsdelivr.net");
       hideWebNavigationControls();
@@ -1967,11 +2315,11 @@ export function initLivePreviewModal({
         bridgeNonce: renderNonce
       });
       showRunnableIframe({
-        headerTitle: "Vista previa de Python",
+        headerTitle: t("preview.title.python"),
         badgeText: activeFile.path,
         compiledHtml: compiledPyHtml,
         siblingHtml: null,
-        consoleTitle: "Consola Python",
+        consoleTitle: t("preview.console.python"),
         hasConsole: true,
         sandboxMode: "python",
         bridgeNonce: renderNonce
@@ -1979,14 +2327,14 @@ export function initLivePreviewModal({
       return;
     }
 
-    // 5. Pestaña Markdown (.md / README.md): documento formateado limpio (sandbox estricto sin scripts)
+    // 6. Pestaña Markdown (.md / README.md): documento formateado limpio (sandbox estricto sin scripts)
     if (MARKDOWN_EXTENSIONS.has(ext)) {
       hideWebNavigationControls();
       const compiledMdHtml = buildMarkdownPreview(activeFile, buildWorkspaceAssetMap(files), {
         strictOffline: getStrictOfflinePreviewMode()
       });
       showRunnableIframe({
-        headerTitle: "Vista previa de Markdown",
+        headerTitle: t("preview.title.markdown"),
         badgeText: activeFile.path,
         compiledHtml: compiledMdHtml,
         siblingHtml: null,
@@ -1997,11 +2345,11 @@ export function initLivePreviewModal({
       return;
     }
 
-    // 6. Pestaña SQL (.sql): base de datos SQLite interactiva en WebAssembly
+    // 7. Pestaña SQL (.sql): base de datos SQLite interactiva en WebAssembly
     if (SQL_EXTENSIONS.has(ext)) {
       ensureOriginPreconnect("https://cdn.jsdelivr.net");
       hideWebNavigationControls();
-      if (titleEl) titleEl.textContent = "Vista previa de SQL (SQLite)";
+      if (titleEl) titleEl.textContent = t("preview.title.sql");
       if (fileBadgeEl) {
         fileBadgeEl.textContent = activeFile.path;
         fileBadgeEl.hidden = false;
@@ -2015,11 +2363,11 @@ export function initLivePreviewModal({
         recentQueries
       });
       showRunnableIframe({
-        headerTitle: "Vista previa de SQL (SQLite)",
+        headerTitle: t("preview.title.sql"),
         badgeText: activeFile.path,
         compiledHtml: compiledSqlHtml,
         siblingHtml: null,
-        consoleTitle: "Consola SQL",
+        consoleTitle: t("preview.console.sql"),
         hasConsole: true,
         hasRepl: false,
         sandboxMode: "sql",
@@ -2028,63 +2376,7 @@ export function initLivePreviewModal({
       return;
     }
 
-    // 7. TypeScript / TSX (.ts / .tsx): ejecución offline en navegador o compilador remoto
-    if (TS_EXTENSIONS.has(ext)) {
-      if (tsRunOverride === "compiler") {
-        await showCRunnerView(activeFile, hydratedSameFolderFiles, seq, projectId);
-        return;
-      }
-      const savedHtml = getSavedPreviewHtml(projectId);
-      const bestHtml = findBestHtmlEntrypoint(files, activeFile, savedHtml);
-      if (bestHtml) {
-        resetPreviewHistory(files, bestHtml.path);
-
-        const { html, assetMap } = await prepareHtmlForPreview(bestHtml, files);
-        if (isStale()) return;
-        assetMap.set(normalizePath(activeFile.path), activeFile);
-        const renderNonce = String(generateBridgeNonce() || "");
-        const compiledHtml = bundleHtmlWithFolderAssets(
-          bestHtml.path,
-          html,
-          assetMap,
-          activeFile,
-          guardJs,
-          null,
-          true,
-          { bridgeNonce: renderNonce, strictOffline: getStrictOfflinePreviewMode() }
-        );
-        showRunnableIframe({
-          headerTitle: ext === "tsx" ? "Vista previa de TSX (Offline)" : "Vista previa de TypeScript (Offline)",
-          badgeText: `${activeFile.path} (${bestHtml.shortName || bestHtml.path})`,
-          compiledHtml,
-          siblingHtml: bestHtml,
-          modeLabel: "Usar compilador remoto (tsc)",
-          sandboxMode: "web",
-          bridgeNonce: renderNonce
-        });
-        return;
-      }
-      hideWebNavigationControls();
-      await ensureStandaloneDepsLoaded(activeFile, files);
-      if (isStale()) return;
-      const renderNonce = String(generateBridgeNonce() || "");
-      const compiledTsHtml = buildStandaloneTsPreview(activeFile, guardJs, {
-        assetMap: buildWorkspaceAssetMap(files),
-        bridgeNonce: renderNonce
-      });
-      showRunnableIframe({
-        headerTitle: ext === "tsx" ? "Vista previa de TSX (Offline)" : "Vista previa de TypeScript (Offline)",
-        badgeText: activeFile.path,
-        compiledHtml: compiledTsHtml,
-        siblingHtml: null,
-        modeLabel: "Usar compilador remoto (tsc)",
-        sandboxMode: "web",
-        bridgeNonce: renderNonce
-      });
-      return;
-    }
-
-    // 8. Pestaña C / C++ / Rust / Go / Java / C#: Runner nativo sin iframe
+    // 8. Pestaña C / C++ / Rust / Go / Java / C#: Runner nativo sin iframe con árbol completo del proyecto
     if (
       C_EXTENSIONS.has(ext) ||
       CPP_EXTENSIONS.has(ext) ||
@@ -2093,7 +2385,7 @@ export function initLivePreviewModal({
       JAVA_EXTENSIONS.has(ext) ||
       CSHARP_EXTENSIONS.has(ext)
     ) {
-      await showCRunnerView(activeFile, hydratedSameFolderFiles, seq, projectId);
+      await showCRunnerView(activeFile, files, seq, projectId);
       return;
     }
 
@@ -2125,11 +2417,11 @@ export function initLivePreviewModal({
           { bridgeNonce: renderNonce, strictOffline: getStrictOfflinePreviewMode() }
         );
         showRunnableIframe({
-          headerTitle: "Vista previa de Imagen en HTML",
+          headerTitle: t("preview.title.imageInHtml"),
           badgeText: `${activeFile.path} (${bestHtml.shortName || bestHtml.path})`,
           compiledHtml,
           siblingHtml: bestHtml,
-          modeLabel: "Ver imagen individual",
+          modeLabel: t("preview.viewSingleImage"),
           sandboxMode: "web",
           bridgeNonce: renderNonce
         });
@@ -2137,17 +2429,13 @@ export function initLivePreviewModal({
       }
 
       hideWebNavigationControls();
-      if (isFileContentUnloaded(activeFile) && typeof ensureFileLoaded === "function") {
-        await ensureFileLoaded(activeFile);
-        if (isStale()) return;
-      }
       const compiledImgHtml = buildStandaloneImagePreview(activeFile);
       showRunnableIframe({
-        headerTitle: "Vista previa de Imagen",
+        headerTitle: t("preview.title.image"),
         badgeText: activeFile.path,
         compiledHtml: compiledImgHtml,
         siblingHtml: bestHtml,
-        modeLabel: bestHtml ? "Ver en HTML del proyecto" : "",
+        modeLabel: bestHtml ? t("preview.viewImageInHtml") : "",
         hasConsole: false,
         hasRepl: false,
         sandboxMode: "image",
@@ -2159,10 +2447,10 @@ export function initLivePreviewModal({
     // 10. Extensiones no soportadas
     hideWebNavigationControls();
     showUnavailableState({
-      headerTitle: "Vista previa",
+      headerTitle: t("preview.title.generic"),
       badgeText: activeFile.path,
-      messageTitle: `La vista previa no está disponible para este archivo ${extLabel}`,
-      messageDesc: "La vista previa en vivo ejecuta archivos .html, .js, .ts, .css (en conjunto con el proyecto web), imágenes (.png, .jpg, .webp, .svg…), scripts .py de Python, bases de datos .sql de SQLite, código C/C++, Java, C# y documentos .md."
+      messageTitle: t("preview.unsupported.title", { ext: extLabel }),
+      messageDesc: t("preview.unsupported.desc")
     });
   }
 
@@ -2193,6 +2481,8 @@ export function initLivePreviewModal({
     destroy() {
       destroyed = true;
       clearAutoReloadTimer();
+      clearTimeout(jsonCopyResetTimer);
+      jsonCopyResetTimer = null;
       if (dockDragRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
         window.cancelAnimationFrame(dockDragRaf);
         dockDragRaf = 0;

@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: studio-ide-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint-and-unit-tests:
     name: Lint, PWA Integrity & QA Suites
@@ -17,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -28,10 +34,22 @@ jobs:
       - name: Install test dependencies
         run: npm --prefix tests ci
 
+      - name: Audit dev dependencies (high/critical)
+        run: npm --prefix tests audit --audit-level=high
+
       - name: Run static analysis (ESLint on js/, sw.js, scripts/ and tests/)
         run: npm --prefix tests run test:lint
 
-      - name: Run automated unit, concurrency, soak & AppSec suites
+      - name: Run QA suites (es-ES locale)
+        env:
+          LC_ALL: es_ES.UTF-8
+          STUDIO_TEST_LOCALE: es-ES
+        run: npm --prefix tests run test:unit
+
+      - name: Run QA suites (en-US locale)
+        env:
+          LC_ALL: en_US.UTF-8
+          STUDIO_TEST_LOCALE: en-US
         run: npm --prefix tests run test:unit
 
   e2e-browser:
@@ -42,6 +60,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -71,6 +91,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -81,6 +103,12 @@ jobs:
 
       - name: Install test dependencies
         run: npm --prefix tests ci
+
+      - name: Cache Playwright WebKit browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('tests/package-lock.json') }}
 
       - name: Install Playwright WebKit runtime
         run: npx --prefix tests playwright-core install --with-deps webkit

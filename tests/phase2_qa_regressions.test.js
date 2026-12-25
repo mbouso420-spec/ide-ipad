@@ -64,7 +64,7 @@ describe("Fase 2 QA — regresiones de bugs de Fase 1", () => {
 
   test("Bug 5: onAccept del autocompletado fallback dispara notifyDocEdited (live lint)", () => {
     const src = read("js/editor/fallbackEditor.js");
-    const m = src.match(/onAccept\(item, wordRange\) \{[\s\S]*?\n    \}\n  \}\);/);
+    const m = src.match(/onAccept\(item, wordRange\) \{[\s\S]*?\n {4}\}\n {2}\}\);/);
     assert.ok(m, "onAccept localizado");
     assert.match(m[0], /notifyDocEdited\(textarea\.value\)/);
     assert.doesNotMatch(m[0], /onDocChange\(/);

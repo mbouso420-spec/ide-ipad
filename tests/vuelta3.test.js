@@ -114,7 +114,10 @@ describe("Verificación del token de GitHub", () => {
   });
   test("token válido -> 'valid' con el usuario", async () => {
     globalThis.fetch = fakeFetch(200, { login: "mbouso420-spec" });
-    assert.deepEqual(await gh.verifyGithubToken(GH_TOK_VALID), { status: "valid", login: "mbouso420-spec" });
+    const res = await gh.verifyGithubToken(GH_TOK_VALID);
+    assert.equal(res.status, "valid");
+    assert.equal(res.login, "mbouso420-spec");
+    assert.ok(res.tokenMeta && typeof res.tokenMeta === "object");
   });
   test("sin internet -> 'offline'", async () => {
     globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };

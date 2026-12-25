@@ -1,5 +1,6 @@
 import { keyboardRouter } from "./keyboardRouter.js";
 import { readStoredBool, readStoredValue, saveStoredValue } from "../utils/storage.js";
+import { t } from "../i18n/i18n.js";
 
 const STORAGE_KEYS = {
   leftOpen: "ide.layout.leftOpen",
@@ -122,19 +123,31 @@ export function initLayoutController({ onLeftPanelVisibilityChange, onRightPanel
     applyState();
   }
 
-  function toggleZenMode(force) {
-    isZenActive = typeof force === "boolean" ? force : !isZenActive;
+  function syncZenButtonTitle() {
     if (btnToggleZen) {
       btnToggleZen.setAttribute("aria-pressed", String(isZenActive));
       btnToggleZen.title = isZenActive
-        ? "Salir de Modo Zen (Esc o Cmd/Ctrl + Alt + Z)"
-        : "Modo Zen / Enfoque total (Cmd/Ctrl + Alt + Z)";
+        ? t("layout.zen.exitTitle")
+        : t("layout.zen.enterTitle");
     }
+  }
+
+  function toggleZenMode(force) {
+    isZenActive = typeof force === "boolean" ? force : !isZenActive;
+    syncZenButtonTitle();
     if (btnExitZen) {
       btnExitZen.hidden = !isZenActive;
     }
     applyState();
     return isZenActive;
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio:language-change", () => {
+      syncZenButtonTitle();
+      resizerLeft?.setAttribute?.("aria-label", t("layout.resizer.leftAria"));
+      resizerRight?.setAttribute?.("aria-label", t("layout.resizer.rightAria"));
+    }, listenOpts);
   }
 
   btnLeft?.addEventListener("click", () => setLeftOpen(!leftOpen), listenOpts);
@@ -331,7 +344,7 @@ function bindSplitter(handle, side, callbacks = {}) {
   handle.setAttribute("aria-valuenow", String(initialW));
   handle.setAttribute(
     "aria-label",
-    isLeft ? "Divisor de ancho del explorador de archivos" : "Divisor de ancho del panel de asistente"
+    isLeft ? t("layout.resizer.leftAria") : t("layout.resizer.rightAria")
   );
 
   const passiveOpts = signal ? { passive: true, signal } : { passive: true };

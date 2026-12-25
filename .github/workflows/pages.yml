@@ -1,0 +1,65 @@
+name: Deploy Studio IDE to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    name: Package Static Site & Deploy Pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Stage static site only (exclude tests, scripts, docs and internal files)
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          for file in index.html legal.html sw.js manifest.json robots.txt sitemap.xml llms.txt .nojekyll; do
+            if [ -f "$file" ]; then
+              cp "$file" "_site/$file"
+            fi
+          done
+          for verify in google*.html; do
+            if [ -f "$verify" ]; then
+              cp "$verify" "_site/$verify"
+            fi
+          done
+          cp -r assets css js _site/
+          mkdir -p _site/docs/screenshots
+          for shot in docs/screenshots/01-studio-ide-overview.png docs/screenshots/02-live-preview-responsive.png; do
+            if [ -f "$shot" ]; then
+              cp "$shot" "_site/$shot"
+            fi
+          done
+          echo "Packaged files:"
+          find _site -maxdepth 3 | sort
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

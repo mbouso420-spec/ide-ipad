@@ -4,6 +4,7 @@ import {
   removeStoredValue as defaultRemoveStoredValue
 } from "../utils/storage.js";
 import { broadcastWorkspaceChange as defaultBroadcastWorkspaceChange } from "../storage/workspaceDb.js";
+import { t } from "../i18n/i18n.js";
 
 export const THEME_STORAGE_KEY = "studio_theme";
 
@@ -129,6 +130,18 @@ export function normalizeThemeId(id) {
  */
 export function getThemeMeta(id) {
   return THEME_BY_ID.get(normalizeThemeId(id)) || THEME_CATALOG[0];
+}
+
+/**
+ * Devuelve la etiqueta traducida de un tema visual según el idioma activo.
+ * @param {unknown} id
+ * @returns {string}
+ */
+export function getThemeLabel(id) {
+  const meta = getThemeMeta(id);
+  const key = `settings.theme.label.${meta.id}`;
+  const translated = t(key);
+  return translated !== key ? translated : meta.label;
 }
 
 /**

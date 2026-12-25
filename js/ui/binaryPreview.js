@@ -6,6 +6,7 @@ import {
 import { formatStorageBytes } from "../storage/storageQuota.js";
 import { sanitizeSvgMarkup, buildSafeImageDataUrl } from "../preview/previewUtils.js";
 import { sanitizeBase64Payload } from "../utils/encoding.js";
+import { t } from "../i18n/i18n.js";
 
 export { sanitizeSvgMarkup };
 
@@ -63,7 +64,7 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
   function handleFileSelected(file, selectedFileBlob) {
     if (!selectedFileBlob || !onUpdateFileContent) return;
     if (typeof selectedFileBlob.size === "number" && selectedFileBlob.size > MAX_IMPORT_FILE_BYTES) {
-      showInlineUploadError("La imagen supera el límite seguro de 5 MB por archivo.");
+      showInlineUploadError(t("binary.tooLarge"));
       return;
     }
     const ext = (file.path || "").split(".").pop().toLowerCase();
@@ -77,19 +78,19 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
         if (!currentActiveFile || currentActiveFile.id !== targetFileId) return;
         const text = String(reader.result || "");
         if (/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text)) {
-          showInlineUploadError("El archivo contiene marcado HTML disfrazado de SVG y fue rechazado.");
+          showInlineUploadError(t("binary.svgHtmlRejected"));
           return;
         }
         const safeSvg = sanitizeSvgMarkup(text);
         if (!safeSvg) {
-          showInlineUploadError("El archivo seleccionado no es un SVG válido.");
+          showInlineUploadError(t("binary.svgInvalid"));
           return;
         }
         void onUpdateFileContent(file, { text: safeSvg });
       };
       reader.onerror = () => {
         if (activeReader === reader) activeReader = null;
-        showInlineUploadError("No se pudo leer el archivo SVG seleccionado.");
+        showInlineUploadError(t("binary.svgReadError"));
       };
       reader.onabort = () => {
         if (activeReader === reader) activeReader = null;
@@ -106,7 +107,7 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
         const base64 = commaIdx !== -1 ? res.slice(commaIdx + 1) : res;
         const cleanB64 = sanitizeBase64Payload(base64);
         if (!cleanB64) {
-          showInlineUploadError("La imagen seleccionada no contiene datos binarios válidos.");
+          showInlineUploadError(t("binary.invalidImageData"));
           return;
         }
         try {
@@ -120,7 +121,7 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
               (/^(?:<!doctype\s+html\b|<html\b|<script\b|<svg\b)/i.test(headText) ||
                 /^<\?xml\b[\s\S]{0,256}<(?:svg|script)\b/i.test(headText))
             ) {
-              showInlineUploadError("El archivo contiene marcado HTML/SVG/script disfrazado de imagen y fue rechazado.");
+              showInlineUploadError(t("binary.disguisedMarkupRejected"));
               return;
             }
           }
@@ -131,7 +132,7 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
       };
       reader.onerror = () => {
         if (activeReader === reader) activeReader = null;
-        showInlineUploadError("No se pudo leer la imagen seleccionada.");
+        showInlineUploadError(t("binary.imageReadError"));
       };
       reader.onabort = () => {
         if (activeReader === reader) activeReader = null;
@@ -247,7 +248,7 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
       meta.appendChild(badge);
 
       const sizeSpan = document.createElement("span");
-      sizeSpan.textContent = sizeFormatted || "Imagen";
+      sizeSpan.textContent = sizeFormatted || t("binary.imageLabel");
       meta.appendChild(sizeSpan);
 
       const dimSpan = document.createElement("span");
@@ -283,14 +284,14 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
       meta.appendChild(badge);
 
       const stateSpan = document.createElement("span");
-      stateSpan.textContent = "Archivo vacío";
+      stateSpan.textContent = t("binary.emptyFile");
       meta.appendChild(stateSpan);
 
       info.appendChild(meta);
 
       const desc = document.createElement("p");
       desc.className = "editor-binary-desc";
-      desc.textContent = "Este archivo de imagen todavía no contiene datos. Podés cargar un archivo desde tu dispositivo, arrastrar una imagen aquí o pegarla con Ctrl+V.";
+      desc.textContent = t("binary.emptyImageDesc");
       info.appendChild(desc);
 
       card.appendChild(info);
@@ -326,7 +327,7 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
 
       const desc = document.createElement("p");
       desc.className = "editor-binary-desc";
-      desc.textContent = "Este archivo contiene datos binarios que no pueden editarse en el editor de código para proteger su integridad.";
+      desc.textContent = t("binary.binaryFileDesc");
       info.appendChild(desc);
 
       card.appendChild(info);
@@ -339,7 +340,7 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
       const uploadBtn = document.createElement("button");
       uploadBtn.type = "button";
       uploadBtn.className = builtImg ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
-      uploadBtn.innerHTML = `${icon("upload")} <span>${builtImg ? "Reemplazar imagen" : "Cargar imagen"}</span>`;
+      uploadBtn.innerHTML = `${icon("upload")} <span>${builtImg ? t("binary.replaceImage") : t("binary.loadImage")}</span>`;
       uploadBtn.addEventListener("click", () => {
         fileInput.click();
       });
@@ -349,7 +350,7 @@ export function createBinaryPreview({ binaryPreviewEl, onDownloadFile, onUpdateF
     const dlBtn = document.createElement("button");
     dlBtn.type = "button";
     dlBtn.className = "btn btn-secondary btn-sm";
-    dlBtn.innerHTML = `${icon("download")} <span>Descargar archivo</span>`;
+    dlBtn.innerHTML = `${icon("download")} <span>${t("binary.downloadFile")}</span>`;
     dlBtn.addEventListener("click", () => {
       void onDownloadFile?.();
     });

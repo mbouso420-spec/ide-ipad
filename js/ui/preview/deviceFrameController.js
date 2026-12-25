@@ -5,6 +5,7 @@
  */
 
 import { readStoredValue, saveStoredValue } from "../../utils/storage.js";
+import { t } from "../../i18n/i18n.js";
 
 export const DEVICE_MODEL_STORAGE_KEY = "ide.preview.deviceModel";
 export const DEVICE_ORIENTATION_STORAGE_KEY = "ide.preview.deviceOrientation";
@@ -439,7 +440,7 @@ export function createDeviceFrameController({
         rotateBtnEl.setAttribute?.("aria-pressed", String(isLandscape));
         rotateBtnEl.setAttribute?.(
           "title",
-          isLandscape ? "Cambiar a orientación vertical" : "Cambiar a orientación horizontal"
+          isLandscape ? t("preview.device.rotateToPortrait") : t("preview.device.rotateToLandscape")
         );
       }
 
@@ -549,7 +550,7 @@ export function createDeviceFrameController({
 
   function setActiveUrlLabel(label) {
     const nextLabel =
-      typeof label === "string" && label.trim() ? label.trim() : "vista-previa.local";
+      typeof label === "string" && label.trim() ? label.trim() : t("preview.device.localUrl");
     activeUrlLabel = nextLabel;
     for (const el of urlElements) {
       if (el) {
@@ -634,8 +635,41 @@ export function createDeviceFrameController({
     resizeObserver.observe(wrapperEl);
   }
 
+  const handleDeviceSwitcherKeydown = (event) => {
+    if (destroyed) return;
+    const key = event?.key;
+    if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(key)) return;
+    const btns = Array.from(deviceButtons || []).filter(Boolean);
+    if (btns.length === 0) return;
+    const currentIdx = Math.max(0, btns.indexOf(event.target?.closest?.(".preview-device-btn")));
+    let nextIdx = currentIdx;
+    if (key === "ArrowRight" || key === "ArrowDown") {
+      nextIdx = (currentIdx + 1) % btns.length;
+    } else if (key === "ArrowLeft" || key === "ArrowUp") {
+      nextIdx = (currentIdx - 1 + btns.length) % btns.length;
+    } else if (key === "Home") {
+      nextIdx = 0;
+    } else if (key === "End") {
+      nextIdx = btns.length - 1;
+    }
+    event.preventDefault();
+    const targetBtn = btns[nextIdx];
+    const cat = targetBtn?.dataset?.device || targetBtn?.getAttribute?.("data-device");
+    if (cat) {
+      setCategory(cat);
+    }
+    targetBtn?.focus?.();
+  };
+  switcherEl?.addEventListener?.("keydown", handleDeviceSwitcherKeydown, listenOpts);
+
+  const handleLanguageChange = () => {
+    if (destroyed) return;
+    applyState();
+  };
+
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("resize", scheduleScaleUpdate, listenOpts);
+    window.addEventListener("studio:language-change", handleLanguageChange, listenOpts);
   }
 
   populateModelSelect();
@@ -660,6 +694,7 @@ export function createDeviceFrameController({
     }
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
       window.removeEventListener("resize", scheduleScaleUpdate);
+      window.removeEventListener("studio:language-change", handleLanguageChange);
     }
   }
 

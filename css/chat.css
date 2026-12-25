@@ -13,7 +13,8 @@
   flex-shrink: 0;
 }
 
-.chat-model-Current {
+.chat-model-Current,
+.chat-model-current {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
@@ -946,6 +947,9 @@ button.chat-tools-toggle-btn:focus-visible {
   .chat-thread-select,
   .chat-thread-rename-input,
   .chat-thread-btn,
+  .chat-key-badge,
+  .context-chip,
+  .btn-xs,
   button.chat-action-chip,
   button.chat-thinking-btn,
   .storage-mode-btn {

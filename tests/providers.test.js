@@ -290,13 +290,17 @@ describe("Streaming SSE OpenAI-compatible", () => {
       assert.equal(calls, 1);
     });
 
-    test("Gemini: acepta prefijo moderno AQ., migra gemini-3.8-flash obsoleto y no marca inválida clave ante 403 regional/cuota", async () => {
+    test("Gemini: acepta prefijo moderno AQ., preserva gemini-3.8-flash/3.5-flash-lite activos y no marca inválida clave ante 403 regional/cuota", async () => {
       // 1. Prefijo moderno AQ. de Google AI Studio
       const aqFmt = validateCredentialFormat("gemini", "AQ.Ab8RN6Lxyz1234567890abcdef");
       assert.equal(aqFmt.valid, true);
 
-      // 2. Migración automática de modelo Gemini obsoleto guardado en localStorage
+      // 2. Modelos activos en free tier AI Studio no se degradan ni sobrescriben
       localStorage.setItem("ide.ai.model.gemini", "gemini-3.8-flash");
+      assert.equal(p.getSavedModel("gemini"), "gemini-3.8-flash");
+      localStorage.setItem("ide.ai.model.gemini", "gemini-3.5-flash-lite");
+      assert.equal(p.getSavedModel("gemini"), "gemini-3.5-flash-lite");
+      localStorage.removeItem("ide.ai.model.gemini");
       assert.equal(p.getSavedModel("gemini"), "gemini-3-flash-preview");
 
       // 3. 403 por región/cuota sin rechazo de clave no debe marcar "invalid" ni envenenar la sesión

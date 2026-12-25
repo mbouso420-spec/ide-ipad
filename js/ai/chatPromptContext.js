@@ -19,7 +19,7 @@ import {
   redactSensitiveTokens
 } from "../security/credentialGuard.js";
 import { isSensitivePreviewAssetPath } from "../preview/html/assetResolver.js";
-import { estimateTokens, truncateCodeContent } from "./markdownRenderer.js";
+import { cleanHistoryForAi, estimateTokens, truncateCodeContent } from "./markdownRenderer.js";
 import { MAX_AI_ATTACHMENTS, createMentionPopover } from "./mentionPopover.js";
 import {
   analyzeProjectRelationships,
@@ -41,6 +41,7 @@ function getSafeBacktickFence(content) {
 }
 
 const MAX_PRELOAD_RELATED_PER_CLICK = 5;
+const BASE_SYSTEM_PROMPT_OVERHEAD_CHARS = 1800;
 
 export function createChatPromptContext({
   extraTabsBar,
@@ -52,6 +53,7 @@ export function createChatPromptContext({
   onResolveFileContent,
   getActiveProviderId,
   getActiveModelId,
+  getConversation,
   hasActiveApiKey,
   isDestroyed,
   isPanelVisible,
@@ -168,7 +170,11 @@ export function createChatPromptContext({
           ? getContextSnapshot()
           : null);
 
-    let contextLen = 0;
+    const contextBudgetChars = getAiContextBudget();
+    const maxRelatedChars = Math.max(2000, Math.min(6000, Math.floor(contextBudgetChars * 0.5)));
+
+    let contextLen = BASE_SYSTEM_PROMPT_OVERHEAD_CHARS;
+    let activeFileLen = 0;
     if (snapshot?.activeFile) {
       const selLen =
         typeof snapshot.selection?.textLength === "number"
@@ -176,15 +182,18 @@ export function createChatPromptContext({
           : snapshot.selection?.text
             ? snapshot.selection.text.length
             : 0;
-      if (selLen > 0) {
-        contextLen += selLen;
-      } else if (typeof snapshot.activeFile.contentLength === "number") {
-        contextLen += snapshot.activeFile.contentLength;
+      if (typeof snapshot.activeFile.contentLength === "number") {
+        activeFileLen = Math.min(contextBudgetChars, snapshot.activeFile.contentLength);
       } else {
-        contextLen += (snapshot.activeFile.content || "").length;
+        activeFileLen = Math.min(contextBudgetChars, (snapshot.activeFile.content || "").length);
+      }
+      contextLen += activeFileLen;
+      if (selLen > 0) {
+        contextLen += Math.min(10000, selLen);
       }
     }
 
+    const attachedIdSet = new Set();
     if (typeof snapshot?.attachedChars === "number") {
       contextLen += snapshot.attachedChars;
     } else if (attachedTabIds.size > 0 || mentionedFileIds.size > 0) {
@@ -202,6 +211,7 @@ export function createChatPromptContext({
           }
         }
         for (const id of uniqueIds) {
+          attachedIdSet.add(id);
           const len = Number(snapshot.getFileContentLength(id)) || 0;
           if (len > 0) {
             contextLen += Math.min(6000, len);
@@ -215,6 +225,8 @@ export function createChatPromptContext({
               ? getContextSnapshot()
               : null;
         for (const item of collectAttachedFiles(attachSource)) {
+          if (item.file?.id) attachedIdSet.add(item.file.id);
+          if (item.file?.path) attachedIdSet.add(item.file.path);
           const len =
             typeof item.file.contentLength === "number"
               ? item.file.contentLength
@@ -224,16 +236,48 @@ export function createChatPromptContext({
       }
     }
 
-    const totalChars = promptLen + contextLen;
+    // Estimar archivos relacionados auto-inyectados (hasta maxRelatedChars)
+    if (typeof snapshot?.relatedChars === "number") {
+      contextLen += Math.min(maxRelatedChars, snapshot.relatedChars);
+    } else if (snapshot?.activeFile && typeof snapshot.activeFile.content === "string" && (snapshot.projectFiles?.length || snapshot.otherOpenFiles?.length)) {
+      const analysis = analyzeProjectRelationships(snapshot, { excludeIds: attachedIdSet });
+      if (analysis.relatedTextFiles.length > 0) {
+        const perFileMax = Math.max(800, Math.min(2500, Math.floor(contextBudgetChars * 0.25)));
+        let rem = maxRelatedChars;
+        for (const { file: rel } of analysis.relatedTextFiles) {
+          if (rem < 200) break;
+          if (isSensitivePreviewAssetPath(String(rel.path || rel.name || ""))) continue;
+          const used = Math.min(perFileMax, rem, (rel.content || "").length);
+          contextLen += used;
+          rem -= used;
+        }
+      }
+    }
+
+    // Incluir historial de la conversación activa (con el mismo recorte de cleanHistoryForAi)
+    let historyLen = 0;
+    const rawConvo = typeof getConversation === "function" ? getConversation() : null;
+    if (Array.isArray(rawConvo) && rawConvo.length > 0) {
+      const trimmedHistory = cleanHistoryForAi(rawConvo);
+      for (const msg of trimmedHistory) {
+        if (msg && typeof msg.content === "string") {
+          historyLen += msg.content.length;
+        }
+      }
+    }
+
+    const totalChars = promptLen + contextLen + historyLen;
     const usedTokens = estimateTokens(totalChars);
+    const budgetTokens = estimateTokens(contextBudgetChars);
 
     const hasKey = Boolean(hasActiveApiKey());
     const modelContext = getModelContextWindow(getActiveProviderId(), getActiveModelId());
 
+    tokenCounterEl.title = `Incluye prompt base, archivo activo (recorte ${contextBudgetChars.toLocaleString()} chars / ~${budgetTokens.toLocaleString()} tok), adjuntos, relacionados e historial. Ventana del modelo: ${modelContext.toLocaleString()} tok.`;
     if (!hasKey) {
-      tokenCounterEl.textContent = `~${usedTokens.toLocaleString()} tokens (Sin clave de API)`;
+      tokenCounterEl.textContent = `~${usedTokens.toLocaleString()} tokens · límite ctx ${budgetTokens.toLocaleString()} (Sin clave de API)`;
     } else {
-      tokenCounterEl.textContent = `~${usedTokens.toLocaleString()} / ${modelContext.toLocaleString()} tokens`;
+      tokenCounterEl.textContent = `~${usedTokens.toLocaleString()} / ${modelContext.toLocaleString()} tokens (ctx ${budgetTokens.toLocaleString()})`;
     }
   }
 

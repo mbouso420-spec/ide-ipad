@@ -18,6 +18,7 @@ import {
   getSavedProviderId,
   importKeysBundle,
   isAbortError,
+  isCustomModel,
   saveApiKey,
   saveModel,
   saveProviderId,
@@ -320,9 +321,10 @@ export function createChatSettingsPanel({
       return;
     }
     const stillValid = liveModels.some((m) => m.id === activeModelId);
-    if (!stillValid) {
+    const preserveCustom = isCustomModel(providerId, activeModelId);
+    if (!stillValid && !preserveCustom) {
       activeModelId = liveModels[0].id;
-      saveModel(providerId, activeModelId);
+      saveModel(providerId, activeModelId, { custom: false });
     }
     syncSettingsForm();
   }
@@ -497,7 +499,7 @@ export function createChatSettingsPanel({
     if (customModelInput) {
       customModelInput.value = activeModelId;
     }
-    saveModel(activeProviderId, activeModelId);
+    saveModel(activeProviderId, activeModelId, { custom: false });
     updateModelStrip();
     onSettingsChanged?.();
   }, listenOpts);
@@ -506,7 +508,7 @@ export function createChatSettingsPanel({
     const val = customModelInput.value.trim();
     if (val) {
       activeModelId = val;
-      saveModel(activeProviderId, activeModelId);
+      saveModel(activeProviderId, activeModelId, { custom: true });
       if (modelSelect) {
         const hasOpt = Array.from(modelSelect.options || []).some((o) => o.value === val);
         if (!hasOpt) {

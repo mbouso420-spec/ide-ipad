@@ -5,6 +5,7 @@ import {
   checkAuthLockout,
   clearRejectedTokenInSession,
   computeTokenFingerprint,
+  CONTROL_CHARS_RE,
   CredentialFormatError,
   formatRemainingCooldown,
   isTokenRejectedInSession,
@@ -18,13 +19,17 @@ import {
 } from "../security/credentialGuard.js";
 import {
   getAiTemperature,
+  getCustomOpenAiEndpoint,
   getThinkingBudget,
+  isCustomModel,
   liveModelsByProvider,
   liveSyncedByProvider,
-  registerProviderRuntime
+  registerProviderRuntime,
+  validateCustomOpenAiBaseUrl
 } from "./providers/credentialsStore.js";
 import {
   getProviderQuotaStatus,
+  parseRateLimitResetDurationMs,
   recordProviderLocalUsage,
   recordProviderRateLimitFromResponse
 } from "./providers/quotaTracker.js";
@@ -37,6 +42,7 @@ export {
   getAiTemperature,
   getAiThinkingSpeed,
   getApiKey,
+  getCustomOpenAiEndpoint,
   getKeyStorageMode,
   getSavedModel,
   getSavedProviderId,
@@ -44,6 +50,8 @@ export {
   getThinkingBudget,
   hasStoredCredentials,
   importKeysBundle,
+  isCustomModel,
+  isLoopbackEndpointUrl,
   notifyCredentialsUpdated,
   saveApiKey,
   saveModel,
@@ -51,8 +59,10 @@ export {
   setAiContextBudget,
   setAiTemperature,
   setAiThinkingSpeed,
+  setCustomOpenAiEndpoint,
   setKeyStorageMode,
-  syncCredentialsBackup
+  syncCredentialsBackup,
+  validateCustomOpenAiBaseUrl
 } from "./providers/credentialsStore.js";
 export {
   evaluateQuotaRecord,
@@ -77,14 +87,15 @@ function getTimerApi() {
 const MAX_SSE_BUFFER_CHARS = 2 * 1024 * 1024;
 
 export function getProviderModels(providerId) {
-  return liveModelsByProvider.get(providerId) || AI_PROVIDERS[providerId]?.models || [];
+  return liveModelsByProvider.get(providerId) || getProviderConfig(providerId)?.models || [];
 }
 
 export const PROVIDER_SHORT_NAMES = {
   gemini: "Google Gemini",
   groq: "Groq",
   openrouter: "OpenRouter",
-  mistral: "Mistral"
+  mistral: "Mistral",
+  custom: "Servidor personalizado"
 };
 
 function providerLabel(providerId) {
@@ -117,9 +128,9 @@ export const AI_PROVIDERS = {
     consoleLabel: "Google AI Studio",
     models: [
       { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Recomendado, cuota gratuita)", contextWindow: 1000000 },
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Rápido, cuota gratuita)", contextWindow: 1000000 },
       { id: "gemma-4-31b-it", label: "Gemma 4 31B IT (Abierto, 256K, cuota gratuita)", contextWindow: 256000 },
-      { id: "gemma-4-26b-a4b-it", label: "Gemma 4 26B A4B IT (Abierto MoE, rápido, 256K)", contextWindow: 256000 },
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Legado, en transición automática)", contextWindow: 1000000 }
+      { id: "gemma-4-26b-a4b-it", label: "Gemma 4 26B A4B IT (Abierto MoE, rápido, 256K)", contextWindow: 256000 }
     ]
   },
   groq: {
@@ -148,42 +159,71 @@ export const AI_PROVIDERS = {
     endpoint: "https://openrouter.ai/api/v1/chat/completions",
     supportsLiveModels: true,
     keyPlaceholder: "sk-or-v1-…",
-    helpText: "Gratis sin tarjeta en openrouter.ai/keys. El modo Auto-Router elige siempre un modelo :free activo.",
+    helpText: "Gratis sin tarjeta en openrouter.ai/keys (50 RPD <$10 créditos o 1000 RPD ≥$10). El modo Auto-Router elige siempre un modelo :free activo.",
     contextWindow: 16000,
-    freeQuota: "20 req/min · Modelos :free rotativos sin tarjeta",
+    freeQuota: "20 req/min · 50 RPD (<$10) o 1000 RPD (≥$10)",
     resetCadence: "20 req/min · cuota diaria de modelos :free a las 00:00 UTC",
     consoleUrl: "https://openrouter.ai/settings/keys",
     consoleLabel: "Panel OpenRouter",
     models: [
       { id: "openrouter/free", label: "Auto-Router Gratis (Elige un modelo :free activo)", contextWindow: 16000 },
-      { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "NVIDIA Nemotron 3 Ultra (:free)", contextWindow: 32000 },
-      { id: "nvidia/nemotron-3.5-super-vl:free", label: "NVIDIA Nemotron 3.5 Super VL (:free)", contextWindow: 32000 },
-      { id: "nvidia/nemotron-3.5-lightning:free", label: "NVIDIA Nemotron 3.5 Lightning (:free, rápido)", contextWindow: 32000 },
-      { id: "google/gemma-4-31b-it:free", label: "Google Gemma 4 31B (:free)", contextWindow: 32000 },
-      { id: "google/gemma-4-26b-a4b-it:free", label: "Google Gemma 4 26B A4B (:free)", contextWindow: 32000 },
-      { id: "z-ai/glm-5.3:free", label: "Z.ai GLM 5.3 (:free)", contextWindow: 32000 }
+      { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "NVIDIA Nemotron 3 Ultra (:free, 1M)", contextWindow: 1000000 },
+      { id: "nvidia/nemotron-3.5-super-vl:free", label: "NVIDIA Nemotron 3.5 Super VL (:free, 128K)", contextWindow: 131072 },
+      { id: "nvidia/nemotron-3.5-lightning:free", label: "NVIDIA Nemotron 3.5 Lightning (:free, 1M, rápido)", contextWindow: 1000000 },
+      { id: "google/gemma-4-31b-it:free", label: "Google Gemma 4 31B (:free, 256K)", contextWindow: 256000 },
+      { id: "google/gemma-4-26b-a4b-it:free", label: "Google Gemma 4 26B A4B (:free, 256K)", contextWindow: 256000 },
+      { id: "z-ai/glm-5.3:free", label: "Z.ai GLM 5.3 (:free, 1M)", contextWindow: 1048576 }
     ]
   },
   mistral: {
     id: "mistral",
-    name: "Mistral / Codestral (Plan Gratis)",
+    name: "Mistral / Codestral (API Key)",
     protocol: "openai",
     endpoint: "https://api.mistral.ai/v1/chat/completions",
     supportsLiveModels: true,
     keyPlaceholder: "Clave de console.mistral.ai…",
-    helpText: "Gratis activando el plan Experiment (sin tarjeta) en console.mistral.ai.",
-    contextWindow: 32000,
-    freeQuota: "1 req/seg · Plan Experiment gratis",
-    resetCadence: "1 req/seg · cuota mensual del plan Experiment",
+    helpText: "Requiere una API Key con acceso API habilitado o créditos en console.mistral.ai (el nivel Free sin créditos puede devolver HTTP 402 en llamadas externas).",
+    contextWindow: 256000,
+    freeQuota: "Según tu plan o créditos activos en console.mistral.ai",
+    resetCadence: "Límites por minuto y mensuales según tu plan de API Mistral",
     consoleUrl: "https://console.mistral.ai/usage",
     consoleLabel: "Consola Mistral",
     models: [
-      { id: "codestral-latest", label: "Codestral (Especialista en código)", contextWindow: 32000 },
-      { id: "devstral-small-latest", label: "Devstral Small (Agente de programación)", contextWindow: 32000 },
-      { id: "mistral-small-latest", label: "Mistral Small 4 (Rápido, razonamiento y código)", contextWindow: 32000 }
+      { id: "codestral-latest", label: "Codestral (Especialista en código, 256K)", contextWindow: 256000 },
+      { id: "devstral-small-latest", label: "Devstral Small (Agente de programación, 256K)", contextWindow: 256000 },
+      { id: "mistral-small-latest", label: "Mistral Small 4 (Rápido, razonamiento y código, 256K)", contextWindow: 256000 }
     ]
   }
 };
+
+/**
+ * Proveedor opcional BYO OpenAI-compatible (Ollama, LM Studio, vLLM o endpoint HTTPS propio).
+ * Se exporta por separado de `AI_PROVIDERS` para mantener compatibilidad con los 4 proveedores cloud integrados.
+ */
+export const CUSTOM_PROVIDER_CONFIG = {
+  id: "custom",
+  name: "Personalizado (OpenAI-compatible)",
+  protocol: "openai",
+  endpoint: "",
+  supportsLiveModels: true,
+  optionalKey: true,
+  keyPlaceholder: "Opcional para localhost, o sk-…",
+  helpText: "Conectá un servidor OpenAI-compatible (Ollama, LM Studio, vLLM o endpoint HTTPS propio). Solo se permite HTTP en localhost/127.0.0.1.",
+  contextWindow: 32768,
+  freeQuota: "Según tu servidor local o proveedor externo",
+  resetCadence: "Sin límite local (depende de tu endpoint)",
+  consoleUrl: "",
+  consoleLabel: "",
+  models: [
+    { id: "local-model", label: "Modelo por defecto (o escribí el ID abajo)", contextWindow: 32768 }
+  ]
+};
+
+function getProviderConfig(providerId) {
+  if (Object.hasOwn(AI_PROVIDERS, providerId)) return AI_PROVIDERS[providerId];
+  if (providerId === "custom") return CUSTOM_PROVIDER_CONFIG;
+  return null;
+}
 
 /**
  * Devuelve la capacidad máxima de tokens de contexto del modelo activo o del proveedor.
@@ -192,7 +232,7 @@ export const AI_PROVIDERS = {
  * @returns {number}
  */
 export function getModelContextWindow(providerId, modelId) {
-  const provider = Object.hasOwn(AI_PROVIDERS, providerId) ? AI_PROVIDERS[providerId] : null;
+  const provider = getProviderConfig(providerId);
   if (!provider) return 16000;
   if (modelId) {
     const models = getProviderModels(providerId);
@@ -204,6 +244,10 @@ export function getModelContextWindow(providerId, modelId) {
   return provider.contextWindow || 16000;
 }
 
+function isSafeCustomModelId(modelId) {
+  return typeof modelId === "string" && /^[A-Za-z0-9._:/-]{1,128}$/.test(modelId.trim());
+}
+
 function isFreeActiveGoogleModelId(id) {
   const lower = String(id || "").toLowerCase();
   if (!lower.startsWith("gemini-") && !lower.startsWith("gemma-")) {
@@ -213,10 +257,6 @@ function isFreeActiveGoogleModelId(id) {
     "1.0",
     "1.5",
     "2.0",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
     "argon",
     "carbon",
     "-pro",
@@ -259,6 +299,8 @@ registerProviderRuntime({
   catalog: AI_PROVIDERS,
   getProviderModels,
   isValidSavedModel: (providerId, modelId) => {
+    if (providerId === "custom") return isSafeCustomModelId(modelId);
+    if (isCustomModel(providerId, modelId) && isSafeCustomModelId(modelId)) return true;
     if (providerId === "gemini") return isFreeActiveGoogleModelId(modelId);
     if (providerId === "groq") return isActiveGroqChatModelId(modelId);
     return true;
@@ -297,8 +339,41 @@ const KEY_CHECK_ENDPOINTS = {
  */
 export async function validateApiKey(providerId, apiKey, signal, { forceRevalidate = false } = {}) {
   const scope = aiScope(providerId);
-  const check = Object.hasOwn(KEY_CHECK_ENDPOINTS, providerId) ? KEY_CHECK_ENDPOINTS[providerId] : null;
   const label = providerLabel(providerId);
+
+  if (providerId === "custom") {
+    const customCheck = validateCustomOpenAiBaseUrl(getCustomOpenAiEndpoint());
+    if (!customCheck.valid) {
+      return { status: "invalid", message: customCheck.reason };
+    }
+    const cleanKey = typeof apiKey === "string" ? apiKey.trim() : "";
+    if (CONTROL_CHARS_RE.test(cleanKey)) {
+      return { status: "invalid", formatInvalid: true, message: "La clave contiene caracteres de control inválidos." };
+    }
+    if (!cleanKey && !customCheck.isLoopback) {
+      return { status: "invalid", formatInvalid: true, message: "Para endpoints remotos HTTPS ingresá tu API Key." };
+    }
+    const headers = cleanKey ? { Authorization: `Bearer ${cleanKey}` } : {};
+    const connect = createFetchConnectSignal(signal, 15000);
+    try {
+      const res = await fetch(`${customCheck.normalized}/models`, { headers, signal: connect.signal });
+      res.body?.cancel?.().catch(() => {});
+      if (res.ok || res.status === 429) {
+        return { status: "valid", rateLimited: res.status === 429, message: `Servidor personalizado conectado (${customCheck.normalized}).` };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { status: "invalid", httpStatus: res.status, message: `El servidor personalizado rechazó la clave (${res.status}).` };
+      }
+      return { status: "unknown", message: `El servidor respondió HTTP ${res.status} al consultar /models.` };
+    } catch (error) {
+      if (signal?.aborted || (isAbortError(error) && !connect.signal.aborted)) throw error;
+      return { status: "offline", message: "No se pudo conectar con el servidor personalizado (verificá URL y CORS)." };
+    } finally {
+      connect.cleanup();
+    }
+  }
+
+  const check = Object.hasOwn(KEY_CHECK_ENDPOINTS, providerId) ? KEY_CHECK_ENDPOINTS[providerId] : null;
 
   const lockState = checkAuthLockout(scope);
   if (lockState.locked) {
@@ -495,7 +570,7 @@ export async function fetchLiveFreeModels(providerId, apiKey, signal, options = 
       throw sanitizePropagatedError(error, providerId, apiKey);
     }
   };
-  if (providerId !== "openrouter" && trackAuthFailure) {
+  if (providerId !== "openrouter" && providerId !== "custom" && trackAuthFailure) {
     return withAuthLockoutGuard(scope, run, { token: typeof apiKey === "string" ? apiKey : "", signal });
   }
   return run();
@@ -528,6 +603,45 @@ async function fetchLiveFreeModelsRaw(
   { trackAuthFailure = true, forceRevalidate = false } = {}
 ) {
   const scope = aiScope(providerId);
+  if (providerId === "custom") {
+    const customCheck = validateCustomOpenAiBaseUrl(getCustomOpenAiEndpoint());
+    if (!customCheck.valid) {
+      throw new Error(customCheck.reason);
+    }
+    const cleanKey = typeof apiKey === "string" ? apiKey.trim() : "";
+    if (CONTROL_CHARS_RE.test(cleanKey)) {
+      throw new CredentialFormatError("La clave contiene caracteres de control inválidos.", "ERR_CONTROL_CHARS");
+    }
+    const headers = cleanKey ? { Authorization: `Bearer ${cleanKey}` } : {};
+    const data = await fetchModelsJson(
+      `${customCheck.normalized}/models`,
+      { headers },
+      signal,
+      async (res) => {
+        res.body?.cancel?.().catch(() => {});
+        const err = new Error(`Error al consultar el servidor personalizado (${res.status}).`);
+        err.httpStatus = res.status;
+        throw err;
+      }
+    );
+    const list = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
+    const parsed = list
+      .map((m) => {
+        const id = String(m?.id || m?.name || "").trim();
+        if (!id) return null;
+        const ctx = Number(m?.context_length || m?.context_window || m?.max_context_length || m?.inputTokenLimit);
+        const item = { id, label: m?.displayName || m?.name || id };
+        if (Number.isFinite(ctx) && ctx > 0) item.contextWindow = Math.floor(ctx);
+        return item;
+      })
+      .filter(Boolean);
+    liveSyncedByProvider.set("custom", customCheck.normalized);
+    if (parsed.length > 0) {
+      liveModelsByProvider.set("custom", parsed);
+    }
+    return parsed;
+  }
+
   if (providerId !== "openrouter") {
     assertNotLockedOut(scope);
     const fmt = validateCredentialFormat(providerId, apiKey);
@@ -589,10 +703,13 @@ async function fetchLiveFreeModelsRaw(
       .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
       .map((m) => {
         const id = String(m.name || "").replace(/^models\//, "");
-        return {
+        const ctx = Number(m.inputTokenLimit);
+        const item = {
           id,
           label: m.displayName ? `${m.displayName} (${id})` : id
         };
+        if (Number.isFinite(ctx) && ctx > 0) item.contextWindow = Math.floor(ctx);
+        return item;
       })
       .filter((m) => isFreeActiveGoogleModelId(m.id));
 
@@ -628,10 +745,15 @@ async function fetchLiveFreeModelsRaw(
     const list = Array.isArray(data.data) ? data.data : [];
     const filtered = list
       .filter((m) => m?.active !== false && isActiveGroqChatModelId(m.id))
-      .map((m) => ({
-        id: m.id,
-        label: formatGroqLabel(m.id)
-      }));
+      .map((m) => {
+        const ctx = Number(m.context_window || m.context_length);
+        const item = {
+          id: m.id,
+          label: formatGroqLabel(m.id)
+        };
+        if (Number.isFinite(ctx) && ctx > 0) item.contextWindow = Math.floor(ctx);
+        return item;
+      });
 
     filtered.sort((a, b) => scoreGroqModel(a.id) - scoreGroqModel(b.id));
 
@@ -660,13 +782,18 @@ async function fetchLiveFreeModelsRaw(
     const list = Array.isArray(data.data) ? data.data : [];
     const freeItems = list
       .filter((m) => String(m.id || "").endsWith(":free"))
-      .map((m) => ({
-        id: m.id,
-        label: m.name ? `${m.name}` : m.id
-      }));
+      .map((m) => {
+        const ctx = Number(m.context_length || m.top_provider?.context_length);
+        const item = {
+          id: m.id,
+          label: m.name ? `${m.name}` : m.id
+        };
+        if (Number.isFinite(ctx) && ctx > 0) item.contextWindow = Math.floor(ctx);
+        return item;
+      });
 
     const combined = [
-      { id: "openrouter/free", label: "Auto-Router Gratis (Elige un modelo :free activo)" },
+      { id: "openrouter/free", label: "Auto-Router Gratis (Elige un modelo :free activo)", contextWindow: 16000 },
       ...freeItems.filter((m) => m.id !== "openrouter/free")
     ];
 
@@ -701,7 +828,12 @@ async function fetchLiveFreeModelsRaw(
         const id = String(m.id || "").toLowerCase();
         return !id.includes("embed") && !id.includes("moderation") && !id.includes("ocr") && !id.includes("voxtral");
       })
-      .map((m) => ({ id: m.id, label: m.id }));
+      .map((m) => {
+        const ctx = Number(m.max_context_length || m.context_length);
+        const item = { id: m.id, label: m.id };
+        if (Number.isFinite(ctx) && ctx > 0) item.contextWindow = Math.floor(ctx);
+        return item;
+      });
 
     liveSyncedByProvider.set("mistral", computeTokenFingerprint(scope, apiKey));
     if (filtered.length > 0) {
@@ -745,13 +877,13 @@ function scoreGroqModel(id) {
 }
 
 function scoreGoogleModel(id) {
+  if (id === "gemini-3-flash-preview") return 0;
   if (id.startsWith("gemini-3") && id.includes("flash-lite")) return 1;
   if (id.startsWith("gemini-3")) return 2;
   if (id.includes("flash-lite")) return 3;
-  if (id.startsWith("gemini-2.5-flash")) return 4;
-  if (id.startsWith("gemini-")) return 5;
-  if (id.startsWith("gemma-") && id.includes("-it")) return 6;
-  return 7;
+  if (id.startsWith("gemini-")) return 4;
+  if (id.startsWith("gemma-") && id.includes("-it")) return 5;
+  return 6;
 }
 
 export async function streamAiCompletion({
@@ -761,12 +893,39 @@ export async function streamAiCompletion({
   systemPrompt,
   history,
   onChunk,
+  onReasoning,
   onFallbackNotice,
   onModelsSynced,
   signal
 }) {
-  const provider = (Object.hasOwn(AI_PROVIDERS, providerId) ? AI_PROVIDERS[providerId] : null) ?? AI_PROVIDERS.gemini;
+  const provider = getProviderConfig(providerId) ?? AI_PROVIDERS.gemini;
   const scope = aiScope(provider.id);
+
+  if (provider.id === "custom") {
+    const customCheck = validateCustomOpenAiBaseUrl(getCustomOpenAiEndpoint());
+    if (!customCheck.valid) {
+      throw new Error(customCheck.reason);
+    }
+    const cleanKey = typeof apiKey === "string" ? apiKey.trim() : "";
+    if (CONTROL_CHARS_RE.test(cleanKey)) {
+      throw new CredentialFormatError("La clave contiene caracteres de control inválidos.", "ERR_CONTROL_CHARS");
+    }
+    if (!cleanKey && !customCheck.isLoopback) {
+      throw new CredentialFormatError("Para servidores remotos HTTPS ingresá una API Key.", "ERR_EMPTY");
+    }
+    return streamOpenAiWithFallback({
+      provider: { ...provider, endpoint: `${customCheck.normalized}/chat/completions`, syncTokenOverride: customCheck.normalized },
+      model,
+      apiKey: cleanKey,
+      systemPrompt,
+      history,
+      onChunk,
+      onReasoning,
+      onFallbackNotice,
+      onModelsSynced,
+      signal
+    });
+  }
 
   // 1. Verificar bloqueo progresivo por fuerza bruta antes de cualquier llamada de red
   assertNotLockedOut(scope);
@@ -798,6 +957,7 @@ export async function streamAiCompletion({
           systemPrompt,
           history,
           onChunk,
+          onReasoning,
           onFallbackNotice,
           onModelsSynced,
           signal
@@ -811,6 +971,7 @@ export async function streamAiCompletion({
         systemPrompt,
         history,
         onChunk,
+        onReasoning,
         onFallbackNotice,
         onModelsSynced,
         signal
@@ -842,12 +1003,37 @@ function estimatePromptChars(systemPrompt, history) {
   );
 }
 
+function extractRetryAfterMs(res, errorBody = null, errorMessage = "") {
+  const retryHeader = res?.headers?.get?.("retry-after");
+  if (retryHeader) {
+    const ms = parseRateLimitResetDurationMs(retryHeader);
+    if (ms > 0) return ms;
+  }
+  const details = errorBody?.error?.details;
+  if (Array.isArray(details)) {
+    for (const item of details) {
+      if (item && typeof item === "object" && item.retryDelay != null) {
+        const ms = parseRateLimitResetDurationMs(item.retryDelay);
+        if (ms > 0) return ms;
+      }
+    }
+  }
+  const msgMatch = String(errorMessage || "").match(/retry in\s+([0-9]+(?:\.[0-9]+)?(?:ms|s|m|h))/i);
+  if (msgMatch) {
+    return parseRateLimitResetDurationMs(msgMatch[1]);
+  }
+  return 0;
+}
+
+const MAX_TRANSIENT_RETRY_WAIT_MS = 10_000;
+
 async function streamGeminiWithFallback({
   model,
   apiKey,
   systemPrompt,
   history,
   onChunk,
+  onReasoning,
   onFallbackNotice,
   onModelsSynced,
   signal
@@ -858,9 +1044,11 @@ async function streamGeminiWithFallback({
   await ensureLiveModelsSynced("gemini", keyFp, apiKey, signal, onModelsSynced);
 
   const activeIds = getProviderModels("gemini").map((m) => m.id);
+  const keepCustomModel = isCustomModel("gemini", cleanRequested) && isSafeCustomModelId(cleanRequested);
   if (
-    !isFreeActiveGoogleModelId(cleanRequested) ||
-    (liveSyncedByProvider.get("gemini") === keyFp && activeIds.length > 0 && !activeIds.includes(cleanRequested))
+    !keepCustomModel &&
+    (!isFreeActiveGoogleModelId(cleanRequested) ||
+      (liveSyncedByProvider.get("gemini") === keyFp && activeIds.length > 0 && !activeIds.includes(cleanRequested)))
   ) {
     cleanRequested = activeIds[0] || AI_PROVIDERS.gemini.models[0].id;
   }
@@ -871,6 +1059,7 @@ async function streamGeminiWithFallback({
 
   let lastError = null;
   let emittedAnyChunk = false;
+  let pendingRetryWaitMs = 0;
   const trackedOnChunk = (text) => {
     emittedAnyChunk = true;
     onChunk(text);
@@ -882,6 +1071,7 @@ async function streamGeminiWithFallback({
     }
     const candidateModel = candidates[i];
     const maxAttempts = i === 0 ? 3 : 2;
+    pendingRetryWaitMs = 0;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       if (signal?.aborted) {
@@ -893,9 +1083,14 @@ async function streamGeminiWithFallback({
             `Usando modelo alternativo activo (${candidateModel}) para responder sin espera.`
           );
         } else if (attempt > 1) {
-          const waitMs = attempt === 2 ? 1300 : 2600;
+          const fallbackDelay = attempt === 2 ? 1300 : 2600;
+          const waitMs =
+            pendingRetryWaitMs > 0
+              ? Math.min(pendingRetryWaitMs, MAX_TRANSIENT_RETRY_WAIT_MS)
+              : fallbackDelay;
+          const waitSecLabel = Math.max(1, Math.round(waitMs / 1000));
           onFallbackNotice?.(
-            `Alta demanda momentánea en ${candidateModel}; reintentando automáticamente (${attempt}/${maxAttempts})…`
+            `Alta demanda momentánea en ${candidateModel}; reintentando en ${waitSecLabel}s (${attempt}/${maxAttempts})…`
           );
           await waitAbortable(waitMs, signal);
         }
@@ -906,6 +1101,7 @@ async function streamGeminiWithFallback({
           systemPrompt,
           history,
           onChunk: trackedOnChunk,
+          onReasoning,
           signal
         });
         return;
@@ -914,6 +1110,9 @@ async function streamGeminiWithFallback({
           throw isAbortError(rawError) ? rawError : createAbortError();
         }
         const error = sanitizePropagatedError(rawError, "gemini", apiKey);
+        if (rawError?.retryAfterMs > 0) {
+          error.retryAfterMs = rawError.retryAfterMs;
+        }
         if (emittedAnyChunk || error?.isNetworkFailure) {
           // Ya se mostró parte de la respuesta (reintentar duplicaría texto) o no hay red (reintentar no sirve).
           throw error;
@@ -938,6 +1137,11 @@ async function streamGeminiWithFallback({
         if (!isOverloaded) {
           throw error;
         }
+        // Si el servidor pide esperar más de 10s en este modelo, saltar rápido al siguiente candidato.
+        if (error.retryAfterMs > MAX_TRANSIENT_RETRY_WAIT_MS) {
+          break;
+        }
+        pendingRetryWaitMs = error.retryAfterMs || 0;
       }
     }
   }
@@ -954,18 +1158,24 @@ async function streamOpenAiWithFallback({
   systemPrompt,
   history,
   onChunk,
+  onReasoning,
   onFallbackNotice,
   onModelsSynced,
   signal
 }) {
-  const syncToken = provider.id === "openrouter" ? "public" : computeTokenFingerprint(aiScope(provider.id), apiKey);
+  const syncToken =
+    provider.syncTokenOverride ||
+    (provider.id === "openrouter" ? "public" : computeTokenFingerprint(aiScope(provider.id), apiKey));
   if (provider.supportsLiveModels) {
     await ensureLiveModelsSynced(provider.id, syncToken, apiKey, signal, onModelsSynced);
   }
 
   const activeIds = getProviderModels(provider.id).map((m) => m.id);
-  let startModel = model;
+  let startModel = String(model || "").trim();
+  const keepCustomModel =
+    provider.id === "custom" || (isCustomModel(provider.id, startModel) && isSafeCustomModelId(startModel));
   if (
+    !keepCustomModel &&
     liveSyncedByProvider.get(provider.id) === syncToken &&
     activeIds.length > 0 &&
     !activeIds.includes(startModel)
@@ -974,9 +1184,11 @@ async function streamOpenAiWithFallback({
   }
 
   const fallbackPool =
-    provider.id === "openrouter"
-      ? [startModel, "openrouter/free", ...activeIds.slice(0, 3)]
-      : [startModel, ...activeIds.slice(0, 3)];
+    provider.id === "custom"
+      ? [startModel]
+      : provider.id === "openrouter"
+        ? [startModel, "openrouter/free", ...activeIds.slice(0, 3)]
+        : [startModel, ...activeIds.slice(0, 3)];
 
   const candidates = fallbackPool.filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
   let lastError = null;
@@ -991,46 +1203,80 @@ async function streamOpenAiWithFallback({
       throw createAbortError();
     }
     const candidateModel = candidates[i];
-    try {
-      if (i > 0) {
-        onFallbackNotice?.(`Cambiando automáticamente a ${candidateModel}…`);
-      }
-      await runSingleOpenAiStream({
-        providerId: provider.id,
-        endpoint: provider.endpoint,
-        model: candidateModel,
-        apiKey,
-        systemPrompt,
-        history,
-        onChunk: trackedOnChunk,
-        signal
-      });
-      return;
-    } catch (rawError) {
-      if (isAbortError(rawError) || (signal?.aborted && !rawError?.httpStatus)) {
-        throw isAbortError(rawError) ? rawError : createAbortError();
-      }
-      const error = sanitizePropagatedError(rawError, provider.id, apiKey);
-      if (emittedAnyChunk || error?.isNetworkFailure) {
-        // Ya se mostró parte de la respuesta (reintentar duplicaría texto) o no hay red (reintentar no sirve).
-        throw error;
-      }
-      lastError = error;
-      const status = error?.httpStatus || 0;
-      const msg = String(error?.message || "").toLowerCase();
-      const canFallback =
-        status === 404 ||
-        status === 429 ||
-        status === 500 ||
-        status === 502 ||
-        status === 503 ||
-        msg.includes("model_not_found") ||
-        msg.includes("decommissioned") ||
-        msg.includes("not found") ||
-        msg.includes("rate limit");
+    const maxAttempts = i === 0 ? 2 : 1;
+    let pendingRetryWaitMs = 0;
 
-      if (!canFallback) {
-        throw error;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (signal?.aborted) {
+        throw createAbortError();
+      }
+      try {
+        if (i > 0 && attempt === 1) {
+          onFallbackNotice?.(`Cambiando automáticamente a ${candidateModel}…`);
+        } else if (attempt > 1) {
+          const waitMs =
+            pendingRetryWaitMs > 0
+              ? Math.min(pendingRetryWaitMs, MAX_TRANSIENT_RETRY_WAIT_MS)
+              : 1200;
+          const waitSecLabel = Math.max(1, Math.round(waitMs / 1000));
+          onFallbackNotice?.(
+            `Alta demanda en ${candidateModel}; reintentando en ${waitSecLabel}s (${attempt}/${maxAttempts})…`
+          );
+          await waitAbortable(waitMs, signal);
+        }
+        await runSingleOpenAiStream({
+          providerId: provider.id,
+          endpoint: provider.endpoint,
+          model: candidateModel,
+          apiKey,
+          systemPrompt,
+          history,
+          onChunk: trackedOnChunk,
+          onReasoning,
+          onFallbackNotice,
+          signal
+        });
+        return;
+      } catch (rawError) {
+        if (isAbortError(rawError) || (signal?.aborted && !rawError?.httpStatus)) {
+          throw isAbortError(rawError) ? rawError : createAbortError();
+        }
+        const error = sanitizePropagatedError(rawError, provider.id, apiKey);
+        if (rawError?.retryAfterMs > 0) {
+          error.retryAfterMs = rawError.retryAfterMs;
+        }
+        if (emittedAnyChunk || error?.isNetworkFailure) {
+          // Ya se mostró parte de la respuesta (reintentar duplicaría texto) o no hay red (reintentar no sirve).
+          throw error;
+        }
+        lastError = error;
+        const status = error?.httpStatus || 0;
+        const msg = String(error?.message || "").toLowerCase();
+        const isNotFound =
+          status === 404 || msg.includes("model_not_found") || msg.includes("decommissioned") || msg.includes("not found");
+        const isTransient =
+          status === 429 ||
+          status === 500 ||
+          status === 502 ||
+          status === 503 ||
+          msg.includes("rate limit");
+
+        if (isNotFound) {
+          break;
+        }
+        if (!isTransient) {
+          throw error;
+        }
+        // Ante 429 sin Retry-After corto, caer de inmediato al siguiente modelo si hay alternativa disponible.
+        const hasNextCandidate = i + 1 < candidates.length;
+        if (
+          error.retryAfterMs > MAX_TRANSIENT_RETRY_WAIT_MS ||
+          (status === 429 && hasNextCandidate && !(error.retryAfterMs > 0 && error.retryAfterMs <= 5000)) ||
+          (status === 500 && hasNextCandidate)
+        ) {
+          break;
+        }
+        pendingRetryWaitMs = error.retryAfterMs || 0;
       }
     }
   }
@@ -1133,7 +1379,7 @@ async function cancelReaderBounded(reader, timeoutMs = 1000) {
   }
 }
 
-async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history, onChunk, signal }) {
+async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history, onChunk, onReasoning, signal }) {
   const isGemma = cleanModel.toLowerCase().startsWith("gemma-");
   const supportsThinking = /^gemini-(2\.5|3)/i.test(cleanModel) && !isGemma;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:streamGenerateContent?alt=sse`;
@@ -1197,6 +1443,8 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
       }
       const err = new Error(errMsg);
       err.httpStatus = res.status;
+      const retryMs = extractRetryAfterMs(res, errBody, errMsg);
+      if (retryMs > 0) err.retryAfterMs = retryMs;
       if (isNonKey403) err.nonKeyForbidden = true;
       throw err;
     }
@@ -1229,6 +1477,9 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
           if (Array.isArray(parts)) {
             for (const part of parts) {
               if (part?.thought) {
+                if (typeof part.text === "string" && part.text.length > 0) {
+                  onReasoning?.(part.text);
+                }
                 continue;
               }
               if (typeof part.text === "string" && part.text.length > 0) {
@@ -1261,11 +1512,13 @@ async function runSingleGeminiStream({ cleanModel, apiKey, systemPrompt, history
   }
 }
 
-async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, systemPrompt, history, onChunk, signal }) {
+async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, systemPrompt, history, onChunk, onReasoning, onFallbackNotice, signal }) {
   const headers = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${apiKey}`
+    "Content-Type": "application/json"
   };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
 
   if (providerId === "openrouter") {
     const origin =
@@ -1306,7 +1559,7 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
     if (!res.ok) {
       const { message: errMsg, data: errBody } = await extractApiErrorDetails(
         res,
-        `${AI_PROVIDERS[providerId]?.name || providerId} (${model})`,
+        `${getProviderConfig(providerId)?.name || providerId} (${model})`,
         apiKey
       );
       if (res.status === 429) {
@@ -1316,20 +1569,27 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
         });
       }
       if (res.status === 401 || res.status === 403) {
-        const scope = aiScope(providerId);
-        markTokenRejectedInSession(scope, apiKey);
-        recordAuthFailure(scope);
+        if (providerId !== "custom") {
+          const scope = aiScope(providerId);
+          markTokenRejectedInSession(scope, apiKey);
+          recordAuthFailure(scope);
+        }
       }
       const err = new Error(errMsg);
       err.httpStatus = res.status;
+      const retryMs = extractRetryAfterMs(res, errBody, errMsg);
+      if (retryMs > 0) err.retryAfterMs = retryMs;
       throw err;
     }
 
-    recordProviderRateLimitFromResponse(providerId, res);
-    recordAuthSuccess(aiScope(providerId));
+    if (providerId !== "custom") {
+      recordProviderRateLimitFromResponse(providerId, res);
+      recordAuthSuccess(aiScope(providerId));
+    }
 
     let lastUsage = null;
     let outputChars = 0;
+    let notifiedReasoning = false;
     const promptChars = estimatePromptChars(systemPrompt, history);
 
     try {
@@ -1339,7 +1599,7 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
           const payload = JSON.parse(jsonStr);
           if (payload?.error?.message) {
             const streamErr = new Error(
-              redactSensitiveTokens(`${AI_PROVIDERS[providerId]?.name || providerId} (${model}): ${payload.error.message}`, [apiKey])
+              redactSensitiveTokens(`${getProviderConfig(providerId)?.name || providerId} (${model}): ${payload.error.message}`, [apiKey])
             );
             streamErr.httpStatus = Number(payload.error.code || payload.error.status) || 500;
             throw streamErr;
@@ -1352,7 +1612,22 @@ async function runSingleOpenAiStream({ providerId, endpoint, model, apiKey, syst
               totalTokens: usageObj.total_tokens || 0
             };
           }
-          const delta = payload?.choices?.[0]?.delta?.content;
+          const deltaObj = payload?.choices?.[0]?.delta;
+          const reasoningDelta =
+            typeof deltaObj?.reasoning_content === "string"
+              ? deltaObj.reasoning_content
+              : typeof deltaObj?.reasoning === "string"
+                ? deltaObj.reasoning
+                : "";
+          if (reasoningDelta.length > 0) {
+            if (typeof onReasoning === "function") {
+              onReasoning(reasoningDelta);
+            } else if (!notifiedReasoning && outputChars === 0) {
+              notifiedReasoning = true;
+              onFallbackNotice?.("Razonando…");
+            }
+          }
+          const delta = deltaObj?.content;
           if (typeof delta === "string" && delta.length > 0) {
             outputChars += delta.length;
             onChunk(delta);

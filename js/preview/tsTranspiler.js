@@ -44,7 +44,7 @@ export function transpileTypeScriptAndJsx(source, options = {}) {
       : /\.(tsx|jsx)$/i.test(fileName);
 
   const result = transpileCore(source, enableJsx, fileName);
-  const finalCode = result.usedJsx ? `${JSX_RUNTIME_HELPER}${result.code}` : result.code;
+  const finalCode = result.usedJsx ? `${result.code}\n${JSX_RUNTIME_HELPER}` : result.code;
   return {
     code: finalCode,
     usedJsx: result.usedJsx

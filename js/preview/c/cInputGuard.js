@@ -21,7 +21,7 @@ export function hasMainFunction(code) {
   const stripped = code
     .replace(/\/\*[\s\S]*?\*\//g, " ")
     .replace(/\/\/[^\r\n]*/g, " ");
-  return /\b(?:int|void|auto|signed|fn|func|public\s+static\s+void|static\s+void)?\s*[mM]ain\s*(?:\([^)]*\)|!\s*\(|\(\s*\))\s*(?:->\s*[a-zA-Z0-9_:<>]+\s*)?\{/m.test(stripped);
+  return /\b(?:(?:public|private|internal|static|async)\s+)*(?:int|void|auto|signed|Task(?:<int>)?|fn|func)\s+[mM]ain\s*(?:\([^)]*\)|!\s*\(|\(\s*\))\s*(?:noexcept(?:\([^)]*\))?\s*)?(?:throws\s+[A-Za-z0-9_.,\s<>]+)?(?:->\s*[A-Za-z0-9_:<>(),\s[\]&'"]+\s*)?\{/m.test(stripped);
 }
 
 /**
@@ -305,6 +305,48 @@ function rewriteCInteractiveInputTokens(src, isC) {
       continue;
     }
 
+    // Raw string literals en C++: R"delim(...)delim"
+    if (!isC && ch === "R" && src[i + 1] === '"') {
+      const openParen = src.indexOf("(", i + 2);
+      if (openParen !== -1) {
+        const delim = src.slice(i + 2, openParen);
+        if (delim.length <= 16 && !/[\s()\\]/.test(delim)) {
+          const closeSeq = `)${delim}"`;
+          const closeIdx = src.indexOf(closeSeq, openParen + 1);
+          const end = closeIdx === -1 ? len : closeIdx + closeSeq.length;
+          out.push(src.slice(i, end));
+          prevSig = lastSig;
+          lastSig = '"';
+          i = end;
+          lineStart = false;
+          continue;
+        }
+      }
+    }
+
+    // Literales numéricos (soporta separadores de dígitos C++14: 1'000'000)
+    if (/[0-9]/.test(ch)) {
+      const start = i;
+      i += 1;
+      while (i < len) {
+        const nc = src[i];
+        if (/[A-Za-z0-9_.]/.test(nc)) {
+          i += 1;
+          continue;
+        }
+        if (nc === "'" && i + 1 < len && /[0-9A-Za-z_]/.test(src[i + 1])) {
+          i += 2;
+          continue;
+        }
+        break;
+      }
+      out.push(src.slice(start, i));
+      prevSig = lastSig;
+      lastSig = "0";
+      lineStart = false;
+      continue;
+    }
+
     // Literales de cadena y carácter
     if (ch === '"' || ch === "'") {
       const start = i;
@@ -578,6 +620,10 @@ export function injectInteractiveInputGuard(code, filePath = "main.c", isC = tru
 
   if (usedFns.has("getline") && isC) {
     lines.push(
+      "#ifndef _POSIX_C_SOURCE",
+      "#define _POSIX_C_SOURCE 200809L",
+      "#endif",
+      "#include <sys/types.h>",
       "static inline ssize_t __attribute__((unused)) __studio_getline(char **lineptr, size_t *n, FILE *stream) {",
       "  ssize_t r = getline(lineptr, n, stream);",
       "  if (r == -1 && stream == stdin && feof(stdin)) __studio_wait_for_input();",
@@ -661,9 +707,16 @@ export function parseGccErrors(output) {
     const diagCode = match[5] ? `${match[5]}: ` : "";
     const rawMessage = `${diagCode}${match[6].trim()}`
       .replace(/__studio_scanf\b/g, "scanf")
+      .replace(/__studio_fscanf\b/g, "fscanf")
       .replace(/__studio_getchar\b/g, "getchar")
-      .replace(/__studio_fgets\b/g, "fgets");
-    if (rawMessage.includes("__studio_")) continue;
+      .replace(/__studio_getc\b/g, "getc")
+      .replace(/__studio_fgetc\b/g, "fgetc")
+      .replace(/__studio_fgets\b/g, "fgets")
+      .replace(/__studio_gets\b/g, "gets")
+      .replace(/__studio_getline\b/g, "getline")
+      .replace(/__studio_cpp_getline\b/g, "std::getline")
+      .replace(/__studio_check_cin_eof\b/g, "std::cin");
+    if (/__studio_wait_for_input\b/.test(rawMessage)) continue;
     if (!explicitSeverity && GCC_CONTEXT_LINE_RE.test(rawMessage)) continue;
     if (/^\d+\s+errors?\s+generated\.?$/i.test(rawMessage)) continue;
     if (/^compilation terminated\b/i.test(rawMessage)) continue;

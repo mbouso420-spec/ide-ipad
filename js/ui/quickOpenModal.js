@@ -81,6 +81,7 @@ export function initQuickOpenModal({
     if (listEl) {
       listEl.innerHTML = "";
     }
+    input?.removeAttribute?.("aria-activedescendant");
   }
 
   function open(initialPrefix = "") {
@@ -202,6 +203,24 @@ export function initQuickOpenModal({
       }
       return;
     }
+    if (event.key === "Home") {
+      if (filtered.length > 0) {
+        event.preventDefault();
+        flushPendingInput();
+        activeIndex = 0;
+        syncHighlight();
+      }
+      return;
+    }
+    if (event.key === "End") {
+      if (filtered.length > 0) {
+        event.preventDefault();
+        flushPendingInput();
+        activeIndex = filtered.length - 1;
+        syncHighlight();
+      }
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
       flushPendingInput();
@@ -248,10 +267,10 @@ export function initQuickOpenModal({
         matches = allCommands;
       } else {
         matches = allCommands.filter((cmd) => {
-          const t = cmd.title.toLowerCase();
+          const titleLower = cmd.title.toLowerCase();
           const c = (cmd.category || "").toLowerCase();
           const s = (cmd.shortcut || "").toLowerCase();
-          return t.includes(cmdQuery) || c.includes(cmdQuery) || s.includes(cmdQuery);
+          return titleLower.includes(cmdQuery) || c.includes(cmdQuery) || s.includes(cmdQuery);
         });
       }
       filtered = matches.map((cmd) => ({
@@ -306,10 +325,12 @@ export function initQuickOpenModal({
       }));
     }
 
+    listEl.setAttribute?.("role", "listbox");
     listEl.innerHTML = "";
     renderedButtons = [];
     lastHighlightedIndex = activeIndex;
     if (filtered.length === 0) {
+      input?.removeAttribute?.("aria-activedescendant");
       const emptyLi = document.createElement("li");
       emptyLi.className = "quick-open-empty";
       emptyLi.textContent = isCommandMode
@@ -326,8 +347,12 @@ export function initQuickOpenModal({
       : null;
     filtered.forEach((item, idx) => {
       const li = document.createElement("li");
+      li.setAttribute?.("role", "presentation");
       const btn = document.createElement("button");
       btn.type = "button";
+      btn.id = `quick-open-option-${idx}`;
+      btn.setAttribute?.("role", "option");
+      btn.setAttribute?.("aria-selected", String(idx === activeIndex));
       btn.className = idx === activeIndex ? "quick-open-item is-active" : "quick-open-item";
       btn.dataset.itemIndex = String(idx);
 
@@ -400,6 +425,9 @@ export function initQuickOpenModal({
     if (frag) {
       listEl.appendChild(frag);
     }
+    if (renderedButtons[activeIndex]?.id) {
+      input?.setAttribute?.("aria-activedescendant", renderedButtons[activeIndex].id);
+    }
   }
 
   listEl?.addEventListener("click", (event) => {
@@ -413,11 +441,17 @@ export function initQuickOpenModal({
   function syncHighlight() {
     if (!listEl || renderedButtons.length === 0) return;
     if (lastHighlightedIndex !== activeIndex) {
-      renderedButtons[lastHighlightedIndex]?.classList.remove("is-active");
+      const prevBtn = renderedButtons[lastHighlightedIndex];
+      prevBtn?.classList.remove("is-active");
+      prevBtn?.setAttribute?.("aria-selected", "false");
     }
     const nextBtn = renderedButtons[activeIndex];
     if (nextBtn) {
       nextBtn.classList.add("is-active");
+      nextBtn.setAttribute?.("aria-selected", "true");
+      if (nextBtn.id) {
+        input?.setAttribute?.("aria-activedescendant", nextBtn.id);
+      }
       nextBtn.scrollIntoView?.({ block: "nearest" });
     }
     lastHighlightedIndex = activeIndex;

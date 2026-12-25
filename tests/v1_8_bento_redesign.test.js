@@ -10,6 +10,7 @@ import { inferFileMeta } from "../js/storage/workspaceDb.js";
 import { BOTTOM_DRAWER_HEIGHT_KEY, initBottomDrawer } from "../js/ui/bottomDrawer.js";
 import { APP_VERSION, KEYBOARD_SHORTCUTS } from "../js/ui/settingsModal.js";
 import { createCommandPaletteCommands } from "../js/workspace/commandPaletteRegistry.js";
+import { APP_VERSION as META_APP_VERSION, SHELL_CACHE } from "./helpers/appMeta.js";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -518,7 +519,7 @@ describe("v1.8.0 — Rediseño Bento Edge C.2, Insignias 14 Lenguajes, Bottom Dr
     assert.ok(livePreviewSrc.includes('"ide-activity-rail"'), "livePreviewModal.js debe descontar el ancho de #ide-activity-rail");
   });
 
-  test("Prevención de regresiones de código muerto, atajo Cmd/Ctrl + ` y sincronización v1.8.0 / SW v57", () => {
+  test("Prevención de regresiones de código muerto, atajo Cmd/Ctrl + ` y sincronización de versión / SW", () => {
     const cRunnerSrc = readProjectFile("js/preview/cRunner.js");
     const appSrc = readProjectFile("js/app.js");
     const chatSettingsSrc = readProjectFile("js/ai/chatSettingsPanel.js");
@@ -550,12 +551,12 @@ describe("v1.8.0 — Rediseño Bento Edge C.2, Insignias 14 Lenguajes, Bottom Dr
     assert.equal(/export\s+const\s+MAX_REPL_HISTORY\b/.test(previewConsoleSrc), false);
 
     // Sincronización de versión, SW, atajos y paleta de comandos
-    assert.equal(APP_VERSION, "1.9.1");
+    assert.equal(APP_VERSION, META_APP_VERSION);
     assert.ok(
       KEYBOARD_SHORTCUTS.some((s) => s.combo === "Cmd/Ctrl + `" && /consola/i.test(s.desc)),
       "KEYBOARD_SHORTCUTS debe documentar Cmd/Ctrl + ` para consola y problemas"
     );
-    assert.ok(swSrc.includes('const SHELL_CACHE = "studio-ide-shell-v60";'));
+    assert.ok(swSrc.includes(`const SHELL_CACHE = "${SHELL_CACHE}";`));
     assert.ok(swSrc.includes('"./js/ui/bottomDrawer.js"'));
     assert.equal(swSrc.includes("self.skipWaiting()"), true);
     const installBlock = swSrc.match(/self\.addEventListener\("install"[\s\S]*?\}\);/);

@@ -191,8 +191,11 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
     "except _StudioTimeoutError as _texc:",
     "    _result = {'status': 'error'}",
     "    print(str(_texc), file=sys.stderr)",
-    "except SystemExit:",
-    "    pass",
+    "except SystemExit as _sysexc:",
+    "    _code = _sysexc.code",
+    "    if _code is not None and _code != 0:",
+    "        _result = {'status': 'error'}",
+    "        print(f'SystemExit: {_code}', file=sys.stderr)",
     "except Exception as _exc:",
     "    _result = {'status': 'error'}",
     "    _tb = traceback.extract_tb(_exc.__traceback__)",
@@ -467,8 +470,10 @@ export function buildStandalonePythonPreview(pyFile, sameFolderFiles = [], baseF
       for (var i = 0; i < mods.length; i += 1) {
         var mod = mods[i];
         if (!mod || typeof mod.content !== "string") continue;
-        var rel = String(mod.projectPath || mod.path || "").replace(/^\\/+/, "");
-        if (!rel || rel.indexOf("..") !== -1) continue;
+        var rel = String(mod.projectPath || mod.path || "").replace(/\\\\/g, "/").replace(/^\\/+/, "");
+        var relSegs = rel ? rel.split("/").filter(Boolean) : [];
+        if (relSegs.length === 0 || relSegs.some(function (seg) { return seg === "." || seg === ".."; })) continue;
+        rel = relSegs.join("/");
         var absPath = WORKSPACE_ROOT + "/" + rel;
         ensureParentDirs(py.FS, absPath);
         try { py.FS.writeFile(absPath, mod.content, { encoding: "utf8" }); } catch (_) {}

@@ -157,7 +157,9 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
   const prefix = activeBaseDir ? `${activeBaseDir}/` : "";
 
   const codes = [];
+  const codeFullPaths = [];
   const extraSourceFiles = [];
+  const extraSourceFullPaths = [];
   const seenCompanionPaths = new Set([cleanActivePath]);
 
   for (const comp of effectiveCompanions) {
@@ -196,6 +198,7 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
       : compClean;
     const relName = sanitizeVirtualSourcePath(rawRelName || "companion.c", "");
     if (!relName) continue;
+    const fullName = sanitizeVirtualSourcePath(compClean, relName);
 
     const isHeader = ALL_HEADER_EXTENSIONS.has(compExt);
     const compContent = String(comp.content || "");
@@ -208,6 +211,7 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
         file: relName,
         code: compContent
       });
+      codeFullPaths.push(fullName);
       continue;
     }
 
@@ -226,14 +230,19 @@ function resolveCompilationUnit({ activeFile, companionFiles = [] }) {
       file: relName,
       code: compContent
     });
+    codeFullPaths.push(fullName);
     extraSourceFiles.push(relName);
+    extraSourceFullPaths.push(fullName);
   }
 
   return {
     effectiveMainFile,
     codes,
+    codeFullPaths,
     extraSourceFiles,
+    extraSourceFullPaths,
     isC,
+    isJava,
     isCppFamily,
     compiler,
     options
@@ -265,19 +274,77 @@ export function buildWandboxPayload({ activeFile, companionFiles = [], stdin = "
     effectiveMainFile,
     codes,
     extraSourceFiles,
+    isJava,
     isCppFamily,
     compiler,
     options
   } = resolveCompilationUnit({ activeFile, companionFiles });
 
   const rawOptions = isCppFamily ? ["-O0", "-Wall", "-fmax-errors=5", "-lm"] : [];
-  if (extraSourceFiles.length > 0) {
+  if (isCppFamily && extraSourceFiles.length > 0) {
     rawOptions.unshift(...extraSourceFiles);
+  }
+
+  let mainCode = effectiveMainFile.content || "";
+  if (isJava) {
+    // Reemplaza `public [final|abstract|sealed|non-sealed] class Foo` fuera de comentarios/cadenas
+    // para que `javac` acepte el archivo `prog.java` de Wandbox sin renombrar clases ni tocar comentarios.
+    let outJava = "";
+    let jIdx = 0;
+    const jLen = mainCode.length;
+    while (jIdx < jLen) {
+      const ch = mainCode[jIdx];
+      const next = mainCode[jIdx + 1] || "";
+      if (ch === "/" && next === "/") {
+        const nl = mainCode.indexOf("\n", jIdx + 2);
+        const end = nl === -1 ? jLen : nl + 1;
+        outJava += mainCode.slice(jIdx, end);
+        jIdx = end;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        const ec = mainCode.indexOf("*/", jIdx + 2);
+        const end = ec === -1 ? jLen : ec + 2;
+        outJava += mainCode.slice(jIdx, end);
+        jIdx = end;
+        continue;
+      }
+      if (ch === '"' && next === '"' && mainCode[jIdx + 2] === '"') {
+        const ec = mainCode.indexOf('"""', jIdx + 3);
+        const end = ec === -1 ? jLen : ec + 3;
+        outJava += mainCode.slice(jIdx, end);
+        jIdx = end;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        let k = jIdx + 1;
+        while (k < jLen) {
+          if (mainCode[k] === "\\") { k += 2; continue; }
+          if (mainCode[k] === ch) { k += 1; break; }
+          k += 1;
+        }
+        outJava += mainCode.slice(jIdx, k);
+        jIdx = k;
+        continue;
+      }
+      const lineStart = jIdx === 0 || mainCode[jIdx - 1] === "\n";
+      if (lineStart) {
+        const m = mainCode.slice(jIdx).match(/^([ \t]*)public\s+((?:(?:final|abstract|sealed|non-sealed)\s+)*class\s+(?!prog\b)[A-Za-z_][A-Za-z0-9_]*\b)/);
+        if (m) {
+          outJava += `${m[1]}${m[2]}`;
+          jIdx += m[0].length;
+          continue;
+        }
+      }
+      outJava += ch;
+      jIdx += 1;
+    }
+    mainCode = outJava;
   }
 
   return {
     compiler,
-    code: effectiveMainFile.content || "",
+    code: mainCode,
     codes,
     options,
     stdin: String(stdin || ""),
@@ -287,30 +354,45 @@ export function buildWandboxPayload({ activeFile, companionFiles = [], stdin = "
 
 /**
  * Construye el payload para el compilador offline Clang WASM en Web Worker.
+ * Preserva las rutas relativas de proyecto cuando hay archivos en otras carpetas (ej. `include/foo.h`).
  * @param {{ activeFile: { path: string, content: string }, companionFiles?: Array<{ path: string, content: string }>, stdin?: string }} params
  */
 export function buildClangWasmPayload({ activeFile, companionFiles = [], stdin = "" }) {
   const {
     effectiveMainFile,
     codes,
+    codeFullPaths,
     extraSourceFiles,
+    extraSourceFullPaths,
     isC,
     isCppFamily
   } = resolveCompilationUnit({ activeFile, companionFiles });
 
   const defaultMain = isC ? "main.c" : "main.cpp";
   const cleanMain = normalizePath(effectiveMainFile.path);
+  const mainBaseDir = getParentFolder(cleanMain);
+  const mainPrefix = mainBaseDir ? `${mainBaseDir}/` : "";
   const lastSlash = cleanMain.lastIndexOf("/");
-  const mainFileName = sanitizeVirtualSourcePath(
-    lastSlash >= 0 ? cleanMain.slice(lastSlash + 1) : cleanMain,
-    defaultMain
-  );
+  const hasExternalCompanions = codeFullPaths.some((fullPath) => {
+    if (!fullPath) return false;
+    return mainPrefix ? !fullPath.startsWith(mainPrefix) : false;
+  });
+
+  const mainFileName = hasExternalCompanions
+    ? sanitizeVirtualSourcePath(cleanMain, defaultMain)
+    : sanitizeVirtualSourcePath(
+        lastSlash >= 0 ? cleanMain.slice(lastSlash + 1) : cleanMain,
+        defaultMain
+      );
 
   const files = Object.create(null);
   files[mainFileName] = String(effectiveMainFile.content || "");
-  for (const item of codes) {
+  for (let idx = 0; idx < codes.length; idx += 1) {
+    const item = codes[idx];
     if (!item?.file || item.file.toLowerCase() === "program.wasm") continue;
-    files[item.file] = String(item.code || "");
+    const targetPath = hasExternalCompanions ? (codeFullPaths[idx] || item.file) : item.file;
+    if (!targetPath || targetPath.toLowerCase() === "program.wasm") continue;
+    files[targetPath] = String(item.code || "");
   }
 
   return {
@@ -318,7 +400,7 @@ export function buildClangWasmPayload({ activeFile, companionFiles = [], stdin =
     isCppFamily,
     mainFileName,
     files,
-    extraSources: extraSourceFiles.slice(),
+    extraSources: hasExternalCompanions ? extraSourceFullPaths.slice() : extraSourceFiles.slice(),
     stdin: String(stdin || "")
   };
 }
@@ -475,7 +557,7 @@ function scheduleWasmWorkerIdleShutdown(workerRef) {
 export function compileAndRunClangWorker(
   wasmPayload,
   {
-    timeoutMs = 90000,
+    timeoutMs = 180000,
     signal = null,
     onPhase = () => {},
     workerFactory = null,
@@ -632,6 +714,7 @@ export async function compileAndRunWithFallback({
   wasmPayload,
   wandboxFn,
   wasmFn,
+  onConfirmWasmDownload = null,
   signal = null,
   onStatus = () => {}
 }) {
@@ -701,6 +784,15 @@ export async function compileAndRunWithFallback({
   } catch (err) {
     const isCancelled = signal?.aborted || err?.name === "AbortError";
     if (isCancelled) throw err;
+    if (!wasmWarm && typeof onConfirmWasmDownload === "function") {
+      const confirmed = await onConfirmWasmDownload({
+        reason: err?.message || "Error de conexión con Wandbox",
+        estimatedSizeMb: 100
+      });
+      if (!confirmed) {
+        throw err;
+      }
+    }
     onStatus("Wandbox no disponible — cambiando a Clang WASM offline...");
     const wasmRes = await wasmFn(wasmPayload);
     return {

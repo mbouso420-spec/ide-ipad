@@ -11,7 +11,7 @@ import { base64ToBytes, escapeRegExp, FORBIDDEN_PATH_SEGMENTS } from "../utils/e
 export { normalizePath, escapeHtml, escapeRegExp };
 
 export const HTML_EXTENSIONS = new Set(["html", "htm"]);
-export const JS_EXTENSIONS = new Set(["js", "mjs", "cjs"]);
+export const JS_EXTENSIONS = new Set(["js", "mjs", "cjs", "jsx"]);
 export const CSS_EXTENSIONS = new Set(["css"]);
 export const PYTHON_EXTENSIONS = new Set(["py", "pyw"]);
 export const MARKDOWN_EXTENSIONS = new Set(["md", "markdown"]);
@@ -22,7 +22,7 @@ export const RUST_EXTENSIONS = new Set(["rs"]);
 export const GO_EXTENSIONS = new Set(["go"]);
 export const JAVA_EXTENSIONS = new Set(["java"]);
 export const CSHARP_EXTENSIONS = new Set(["cs"]);
-export const TS_EXTENSIONS = new Set(["ts", "tsx"]);
+export const TS_EXTENSIONS = new Set(["ts", "tsx", "mts", "cts", "jsx"]);
 
 export const MAX_PREVIEW_ASSET_BYTES = 512 * 1024; // 512 KB por recurso individual
 export const MAX_TOTAL_INLINED_CSS = 2 * 1024 * 1024; // 2 MB presupuesto total acumulado de CSS

@@ -36,13 +36,18 @@ describe("Phase 2 — Touch Diagnostics, TS/TSX/CSS Live Linting y Rendimiento i
   });
 
   describe("1. liveLinter.js — TS, TSX, CSS y exportación limpia", () => {
-    test("ACORN_CDN_URL deja de exportarse y isLiveLintablePath incluye ts, tsx y css", () => {
+    test("ACORN_CDN_URL deja de exportarse y isLiveLintablePath cubre todos los lenguajes soportados", () => {
       assert.equal("ACORN_CDN_URL" in liveLinter, false);
       assert.equal(liveLinter.isLiveLintablePath("src/app.ts"), true);
       assert.equal(liveLinter.isLiveLintablePath("src/App.tsx"), true);
       assert.equal(liveLinter.isLiveLintablePath("styles/main.css"), true);
-      assert.equal(liveLinter.isLiveLintablePath("main.c"), false);
-      assert.equal(liveLinter.isLiveLintablePath("script.py"), false);
+      assert.equal(liveLinter.isLiveLintablePath("main.c"), true);
+      assert.equal(liveLinter.isLiveLintablePath("script.py"), true);
+      assert.equal(liveLinter.isLiveLintablePath("lib.rs"), true);
+      assert.equal(liveLinter.isLiveLintablePath("main.go"), true);
+      assert.equal(liveLinter.isLiveLintablePath("Main.java"), true);
+      assert.equal(liveLinter.isLiveLintablePath("Program.cs"), true);
+      assert.equal(liveLinter.isLiveLintablePath("archivo.desconocido"), false);
     });
 
     test("lintTypeScript y lintDocument validan .ts y .tsx offline con números de línea correctos", async () => {

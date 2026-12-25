@@ -30,7 +30,24 @@ export function computeCrc32(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-const MAX_SAFE_ZIP_BYTES = 250 * 1024 * 1024; // 250 MB para prevenir picos OOM en el navegador
+const MAX_SAFE_ZIP_BYTES_DESKTOP = 250 * 1024 * 1024; // 250 MB en escritorio
+const MAX_SAFE_ZIP_BYTES_IPADOS = 100 * 1024 * 1024; // 100 MB en iPadOS/WebKit táctil para evitar OOM-kill
+
+function resolveMaxSafeZipBytes() {
+  if (typeof navigator !== "undefined") {
+    const ua = String(navigator.userAgent || "");
+    const maxTouch = Number(navigator.maxTouchPoints || 0);
+    const isIpadOrIos = /iPad|iPhone|iPod/i.test(ua) || (/Macintosh/i.test(ua) && maxTouch > 1);
+    const isCoarseMobile =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(pointer: coarse)").matches;
+    if (isIpadOrIos || (isCoarseMobile && /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg/i.test(ua))) {
+      return MAX_SAFE_ZIP_BYTES_IPADOS;
+    }
+  }
+  return MAX_SAFE_ZIP_BYTES_DESKTOP;
+}
 
 /**
  * Convierte un objeto Date en la representación de fecha y hora MS-DOS usada en PKZIP.
@@ -64,6 +81,11 @@ function sanitizeZipDownloadFilename(filename) {
 
 function buildZipParts(files, options = {}) {
   const safeOptions = options && typeof options === "object" ? options : {};
+  const maxSafeZipBytes =
+    typeof safeOptions.maxBytes === "number" && Number.isFinite(safeOptions.maxBytes) && safeOptions.maxBytes > 0
+      ? safeOptions.maxBytes
+      : resolveMaxSafeZipBytes();
+  const maxSafeMbLabel = Math.max(1, Math.round(maxSafeZipBytes / (1024 * 1024)));
   const encoder = new TextEncoder();
   const { dosDate, dosTime } = getDosDateTime(safeOptions.date || new Date());
 
@@ -133,9 +155,9 @@ function buildZipParts(files, options = {}) {
     if (file.content instanceof Uint8Array) {
       dataBytes = file.content;
     } else if (typeof file.content === "string") {
-      // Cota inferior antes de codificar UTF-8 (evita duplicar en RAM una cadena que ya supera 250 MB)
-      if (runningTotalBytes - prevEntryTotal + 76 + nameBytes.length * 2 + file.content.length > MAX_SAFE_ZIP_BYTES) {
-        throw new Error("El archivo ZIP supera el límite seguro de 250 MB en memoria.");
+      // Cota inferior antes de codificar UTF-8 (evita duplicar en RAM una cadena que ya supera el límite seguro)
+      if (runningTotalBytes - prevEntryTotal + 76 + nameBytes.length * 2 + file.content.length > maxSafeZipBytes) {
+        throw new Error(`El archivo ZIP supera el límite seguro de ${maxSafeMbLabel} MB en memoria.`);
       }
       dataBytes = encoder.encode(file.content);
     } else {
@@ -149,8 +171,8 @@ function buildZipParts(files, options = {}) {
     const centralSize = 46 + nameBytes.length;
     const nextTotalBytes = runningTotalBytes - prevEntryTotal + localSize + centralSize;
 
-    if (nextTotalBytes > MAX_SAFE_ZIP_BYTES) {
-      throw new Error("El archivo ZIP supera el límite seguro de 250 MB en memoria.");
+    if (nextTotalBytes > maxSafeZipBytes) {
+      throw new Error(`El archivo ZIP supera el límite seguro de ${maxSafeMbLabel} MB en memoria.`);
     }
 
     const crc = computeCrc32(dataBytes);

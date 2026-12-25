@@ -12,6 +12,8 @@ import {
   setSavedActiveProjectId
 } from "../storage/workspaceDb.js";
 import { isBinaryFile } from "../storage/fileImport.js";
+import { clearEmergencyBackup } from "../storage/emergencyBackup.js";
+import { removeStoredValue } from "../utils/storage.js";
 import { readSessionTabsFallback } from "./tabManager.js";
 
 /**
@@ -162,6 +164,11 @@ export function createProjectLifecycle({
       clearDocumentIdentifierCache();
       clearDiagnosticsUi();
       await deleteProject(removedId);
+      autosaveManager.clearTimersForProject?.(removedId, () => true);
+      if (typeof window !== "undefined" && window.localStorage) {
+        clearEmergencyBackup(window.localStorage, removedId);
+      }
+      removeStoredValue(`ide.workspace.sessionTabs.${removedId}`);
       const nextProjects = await listProjects();
       setProjects(nextProjects);
       if (selectSeq !== pendingProjectSelectSeq) return;
@@ -206,12 +213,27 @@ export function createProjectLifecycle({
     const filesOnly = getFilesOnly();
     const validPaths = new Set(filesOnly.map((f) => f.id));
     const fallbackTabs = readSessionTabsFallback(nextProj.id);
-    const rawOpenTabIds = Array.isArray(nextProj.openTabIds) ? nextProj.openTabIds : [];
-    const idbOpenTabs = rawOpenTabIds.filter((id) => typeof id === "string" && validPaths.has(id));
-    const rawFallbackTabs = Array.isArray(fallbackTabs?.openTabIds) ? fallbackTabs.openTabIds : [];
-    const fallbackOpenTabs = rawFallbackTabs.filter((id) => typeof id === "string" && validPaths.has(id));
-    let nextOpenTabs = idbOpenTabs.length > 0 ? idbOpenTabs : fallbackOpenTabs;
+    const hasExplicitIdbTabs = Array.isArray(nextProj.openTabIds);
+    const hasExplicitFallbackTabs = Array.isArray(fallbackTabs?.openTabIds);
+    const idbOpenTabs = hasExplicitIdbTabs
+      ? nextProj.openTabIds.filter((id) => typeof id === "string" && validPaths.has(id))
+      : [];
+    const fallbackOpenTabs = hasExplicitFallbackTabs
+      ? fallbackTabs.openTabIds.filter((id) => typeof id === "string" && validPaths.has(id))
+      : [];
+    let nextOpenTabs;
+    if (hasExplicitIdbTabs) {
+      nextOpenTabs = nextProj.openTabIds.length === 0 ? [] : idbOpenTabs;
+    } else if (hasExplicitFallbackTabs) {
+      nextOpenTabs = fallbackOpenTabs;
+    } else {
+      nextOpenTabs = [];
+    }
+    const explicitlyEmptyTabs =
+      (hasExplicitIdbTabs && nextProj.openTabIds.length === 0) ||
+      (!hasExplicitIdbTabs && hasExplicitFallbackTabs && fallbackTabs.openTabIds.length === 0);
     const shouldAutoOpenFirst =
+      !explicitlyEmptyTabs &&
       nextOpenTabs.length === 0 &&
       filesOnly.length > 0 &&
       (nextProj.kind !== "github" || Boolean(nextProj.offlineCached));
@@ -336,9 +358,9 @@ export function createProjectLifecycle({
       return;
     }
 
-    const openTabIds = getOpenTabIds();
-    if (!openTabIds.includes(target.id)) {
-      openTabIds.push(target.id);
+    const currentTabs = getOpenTabIds();
+    if (!currentTabs.includes(target.id)) {
+      setOpenTabIds([...currentTabs, target.id]);
     }
     setActiveFileId(target.id);
     await tabManager.persistTabsState();
@@ -375,16 +397,17 @@ export function createProjectLifecycle({
     await autosaveManager.flushFile(sourceProjectId, filePath);
     if (getActiveProject()?.id !== sourceProjectId) return;
 
-    const openTabIds = getOpenTabIds();
-    const currentIdx = openTabIds.indexOf(filePath);
+    const currentTabs = getOpenTabIds();
+    const currentIdx = currentTabs.indexOf(filePath);
     if (currentIdx === -1) return;
 
-    openTabIds.splice(currentIdx, 1);
+    const nextOpenTabs = currentTabs.filter((id) => id !== filePath);
+    setOpenTabIds(nextOpenTabs);
     editor.dropFileState(filePath);
     getSplitController()?.dropFileState(filePath);
     if (getActiveFileId() === filePath) {
       setActiveFileId(
-        openTabIds.length > 0 ? openTabIds[Math.min(currentIdx, openTabIds.length - 1)] : null
+        nextOpenTabs.length > 0 ? nextOpenTabs[Math.min(currentIdx, nextOpenTabs.length - 1)] : null
       );
     }
     await tabManager.persistTabsState();

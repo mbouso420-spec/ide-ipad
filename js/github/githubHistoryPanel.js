@@ -191,8 +191,8 @@ export function initGithubHistoryPanel({
       const statusKey = String(file?.status || "modified").toLowerCase();
       const isRemoved = statusKey === "removed" || statusKey === "deleted";
       const fileNameStr = String(file?.filename || "");
-      const canDiff = !isRemoved && Boolean(fileNameStr) && typeof onDiffCommitFile === "function";
-      const canRestore = !isRemoved && Boolean(fileNameStr) && typeof onRestoreCommitFile === "function";
+      const canDiff = Boolean(fileNameStr) && typeof onDiffCommitFile === "function";
+      const canRestore = Boolean(fileNameStr) && typeof onRestoreCommitFile === "function";
 
       if (canDiff || canRestore) {
         const actionsWrap = document.createElement("div");
@@ -235,8 +235,8 @@ export function initGithubHistoryPanel({
           restoreBtn.type = "button";
           restoreBtn.className = "btn btn-ghost btn-sm gh-history-file-btn gh-history-restore-btn";
           restoreBtn.setAttribute("data-history-action", "restore");
-          restoreBtn.setAttribute("aria-label", `Restaurar ${fileNameStr} desde este commit`);
-          restoreBtn.title = "Restaurar esta versión en el workspace local";
+          restoreBtn.setAttribute("aria-label", isRemoved ? `Restaurar ${fileNameStr} desde el commit anterior` : `Restaurar ${fileNameStr} desde este commit`);
+          restoreBtn.title = isRemoved ? "Restaurar el archivo eliminado (versión previa al borrado)" : "Restaurar esta versión en el workspace local";
           restoreBtn.innerHTML = `${icon("undo")}<span>Restaurar</span>`;
           restoreBtn.addEventListener("click", async () => {
             if (destroyed || restoreBtn.disabled) return;

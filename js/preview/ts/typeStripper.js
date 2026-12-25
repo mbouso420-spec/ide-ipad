@@ -925,6 +925,25 @@ export function stripTypeScriptFromTokens(tokens) {
     return null;
   }
 
+  function preservedNewlines(fromIdx, toIdx) {
+    let count = 0;
+    const end = Math.min(toIdx, tokens.length);
+    for (let idx = fromIdx; idx < end; idx += 1) {
+      const val = tokens[idx].value;
+      if (val && val.includes("\n")) {
+        for (let c = 0; c < val.length; c += 1) {
+          if (val.charCodeAt(c) === 10) count += 1;
+        }
+      }
+    }
+    return count > 0 ? "\n".repeat(count) : "";
+  }
+
+  function skipTo(targetIdx) {
+    out += preservedNewlines(i, targetIdx);
+    i = targetIdx;
+  }
+
   while (i < tokens.length) {
     const tok = tokens[i];
     const prev = prevSigToken(tokens, i);
@@ -987,25 +1006,25 @@ export function stripTypeScriptFromTokens(tokens) {
         if (tokens[n1].value === "type") {
           const n2 = nextSigIndex(tokens, n1 + 1);
           if (tokens[n2]?.value === "{" || tokens[n2]?.type === "ident" || tokens[n2]?.value === "*") {
-            i = skipStatement(tokens, i);
+            skipTo(skipStatement(tokens, i));
             continue;
           }
         }
         if (tok.value === "export" && (tokens[n1].value === "interface" || tokens[n1].value === "declare")) {
-          i = skipStatement(tokens, i);
+          skipTo(skipStatement(tokens, i));
           continue;
         }
         if (tok.value === "export" && tokens[n1].value === "default") {
           const n2 = nextSigIndex(tokens, n1 + 1);
           if (n2 < tokens.length && tokens[n2].type === "ident" && tokens[n2].value === "interface") {
-            i = skipStatement(tokens, i);
+            skipTo(skipStatement(tokens, i));
             continue;
           }
         }
         if (tok.value === "export" && tokens[n1].value === "enum") {
           const compiled = compileEnumDeclaration(tokens, n1);
           if (compiled) {
-            out += `export ${compiled.js}`;
+            out += `export ${compiled.js}${preservedNewlines(i, compiled.nextIdx)}`;
             i = compiled.nextIdx;
             continue;
           }
@@ -1015,7 +1034,7 @@ export function stripTypeScriptFromTokens(tokens) {
           if (n2 < tokens.length && tokens[n2].value === "enum") {
             const compiled = compileEnumDeclaration(tokens, n2);
             if (compiled) {
-              out += `export ${compiled.js}`;
+              out += `export ${compiled.js}${preservedNewlines(i, compiled.nextIdx)}`;
               i = compiled.nextIdx;
               continue;
             }
@@ -1049,7 +1068,7 @@ export function stripTypeScriptFromTokens(tokens) {
           }
         }
         const afterSpec = nextSigIndex(tokens, endSpec + 1);
-        i = afterSpec < tokens.length && tokens[afterSpec].value === "," ? afterSpec + 1 : endSpec + 1;
+        skipTo(afterSpec < tokens.length && tokens[afterSpec].value === "," ? afterSpec + 1 : endSpec + 1);
         continue;
       }
     }
@@ -1069,14 +1088,14 @@ export function stripTypeScriptFromTokens(tokens) {
       if (tok.value === "interface") {
         const n1 = nextSigIndex(tokens, i + 1);
         if (n1 < tokens.length && tokens[n1].type === "ident") {
-          i = skipStatement(tokens, i);
+          skipTo(skipStatement(tokens, i));
           continue;
         }
       }
       if (tok.value === "declare") {
         const n1 = nextSigIndex(tokens, i + 1);
         if (n1 < tokens.length && tokens[n1].type === "ident" && DECLARE_FOLLOWERS.has(tokens[n1].value)) {
-          i = skipStatement(tokens, i);
+          skipTo(skipStatement(tokens, i));
           continue;
         }
       }
@@ -1088,7 +1107,7 @@ export function stripTypeScriptFromTokens(tokens) {
           tokens[n1].type === "ident" &&
           (tokens[n2]?.value === "=" || tokens[n2]?.value === "<")
         ) {
-          i = skipStatement(tokens, i);
+          skipTo(skipStatement(tokens, i));
           continue;
         }
       }
@@ -1097,7 +1116,7 @@ export function stripTypeScriptFromTokens(tokens) {
     if (tok.type === "ident" && tok.value === "enum") {
       const compiled = compileEnumDeclaration(tokens, i);
       if (compiled) {
-        out += compiled.js;
+        out += `${compiled.js}${preservedNewlines(i, compiled.nextIdx)}`;
         i = compiled.nextIdx;
         continue;
       }
@@ -1108,7 +1127,7 @@ export function stripTypeScriptFromTokens(tokens) {
       if (tok.value === "const" && n1 < tokens.length && tokens[n1].value === "enum") {
         const compiled = compileEnumDeclaration(tokens, n1);
         if (compiled) {
-          out += compiled.js;
+          out += `${compiled.js}${preservedNewlines(i, compiled.nextIdx)}`;
           i = compiled.nextIdx;
           continue;
         }
@@ -1127,7 +1146,7 @@ export function stripTypeScriptFromTokens(tokens) {
 
     // Decoradores TypeScript (`@Dec`, `@Dec(args)`, `@ns.Dec`, `@(expr)`) antes de clases, miembros o parámetros
     if (tok.type === "punct" && tok.value === "@") {
-      i = skipDecoratorExpression(tokens, i);
+      skipTo(skipDecoratorExpression(tokens, i));
       continue;
     }
 
@@ -1155,7 +1174,7 @@ export function stripTypeScriptFromTokens(tokens) {
 
     if (tok.type === "ident" && tok.value === "implements") {
       const braceIdx = skipTypeAnnotation(tokens, i + 1, IMPLEMENTS_TYPE_STOP);
-      i = braceIdx;
+      skipTo(braceIdx);
       continue;
     }
 
@@ -1167,7 +1186,7 @@ export function stripTypeScriptFromTokens(tokens) {
     ) {
       const overloadEnd = isFunctionOverloadStart(tokens, i);
       if (overloadEnd !== -1) {
-        i = overloadEnd;
+        skipTo(overloadEnd);
         continue;
       }
     }
@@ -1222,7 +1241,7 @@ export function stripTypeScriptFromTokens(tokens) {
           scan += 1;
         }
         if (!hasBodyBrace) {
-          i = tokens[scan]?.value === ";" ? scan + 1 : scan;
+          skipTo(tokens[scan]?.value === ";" ? scan + 1 : scan);
           continue;
         }
       }
@@ -1285,7 +1304,7 @@ export function stripTypeScriptFromTokens(tokens) {
           nTok.value === "(");
       if (startsType) {
         const afterType = skipTypeAnnotation(tokens, i + 1, AS_TYPE_STOP);
-        i = afterType;
+        skipTo(afterType);
         continue;
       }
     }
@@ -1303,7 +1322,7 @@ export function stripTypeScriptFromTokens(tokens) {
         scanBalancedGenericCloseIndex(tokens, i) !== -1;
       if (isClassHeaderGen || isArrowGen || looksLikeCallGeneric(tokens, i)) {
         const closeIdx = scanBalancedGenericCloseIndex(tokens, i);
-        i = closeIdx !== -1 ? closeIdx + 1 : skipBalancedPair(tokens, i, "<", ">");
+        skipTo(closeIdx !== -1 ? closeIdx + 1 : skipBalancedPair(tokens, i, "<", ">"));
         continue;
       }
     }
@@ -1354,7 +1373,10 @@ export function stripTypeScriptFromTokens(tokens) {
       if (top?.kind === "paren" && top.isParams && getCurrentTernaryDepth() === 0) {
         const stopIdx = skipTypeAnnotation(tokens, i + 1, PARAM_TYPE_STOP);
         const stopTok = tokens[stopIdx];
-        if (stopTok && stopTok.value === "=" && out.length > 0 && !/\s$/.test(out)) {
+        const nl = preservedNewlines(i, stopIdx);
+        if (nl) {
+          out += nl;
+        } else if (stopTok && stopTok.value === "=" && out.length > 0 && !/\s$/.test(out)) {
           out += " ";
         }
         i = stopIdx;
@@ -1392,7 +1414,10 @@ export function stripTypeScriptFromTokens(tokens) {
         if (prev.value === "]" && inVarDecl && !inVarInit && (!brace || (!brace.isObject && !brace.isPattern))) {
           const stopIdx = skipTypeAnnotation(tokens, i + 1, TOP_TYPE_STOP);
           const stopTok = tokens[stopIdx];
-          if (stopTok && (stopTok.value === "=" || stopTok.value === "in" || stopTok.value === "of") && out.length > 0 && !/\s$/.test(out)) {
+          const nl = preservedNewlines(i, stopIdx);
+          if (nl) {
+            out += nl;
+          } else if (stopTok && (stopTok.value === "=" || stopTok.value === "in" || stopTok.value === "of") && out.length > 0 && !/\s$/.test(out)) {
             out += " ";
           }
           i = stopIdx;
@@ -1412,7 +1437,10 @@ export function stripTypeScriptFromTokens(tokens) {
           if (prev.value === ")" && nextSigTok?.value === "{") {
             pendingFunctionBodyIdx = nextSigIdx;
           }
-          if (stopTok && (stopTok.value === "{" || stopTok.value === "=>") && out.length > 0 && !/\s$/.test(out)) {
+          const nl = stopTok?.value === "=>" ? "" : preservedNewlines(i, stopIdx);
+          if (nl) {
+            out += nl;
+          } else if (stopTok && (stopTok.value === "{" || stopTok.value === "=>") && out.length > 0 && !/\s$/.test(out)) {
             out += " ";
           }
           i = stopIdx;
@@ -1432,7 +1460,10 @@ export function stripTypeScriptFromTokens(tokens) {
       ) {
         const stopIdx = skipTypeAnnotation(tokens, i + 1, TOP_TYPE_STOP);
         const stopTok = tokens[stopIdx];
-        if (stopTok && (stopTok.value === "=" || stopTok.value === "in" || stopTok.value === "of") && out.length > 0 && !/\s$/.test(out)) {
+        const nl = preservedNewlines(i, stopIdx);
+        if (nl) {
+          out += nl;
+        } else if (stopTok && (stopTok.value === "=" || stopTok.value === "in" || stopTok.value === "of") && out.length > 0 && !/\s$/.test(out)) {
           out += " ";
         }
         i = stopIdx;
@@ -1497,6 +1528,7 @@ export function stripTypeScriptFromTokens(tokens) {
                 afterThisType += 1;
               }
             }
+            out += preservedNewlines(firstParam, afterThisType);
             i = afterThisType;
             continue;
           }

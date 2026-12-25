@@ -367,6 +367,10 @@ export function isGithubRateLimitMessage(lowerMsg) {
   );
 }
 
+function isGithubSsoMessage(lowerMsg) {
+  return Boolean(lowerMsg && (lowerMsg.includes("organization sso") || lowerMsg.includes("saml")));
+}
+
 function isGithubCredentialRejection403(lowerMsg) {
   if (!lowerMsg || isGithubRateLimitMessage(lowerMsg)) return false;
   if (
@@ -388,10 +392,72 @@ function isGithubCredentialRejection403(lowerMsg) {
     lowerMsg.includes("expired token") ||
     lowerMsg.includes("token revoked") ||
     lowerMsg.includes("revoked") ||
-    lowerMsg.includes("requires authentication") ||
-    lowerMsg.includes("organization sso") ||
-    lowerMsg.includes("saml")
+    lowerMsg.includes("requires authentication")
   );
+}
+
+/**
+ * Extrae metadatos no sensibles de permisos y vencimiento desde las cabeceras HTTP de GitHub.
+ * @param {Headers | Record<string, string> | null | undefined} headers
+ */
+export function parseGithubTokenMetadata(headers) {
+  const getHeader = (name) => {
+    if (!headers) return "";
+    if (typeof headers.get === "function") return String(headers.get(name) || "").trim();
+    const target = name.toLowerCase();
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === target) return String(v || "").trim();
+    }
+    return "";
+  };
+
+  const hasScopesHeader =
+    typeof headers?.has === "function"
+      ? headers.has("x-oauth-scopes")
+      : Boolean(getHeader("x-oauth-scopes"));
+  const rawScopes = getHeader("x-oauth-scopes");
+  const scopes = hasScopesHeader
+    ? rawScopes
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : null;
+  const isFineGrained = scopes === null;
+
+  const rawExp = getHeader("github-authentication-token-expiration");
+  let expiresAt = null;
+  let expiresInDays = null;
+  if (rawExp) {
+    const expMs = Date.parse(rawExp.replace(" UTC", "Z"));
+    if (Number.isFinite(expMs)) {
+      expiresAt = new Date(expMs).toISOString();
+      expiresInDays = Math.ceil((expMs - Date.now()) / 86_400_000);
+    }
+  }
+
+  const warnings = [];
+  if (expiresInDays !== null) {
+    if (expiresInDays <= 0) {
+      warnings.push("Tu token de GitHub vence hoy o ya venció.");
+    } else if (expiresInDays <= 7) {
+      warnings.push(`Tu token de GitHub vence en ${expiresInDays} día(s).`);
+    }
+  }
+  const missingRepoScope =
+    Array.isArray(scopes) && !scopes.includes("repo") && !scopes.includes("public_repo");
+  if (missingRepoScope) {
+    warnings.push("El token clásico no incluye el permiso 'repo' (necesario para leer/subir cambios).");
+  }
+
+  return {
+    scopes,
+    isFineGrained,
+    expiresAt,
+    expiresInDays,
+    missingRepoScope,
+    isExpiringSoon: expiresInDays !== null && expiresInDays <= 7,
+    warnings
+  };
 }
 
 export function resolveOptionalRawToken(token) {
@@ -507,7 +573,9 @@ function createRawGithubClient(token) {
       let path = rawPath;
       const bodyPayload = { ...params };
       const externalSignal = bodyPayload.signal || null;
+      const onResponseHeaders = typeof bodyPayload.onResponseHeaders === "function" ? bodyPayload.onResponseHeaders : null;
       delete bodyPayload.signal;
+      delete bodyPayload.onResponseHeaders;
 
       path = path.replace(/\{([^}]+)\}/g, (_, key) => {
         const val = bodyPayload[key];
@@ -545,6 +613,13 @@ function createRawGithubClient(token) {
       init.signal = timeout.signal;
       try {
         const res = await fetch(url, init);
+        if (onResponseHeaders && res?.headers) {
+          try {
+            onResponseHeaders(res.headers);
+          } catch {
+            // No bloquear la respuesta por inspección de cabeceras
+          }
+        }
         if (!res.ok) {
           let detail = `HTTP ${res.status}`;
           try {
@@ -646,6 +721,21 @@ export async function createGithubClient(token, { requireToken = true } = {}) {
             throw authError;
           }
 
+          // Un 403 por SSO/SAML de una organización NO invalida el token ni debe sumar al lockout global.
+          if (status === 403 && cleanToken && isGithubSsoMessage(lowerMsg)) {
+            const scrubbed = sanitizeErrorCause(error, [cleanToken]);
+            const safeMsg =
+              scrubbed instanceof Error && scrubbed.message
+                ? scrubbed.message
+                : redactSensitiveTokens(rawMsg || "La organización requiere autorización SSO/SAML.", [cleanToken]);
+            const ssoErr = new Error(safeMsg);
+            ssoErr.status = 403;
+            ssoErr.isSsoRequired = true;
+            ssoErr.credentialRejected = false;
+            ssoErr.cause = scrubbed;
+            throw ssoErr;
+          }
+
           if (status === 403 && cleanToken && isGithubCredentialRejection403(lowerMsg)) {
             markTokenRejectedInSession(GH_SCOPE, cleanToken);
             const failure = recordAuthFailure(GH_SCOPE);
@@ -698,9 +788,12 @@ export async function createGithubClient(token, { requireToken = true } = {}) {
   };
 }
 
-export async function fetchGithubUser(token) {
+export async function fetchGithubUser(token, options = null) {
   const client = await createGithubClient(token);
-  const user = await client.request("GET /user");
+  const reqParams = typeof options?.onResponseHeaders === "function"
+    ? { onResponseHeaders: options.onResponseHeaders }
+    : {};
+  const user = await client.request("GET /user", reqParams);
   if (user?.login) {
     saveCachedGithubUserLogin(user.login);
   }
@@ -710,7 +803,8 @@ export async function fetchGithubUser(token) {
 /**
  * Comprueba un token con GET /user (GitHub responde 401 "Bad credentials" si es inválido, vencido o revocado).
  * Aplica bloqueo progresivo ante fuerza bruta, validación de formato pre-vuelo y rechazo por huella en sesión.
- * @returns {Promise<{ status: "valid", login: string } | { status: "invalid" | "offline" | "unknown" | "locked", message: string, remainingMs?: number }>}
+ * Inspecciona X-OAuth-Scopes y github-authentication-token-expiration para advertir permisos faltantes o vencimiento.
+ * @returns {Promise<{ status: "valid", login: string, tokenMeta?: ReturnType<typeof parseGithubTokenMetadata> } | { status: "invalid" | "offline" | "unknown" | "locked", message: string, remainingMs?: number }>}
  */
 export async function verifyGithubToken(token) {
   const lockState = checkAuthLockout(GH_SCOPE);
@@ -736,8 +830,17 @@ export async function verifyGithubToken(token) {
   }
 
   try {
-    const user = await fetchGithubUser(fmt.clean);
-    return { status: "valid", login: String(user?.login || "") };
+    let tokenMeta = null;
+    const user = await fetchGithubUser(fmt.clean, {
+      onResponseHeaders(headers) {
+        tokenMeta = parseGithubTokenMetadata(headers);
+      }
+    });
+    const result = { status: "valid", login: String(user?.login || "") };
+    if (tokenMeta) {
+      result.tokenMeta = tokenMeta;
+    }
+    return result;
   } catch (error) {
     if (error instanceof AuthLockoutError || error?.code === "ERR_AUTH_LOCKOUT") {
       return {

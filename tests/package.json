@@ -1,9 +1,17 @@
 {
   "name": "studio-ide-tests",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "private": true,
   "type": "module",
   "description": "Suite de QA automatizada de Studio IDE (no forma parte de la app publicada).",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.1",
+    "flatted": "^3.5.0",
+    "ws": "^8.22.3"
+  },
   "scripts": {
     "test": "node --test --expose-gc --test-concurrency=4 --test-reporter=spec ./*.test.js",
     "test:lint": "node --test --test-reporter=spec ./lint.test.js",

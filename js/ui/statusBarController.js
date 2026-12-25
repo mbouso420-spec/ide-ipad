@@ -32,12 +32,16 @@ export function createStatusBarController({
   const statusDiagnosticsLabel = document.getElementById("status-diagnostics-label");
   const btnToggleConsole = document.getElementById("btn-toggle-console");
 
+  let lastConsoleDrawerState = null;
+  let lastDiagnosticsCounts = null;
+
   function setConsoleDrawerState({
     open = false,
     activeTab = "console",
     unreadCount = 0,
     errorCount = 0
   } = {}) {
+    lastConsoleDrawerState = { open, activeTab, unreadCount, errorCount };
     if (!btnToggleConsole) return;
     const isOpen = Boolean(open);
     const unread = Math.max(0, Number(unreadCount) || 0);
@@ -87,6 +91,7 @@ export function createStatusBarController({
   }
 
   function setDiagnosticsCount(errors = 0, warnings = 0) {
+    lastDiagnosticsCounts = { errors, warnings };
     const errCount = Math.max(0, Number(errors) || 0);
     const warnCount = Math.max(0, Number(warnings) || 0);
     if (typeof onDiagnosticsCountChange === "function") {
@@ -116,13 +121,25 @@ export function createStatusBarController({
 
   function syncWordWrapPressed(enabled = editor?.isWordWrapEnabled?.()) {
     if (btnWrap && enabled !== undefined) {
-      btnWrap.setAttribute("aria-pressed", String(Boolean(enabled)));
+      const val = String(Boolean(enabled));
+      btnWrap.setAttribute("aria-checked", val);
+      if (btnWrap.getAttribute?.("role") !== "menuitemcheckbox") {
+        btnWrap.setAttribute("aria-pressed", val);
+      } else {
+        btnWrap.removeAttribute?.("aria-pressed");
+      }
     }
   }
 
   function syncMinimapPressed(visible = editor?.isMinimapVisible?.()) {
     if (btnMinimap && visible !== undefined) {
-      btnMinimap.setAttribute("aria-pressed", String(Boolean(visible)));
+      const val = String(Boolean(visible));
+      btnMinimap.setAttribute("aria-checked", val);
+      if (btnMinimap.getAttribute?.("role") !== "menuitemcheckbox") {
+        btnMinimap.setAttribute("aria-pressed", val);
+      } else {
+        btnMinimap.removeAttribute?.("aria-pressed");
+      }
     }
   }
 
@@ -217,6 +234,12 @@ export function createStatusBarController({
     window.addEventListener("studio:language-change", () => {
       updateStatusBar();
       updateAssistantContextLabel();
+      if (lastConsoleDrawerState) {
+        setConsoleDrawerState(lastConsoleDrawerState);
+      }
+      if (lastDiagnosticsCounts) {
+        setDiagnosticsCount(lastDiagnosticsCounts.errors, lastDiagnosticsCounts.warnings);
+      }
     }, listenOpts);
   }
 

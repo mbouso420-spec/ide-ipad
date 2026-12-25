@@ -1,11 +1,15 @@
 {
+  "id": "./",
   "name": "Studio IDE",
   "short_name": "Studio IDE",
-  "description": "Entorno de desarrollo web personal para iPadOS y escritorio con asistencia de inteligencia artificial.",
+  "description": "IDE web y PWA open-source (MIT), local-first y offline-first para iPadOS y escritorio con 14+ lenguajes, vista previa aislada, GitHub y asistencia de IA opcional.",
+  "lang": "es",
+  "dir": "ltr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
+  "categories": ["developer tools", "productivity", "utilities"],
   "background_color": "#10131a",
   "theme_color": "#10131a",
   "icons": [
@@ -38,6 +42,50 @@
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Abrir editor",
+      "short_name": "Editor",
+      "description": "Abrir el espacio de trabajo de Studio IDE",
+      "url": "./",
+      "icons": [
+        {
+          "src": "./assets/icon-512.png",
+          "sizes": "512x512",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Términos y privacidad",
+      "short_name": "Legal",
+      "description": "Consultar términos de uso, privacidad y almacenamiento local",
+      "url": "./legal.html",
+      "icons": [
+        {
+          "src": "./assets/icon-512.png",
+          "sizes": "512x512",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "./docs/screenshots/01-studio-ide-overview.png",
+      "sizes": "2560x1640",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Studio IDE — Interfaz principal con explorador, editor y asistente IA"
+    },
+    {
+      "src": "./docs/screenshots/02-live-preview-responsive.png",
+      "sizes": "2560x1640",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Vista previa en vivo responsiva con marcos de iPhone e iPad"
     }
   ]
 }

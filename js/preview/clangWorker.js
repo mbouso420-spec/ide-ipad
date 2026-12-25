@@ -280,7 +280,17 @@ export async function compileAndRunWithClang({
 if (typeof window === "undefined" && typeof self !== "undefined" && typeof self.postMessage === "function") {
   self.addEventListener("message", async (event) => {
     const msg = event?.data;
-    if (!msg || typeof msg.id === "undefined") return;
+    if (!msg || typeof msg !== "object") return;
+
+    if (msg.type === "clearCache" || msg.action === "clearCache") {
+      clearCompiledBinaryCache();
+      if (typeof msg.id !== "undefined") {
+        self.postMessage({ id: msg.id, type: "result", ok: true, cleared: true });
+      }
+      return;
+    }
+
+    if (typeof msg.id === "undefined") return;
 
     if (msg.action === "compileAndRun") {
       try {
@@ -291,6 +301,7 @@ if (typeof window === "undefined" && typeof self !== "undefined" && typeof self.
           files: rawPayload.files && typeof rawPayload.files === "object" ? rawPayload.files : {},
           extraSources: Array.isArray(rawPayload.extraSources) ? rawPayload.extraSources : [],
           stdin: typeof rawPayload.stdin === "string" ? rawPayload.stdin : "",
+          optLevel: typeof rawPayload.optLevel === "string" ? rawPayload.optLevel : undefined,
           onPhase: (phase) => {
             self.postMessage({ id: msg.id, type: "phase", phase });
           }

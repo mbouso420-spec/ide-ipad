@@ -63,11 +63,6 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     if (!includeInput || !excludeInput) {
       const filtersRow = document.createElement("div");
       filtersRow.className = "search-filters-row";
-      if (filtersRow.style) {
-        filtersRow.style.display = "grid";
-        filtersRow.style.gridTemplateColumns = "1fr 1fr";
-        filtersRow.style.gap = "var(--space-xs, 6px)";
-      }
 
       if (!includeInput) {
         includeInput = document.createElement("input");
@@ -103,11 +98,6 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     if (!replaceInput || !replaceAllBtn) {
       const replaceRow = document.createElement("div");
       replaceRow.className = "search-replace-row";
-      if (replaceRow.style) {
-        replaceRow.style.display = "flex";
-        replaceRow.style.alignItems = "center";
-        replaceRow.style.gap = "var(--space-xs, 6px)";
-      }
 
       if (!replaceInput) {
         replaceInput = document.createElement("input");
@@ -120,9 +110,6 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
         replaceInput.placeholder = t("search.replace.placeholder");
         replaceInput.autocomplete = "off";
         replaceInput.spellcheck = false;
-        if (replaceInput.style) {
-          replaceInput.style.flex = "1";
-        }
       }
 
       if (!replaceAllBtn) {
@@ -130,7 +117,8 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
         replaceAllBtn.type = "button";
         replaceAllBtn.id = "btn-global-replace-all";
         replaceAllBtn.className = "btn btn-secondary btn-sm";
-        replaceAllBtn.textContent = "Reemplazar todo";
+        replaceAllBtn.textContent = t("search.replaceAll");
+        replaceAllBtn.setAttribute("data-i18n", "search.replaceAll");
         replaceAllBtn.disabled = true;
       }
 
@@ -142,18 +130,11 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     if (!replacePreviewEl) {
       replacePreviewEl = document.createElement("div");
       replacePreviewEl.id = "global-search-replace-preview";
-      replacePreviewEl.className = "search-replace-preview";
+      replacePreviewEl.className = "search-replace-preview search-preview-box";
       replacePreviewEl.hidden = true;
       replacePreviewEl.setAttribute("role", "region");
-      replacePreviewEl.setAttribute("aria-label", "Vista previa de reemplazo masivo");
-      if (replacePreviewEl.style) {
-        replacePreviewEl.style.border = "var(--rule-hair, 1px) solid var(--color-rule, #334155)";
-        replacePreviewEl.style.borderRadius = "var(--radius-card, 8px)";
-        replacePreviewEl.style.background = "var(--color-paper-2, rgba(15, 23, 42, 0.45))";
-        replacePreviewEl.style.padding = "var(--space-sm, 10px)";
-        replacePreviewEl.style.marginTop = "var(--space-xs, 6px)";
-        replacePreviewEl.style.fontSize = "var(--text-xs, 12px)";
-      }
+      replacePreviewEl.setAttribute("aria-label", t("search.replacePreview.aria"));
+      replacePreviewEl.setAttribute("data-i18n-aria-label", "search.replacePreview.aria");
       if (typeof headerHost.appendChild === "function") {
         headerHost.appendChild(replacePreviewEl);
         mountedNodes.push(replacePreviewEl);
@@ -191,7 +172,7 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     flatMatchItems = [];
     renderedRows = [];
     selectedIndex = 0;
-    renderEmptyState("Escribí un texto o expresión regular para buscar en todo el proyecto.");
+    renderEmptyState(t("search.emptyPrompt"));
     if (!dialog.open) {
       dialog.showModal();
     }
@@ -223,6 +204,7 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     if (resultsEl) {
       resultsEl.innerHTML = "";
     }
+    input?.removeAttribute?.("aria-activedescendant");
   }
 
   function close() {
@@ -248,7 +230,7 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
       selectedIndex = 0;
       lastSearchResult = null;
       updateReplaceButtonState();
-      renderEmptyState("Escribí un texto o expresión regular para buscar en todo el proyecto.");
+      renderEmptyState(t("search.emptyPrompt"));
       return;
     }
 
@@ -301,25 +283,25 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
 
     pendingPreview = preview;
     const repText = preview.totalReplacements === 1
-      ? "1 reemplazo"
-      : `${preview.totalReplacements} reemplazos`;
+      ? t("search.repOne")
+      : t("search.repMany", { count: preview.totalReplacements });
     const filesText = preview.filesAffected === 1
-      ? "1 archivo"
-      : `${preview.filesAffected} archivos`;
+      ? t("search.fileOne")
+      : t("search.fileMany", { count: preview.filesAffected });
 
     const samplesHtml = preview.samples.map((sample) => {
       const linesHtml = sample.lines.map((ln) => `
-        <div class="search-preview-line code-font" style="margin-top:4px;padding:4px 6px;border-radius:4px;background:var(--color-editor-bg, rgba(0,0,0,0.2));overflow:hidden;text-overflow:ellipsis;">
-          <div style="opacity:0.75;">L${ln.line} − ${escapeHtml(ln.before)}</div>
-          <div style="font-weight:600;">L${ln.line} + ${escapeHtml(ln.after)}</div>
+        <div class="search-preview-line search-preview-item code-font">
+          <div class="search-preview-line-before">L${ln.line} − ${escapeHtml(ln.before)}</div>
+          <div class="search-preview-line-after">L${ln.line} + ${escapeHtml(ln.after)}</div>
         </div>
       `).join("");
       const omittedLinesHtml = sample.omittedLines > 0
-        ? `<div style="opacity:0.7;margin-top:2px;">… y ${sample.omittedLines} línea(s) más en este archivo</div>`
+        ? `<div class="search-preview-muted">${escapeHtml(t("search.omittedLines", { count: sample.omittedLines }))}</div>`
         : "";
       return `
-        <div class="search-preview-file" style="margin-top:6px;">
-          <div style="font-weight:600;">${escapeHtml(sample.path)} <span style="opacity:0.7;">(${sample.totalMatches})</span></div>
+        <div class="search-preview-file">
+          <div class="search-preview-file-title">${escapeHtml(sample.path)} <span class="search-preview-muted">(${sample.totalMatches})</span></div>
           ${linesHtml}
           ${omittedLinesHtml}
         </div>
@@ -327,36 +309,25 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     }).join("");
 
     const omittedFilesHtml = preview.omittedFiles > 0
-      ? `<div class="search-preview-more" style="opacity:0.75;margin-top:6px;">… y ${preview.omittedFiles} archivo(s) más.</div>`
+      ? `<div class="search-preview-more">${escapeHtml(t("search.omittedFiles", { count: preview.omittedFiles }))}</div>`
       : "";
 
     replacePreviewEl.innerHTML = "";
 
     const previewHeader = document.createElement("div");
     previewHeader.className = "search-replace-preview-header";
-    if (previewHeader.style) {
-      previewHeader.style.display = "flex";
-      previewHeader.style.alignItems = "center";
-      previewHeader.style.justifyContent = "space-between";
-      previewHeader.style.gap = "8px";
-      previewHeader.style.flexWrap = "wrap";
-    }
 
     const summaryTitle = document.createElement("strong");
-    summaryTitle.textContent = `Vista previa: ${repText} en ${filesText}`;
+    summaryTitle.textContent = t("search.previewSummary", { replacements: repText, files: filesText });
 
     const actionsWrap = document.createElement("div");
-    actionsWrap.className = "search-replace-preview-actions";
-    if (actionsWrap.style) {
-      actionsWrap.style.display = "flex";
-      actionsWrap.style.gap = "6px";
-    }
+    actionsWrap.className = "search-replace-preview-actions search-replace-actions";
 
     const confirmBtn = document.createElement("button");
     confirmBtn.type = "button";
     confirmBtn.id = "btn-confirm-replace-all";
     confirmBtn.className = "btn btn-primary btn-sm";
-    confirmBtn.textContent = "Confirmar reemplazo";
+    confirmBtn.textContent = t("search.confirmReplace");
     confirmBtn.addEventListener("click", () => {
       confirmReplaceAll();
     }, listenOpts);
@@ -365,7 +336,7 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     cancelBtn.type = "button";
     cancelBtn.id = "btn-cancel-replace-all";
     cancelBtn.className = "btn btn-ghost btn-sm";
-    cancelBtn.textContent = "Cancelar";
+    cancelBtn.textContent = t("common.cancel");
     cancelBtn.addEventListener("click", () => {
       hideReplacePreview();
     }, listenOpts);
@@ -376,12 +347,7 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     previewHeader.appendChild(actionsWrap);
 
     const samplesContainer = document.createElement("div");
-    samplesContainer.className = "search-replace-preview-samples";
-    if (samplesContainer.style) {
-      samplesContainer.style.maxHeight = "180px";
-      samplesContainer.style.overflowY = "auto";
-      samplesContainer.style.marginTop = "4px";
-    }
+    samplesContainer.className = "search-replace-preview-samples search-preview-list";
     samplesContainer.innerHTML = `${samplesHtml}${omittedFilesHtml}`;
 
     replacePreviewEl.appendChild(previewHeader);
@@ -446,17 +412,18 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     }
     if (statsEl) {
       const repLabel = replaceRes.totalReplacements === 1
-        ? "1 reemplazo"
-        : `${replaceRes.totalReplacements} reemplazos`;
+        ? t("search.repOne")
+        : t("search.repMany", { count: replaceRes.totalReplacements });
       const fileLabel = replaceRes.filesAffected === 1
-        ? "1 archivo"
-        : `${replaceRes.filesAffected} archivos`;
-      statsEl.textContent = `Reemplazo aplicado: ${repLabel} en ${fileLabel}`;
+        ? t("search.fileOne")
+        : t("search.fileMany", { count: replaceRes.filesAffected });
+      statsEl.textContent = t("search.replaceApplied", { replacements: repLabel, files: fileLabel });
     }
   }
 
   function renderEmptyState(message) {
     renderedRows = [];
+    input?.removeAttribute?.("aria-activedescendant");
     if (statsEl) statsEl.textContent = "";
     if (resultsEl) {
       resultsEl.innerHTML = `<div class="search-empty-state"><p>${escapeHtml(message)}</p></div>`;
@@ -465,7 +432,8 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
 
   function renderErrorState(err) {
     renderedRows = [];
-    if (statsEl) statsEl.textContent = "Error en la búsqueda";
+    input?.removeAttribute?.("aria-activedescendant");
+    if (statsEl) statsEl.textContent = t("search.error");
     if (resultsEl) {
       resultsEl.innerHTML = `<div class="search-error-state"><p>${escapeHtml(err)}</p></div>`;
     }
@@ -477,21 +445,23 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     renderedRows = [];
 
     if (totalMatches === 0) {
-      statsEl.textContent = "Sin coincidencias";
+      input?.removeAttribute?.("aria-activedescendant");
+      statsEl.textContent = t("search.noMatches");
       resultsEl.innerHTML = `
         <div class="search-empty-state">
-          <p>No se encontraron coincidencias para "<strong>${escapeHtml(query)}</strong>"</p>
+          <p>${escapeHtml(t("search.noMatchesFor", { query }))}</p>
         </div>
       `;
       return;
     }
 
-    const matchText = totalMatches === 1 ? "1 coincidencia" : `${totalMatches} coincidencias`;
-    const filesText = filesMatched === 1 ? "1 archivo" : `${filesMatched} archivos`;
-    statsEl.textContent = `${matchText} en ${filesText}`;
+    const matchText = totalMatches === 1 ? t("search.matchOne") : t("search.matchMany", { count: totalMatches });
+    const filesText = filesMatched === 1 ? t("search.fileOne") : t("search.fileMany", { count: filesMatched });
+    statsEl.textContent = t("search.matchesSummary", { matches: matchText, files: filesText });
 
     const container = document.createElement("div");
     container.className = "search-results-list";
+    container.setAttribute?.("role", "listbox");
     const groupFrag = typeof document.createDocumentFragment === "function"
       ? document.createDocumentFragment()
       : null;
@@ -522,6 +492,9 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
         const itemIdx = flatIdx++;
         const matchRow = document.createElement("button");
         matchRow.type = "button";
+        matchRow.id = `global-search-option-${itemIdx}`;
+        matchRow.setAttribute?.("role", "option");
+        matchRow.setAttribute?.("aria-selected", String(itemIdx === selectedIndex));
         matchRow.className = "search-match-row";
         if (itemIdx === selectedIndex) {
           matchRow.classList.add("is-selected");
@@ -550,6 +523,9 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     if (groupFrag) container.appendChild(groupFrag);
     resultsEl.innerHTML = "";
     resultsEl.appendChild(container);
+    if (renderedRows[selectedIndex]?.id) {
+      input?.setAttribute?.("aria-activedescendant", renderedRows[selectedIndex].id);
+    }
   }
 
   function highlightSnippet(text, start, end) {
@@ -564,11 +540,17 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     const prevIdx = selectedIndex;
     selectedIndex = Math.max(0, Math.min(newIdx, flatMatchItems.length - 1));
     if (prevIdx !== selectedIndex) {
-      renderedRows[prevIdx]?.classList.remove("is-selected");
+      const prevRow = renderedRows[prevIdx];
+      prevRow?.classList.remove("is-selected");
+      prevRow?.setAttribute?.("aria-selected", "false");
     }
     const nextRow = renderedRows[selectedIndex];
     if (nextRow) {
       nextRow.classList.add("is-selected");
+      nextRow.setAttribute?.("aria-selected", "true");
+      if (nextRow.id) {
+        input?.setAttribute?.("aria-activedescendant", nextRow.id);
+      }
       nextRow.scrollIntoView?.({ block: "nearest" });
     }
   }
@@ -635,6 +617,16 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       updateSelection(selectedIndex - 1);
+    } else if (e.key === "Home") {
+      if (flatMatchItems.length > 0) {
+        e.preventDefault();
+        updateSelection(0);
+      }
+    } else if (e.key === "End") {
+      if (flatMatchItems.length > 0) {
+        e.preventDefault();
+        updateSelection(flatMatchItems.length - 1);
+      }
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (debounceTimer !== null) {
@@ -671,6 +663,24 @@ export function initGlobalSearchModal({ getFiles, onSelectMatch, onReplaceAll })
     isRegex = !isRegex;
     return isRegex;
   });
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio:language-change", () => {
+      if (replaceAllBtn) {
+        replaceAllBtn.textContent = t("search.replaceAll");
+      }
+      if (replacePreviewEl) {
+        replacePreviewEl.setAttribute("aria-label", t("search.replacePreview.aria"));
+      }
+      if (dialog?.open) {
+        if (input?.value?.trim()) {
+          performSearch();
+        } else {
+          renderEmptyState(t("search.emptyPrompt"));
+        }
+      }
+    }, listenOpts);
+  }
 
   return {
     open,

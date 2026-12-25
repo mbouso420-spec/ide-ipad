@@ -1,0 +1,39 @@
+# Normalización de saltos de línea (LF por defecto en todo el proyecto)
+* text=auto eol=lf
+
+# Archivos de código, estilos, configuración y documentación
+*.js text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.xml text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.svg text eol=lf
+.editorconfig text eol=lf
+.gitattributes text eol=lf
+.gitignore text eol=lf
+
+# Scripts específicos de Windows
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Archivos binarios
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.wasm binary
+*.zip binary
+
+# Metadatos de GitHub Linguist
+tests/package-lock.json linguist-generated=true
+docs/screenshots/** linguist-documentation=true

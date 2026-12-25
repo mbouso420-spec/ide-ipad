@@ -57,7 +57,7 @@
           "image": "https://mbouso420-spec.github.io/ide-ipad/docs/screenshots/01-studio-ide-overview.png",
           "inLanguage": "es",
           "description": "IDE para iPad (iPadOS) y escritorio 100% web, local-first y offline-first con soporte para 14+ lenguajes, vista previa responsiva, sincronización con GitHub y asistente de IA gratuito.",
-          "softwareVersion": "1.9.1",
+          "softwareVersion": "1.9.2",
           "dateModified": "2026-12-24",
           "isAccessibleForFree": true,
           "license": "https://github.com/mbouso420-spec/ide-ipad/blob/main/LICENSE",
@@ -122,7 +122,9 @@
   </script>
 </head>
 <body data-left-open="true" data-right-open="true" data-symbols-visible="false">
+  <a href="#editor-main" class="skip-link" data-i18n="a11y.skipToEditor">Saltar al editor</a>
   <div class="ide-shell">
+    <h1 class="sr-only">Studio IDE</h1>
     <header class="ide-topbar surface-glass-bar">
       <div class="ide-topbar-left">
         <div class="ide-brand">
@@ -357,7 +359,7 @@
       ></div>
 
       <!-- Isla Central: Motor CodeMirror 6, pestañas cerrables, herramientas táctiles y barra de símbolos -->
-      <main class="ide-panel ide-panel-center surface-editor-solid" aria-label="Editor de código" data-i18n-aria-label="editor.panel.aria">
+      <main id="editor-main" class="ide-panel ide-panel-center surface-editor-solid" aria-label="Editor de código" data-i18n-aria-label="editor.panel.aria" tabindex="-1">
         <div class="editor-header-bar">
           <div id="editor-tabs" class="editor-tabs-scroll" role="tablist" aria-label="Archivos abiertos" data-i18n-aria-label="editor.tabs.aria"></div>
 
@@ -406,8 +408,8 @@
                   type="button"
                   id="btn-editor-wrap"
                   class="ide-overflow-item"
-                  role="menuitem"
-                  aria-pressed="true"
+                  role="menuitemcheckbox"
+                  aria-checked="true"
                   aria-label="Alternar ajuste de línea"
                   title="Ajuste automático de línea (Word Wrap)"
                   data-i18n-aria-label="editor.wrap.aria"
@@ -421,8 +423,8 @@
                   type="button"
                   id="btn-editor-minimap"
                   class="ide-overflow-item"
-                  role="menuitem"
-                  aria-pressed="true"
+                  role="menuitemcheckbox"
+                  aria-checked="true"
                   aria-label="Alternar minimapa"
                   title="Alternar vista previa en minimapa"
                   data-i18n-aria-label="editor.minimap.aria"
@@ -436,8 +438,8 @@
                   type="button"
                   id="btn-toggle-symbols"
                   class="ide-overflow-item"
-                  role="menuitem"
-                  aria-pressed="false"
+                  role="menuitemcheckbox"
+                  aria-checked="false"
                   aria-label="Alternar teclado táctil en pantalla y barra de símbolos"
                   title="Modo Teclado Físico activo: sin barra flotante de teclado virtual en iPad (tocá para abrir teclado en pantalla)"
                   data-i18n-aria-label="editor.symbolBar.aria"
@@ -1411,7 +1413,7 @@
               <button type="button" id="btn-search-regex" class="btn-toggle-search" aria-label="Usar expresión regular" title="Usar expresión regular" data-i18n-aria-label="search.regex.aria" data-i18n-title="search.regex.title" aria-pressed="false">.*</button>
             </div>
           </div>
-          <div id="global-search-stats" class="search-stats-bar"></div>
+          <div id="global-search-stats" class="search-stats-bar" aria-live="polite"></div>
         </div>
 
         <div id="global-search-results" class="search-results-viewport"></div>
@@ -1492,7 +1494,7 @@
             </div>
 
             <div class="setting-info-block">
-              <label class="setting-toggle" style="min-height: 44px;">
+              <label class="setting-toggle setting-toggle-tall">
                 <input type="checkbox" id="settings-strict-offline-preview">
                 <span data-i18n="settings.strictOffline.label">Modo offline estricto en Vista Previa</span>
               </label>
@@ -1545,6 +1547,26 @@
             <div id="settings-active-models-list" class="models-provider-list" role="list">
               <!-- Se puebla dinámicamente con providers activos y sus API keys -->
             </div>
+
+            <div class="setting-info-block">
+              <span class="setting-info-title" data-i18n="settings.models.paramsTitle">Parámetros de generación</span>
+              <div class="setting-field">
+                <label for="setting-ai-temperature" class="setting-label" data-i18n="settings.models.temperature.label">Temperatura (creatividad)</label>
+                <div class="setting-range-row">
+                  <input type="range" id="setting-ai-temperature" class="setting-range-control" min="0" max="1" step="0.05" value="0.25" aria-describedby="setting-ai-temperature-value">
+                  <output id="setting-ai-temperature-value" for="setting-ai-temperature" class="setting-range-value code-font">0.25</output>
+                </div>
+              </div>
+              <div class="setting-field">
+                <label for="setting-ai-context-budget" class="setting-label" data-i18n="settings.models.contextBudget.label">Presupuesto máximo de contexto</label>
+                <select id="setting-ai-context-budget" class="field-control">
+                  <option value="8000">8.000 tokens</option>
+                  <option value="16000">16.000 tokens</option>
+                  <option value="32000">32.000 tokens</option>
+                  <option value="64000">64.000 tokens</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           <!-- Pestaña 4: Atajos de Teclado -->
@@ -1578,6 +1600,16 @@
             <div class="setting-info-block">
               <span class="setting-info-title" data-i18n="settings.storage.title">Estado de Almacenamiento Local (IndexedDB)</span>
               <span id="setting-quota-text" class="setting-info-desc" data-i18n="settings.storage.calculating">Calculando espacio disponible…</span>
+            </div>
+
+            <div class="setting-info-block">
+              <span class="setting-info-title" data-i18n="settings.wasmCache.title">Caché offline de runtimes WASM</span>
+              <span id="wasm-cache-status" class="setting-info-desc" role="status" data-i18n="settings.wasmCache.loading">Calculando caché WASM offline…</span>
+              <div class="setting-inline-actions">
+                <button type="button" id="btn-clear-wasm-cache" class="btn btn-ghost btn-sm" data-i18n="settings.wasmCache.clear">
+                  Vaciar caché WASM offline
+                </button>
+              </div>
             </div>
 
             <div class="setting-info-block">
@@ -1640,7 +1672,7 @@
           <!-- Pestaña 6: Acerca de -->
           <div id="settings-panel-about" class="settings-tab-panel" data-tab="about" role="tabpanel" aria-labelledby="settings-tab-about" hidden>
             <div class="setting-info-block">
-              <span class="setting-info-title">Studio IDE v1.9.1</span>
+              <span class="setting-info-title">Studio IDE v1.9.2</span>
               <span class="setting-info-desc" data-i18n="settings.about.desc">
                 Entorno de desarrollo web 100% local-first y offline-first optimizado para iPadOS (PWA) y escritorio, con soporte para 14+ lenguajes, vista previa responsiva, sincronización con GitHub y asistencia de IA gratuita.
               </span>

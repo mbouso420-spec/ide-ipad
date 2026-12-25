@@ -23,6 +23,7 @@ export {
   getCachedUserRepositories,
   getGithubToken,
   isValidGithubRepoSegment,
+  parseGithubTokenMetadata,
   parseRepoFullName,
   RemoteAheadError,
   saveGithubToken,
@@ -251,23 +252,33 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
   }
 
   const rawTree = Array.isArray(treeData?.tree) ? treeData.tree : [];
-  const entries = rawTree
-    .map((node) => ({ node, safePath: sanitizeRemoteRepoPath(node?.path) }))
-    .filter(({ node, safePath }) => {
-      if (node.type !== "blob" || !safePath || !node.sha) return false;
-      // Los enlaces simbólicos (120000) no son archivos de texto editables: editarlos los convertiría en archivos comunes.
-      if (node.mode === "120000") return false;
-      if (isIgnoredRemoteRepoPath(safePath)) return false;
-      if (typeof node.size === "number" && node.size > getMaxRemoteFileBytes(safePath)) return false;
-      return true;
-    })
-    .map(({ node, safePath }) => ({
+  const skipped = { tooLarge: 0, symlinks: 0, submodules: 0, total: 0 };
+  const entries = [];
+  for (const node of rawTree) {
+    if (node?.mode === "160000" || node?.type === "commit") {
+      skipped.submodules += 1;
+      continue;
+    }
+    if (node?.mode === "120000") {
+      skipped.symlinks += 1;
+      continue;
+    }
+    const safePath = sanitizeRemoteRepoPath(node?.path);
+    if (node?.type !== "blob" || !safePath || !node?.sha) continue;
+    if (isIgnoredRemoteRepoPath(safePath)) continue;
+    if (typeof node.size === "number" && node.size > getMaxRemoteFileBytes(safePath)) {
+      skipped.tooLarge += 1;
+      continue;
+    }
+    entries.push({
       path: safePath,
       blobSha: node.sha,
       size: node.size || 0,
       mode: node.mode === "100755" ? "100755" : "100644",
       isBinary: isBinaryFile(safePath)
-    }));
+    });
+  }
+  skipped.total = skipped.tooLarge + skipped.symlinks + skipped.submodules;
 
   const isTruncated = Boolean(treeData?.truncated);
 
@@ -275,6 +286,7 @@ export async function fetchRepoTreeIndex({ token, owner, repo, branch }) {
     commitSha,
     isEmptyRepo: false,
     isTruncated,
+    skipped,
     branch,
     entries
   };
@@ -342,99 +354,139 @@ export async function downloadBatchBlobs({
   const total = items.length;
   onProgress?.(0, total);
 
-  const waitRetry = (ms) =>
+  const CONCURRENCY = Math.min(6, items.length);
+  if (CONCURRENCY === 0) {
+    return results;
+  }
+
+  const resultSlots = new Array(items.length);
+  let nextIdx = 0;
+  let fatalError = null;
+  const poolAbort = new AbortController();
+  let onExternalAbort = null;
+  if (signal) {
+    if (signal.aborted) {
+      throw createAbortError("Descarga cancelada.");
+    }
+    onExternalAbort = () => {
+      if (!poolAbort.signal.aborted) {
+        poolAbort.abort(createAbortError("Descarga cancelada."));
+      }
+    };
+    signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  const effectiveSignal = poolAbort.signal;
+
+  const waitRetrySliding = (ms) =>
     new Promise((resolve, reject) => {
-      if (signal?.aborted) {
+      if (effectiveSignal.aborted) {
         reject(createAbortError("Descarga cancelada."));
         return;
       }
       let onAbort = null;
       const timer = setTimeout(() => {
-        if (signal && onAbort) {
-          signal.removeEventListener("abort", onAbort);
+        if (onAbort) {
+          effectiveSignal.removeEventListener("abort", onAbort);
         }
         resolve();
       }, ms);
       if (typeof timer?.unref === "function") timer.unref();
-      if (signal) {
-        onAbort = () => {
-          clearTimeout(timer);
-          reject(createAbortError("Descarga cancelada."));
-        };
-        signal.addEventListener("abort", onAbort, { once: true });
-      }
+      onAbort = () => {
+        clearTimeout(timer);
+        reject(createAbortError("Descarga cancelada."));
+      };
+      effectiveSignal.addEventListener("abort", onAbort, { once: true });
     });
 
-  const CONCURRENCY = 6;
-  for (let i = 0; i < items.length; i += CONCURRENCY) {
-    if (signal?.aborted) {
-      throw createAbortError("Descarga cancelada.");
-    }
-    const batch = items.slice(i, i + CONCURRENCY);
-    const settled = await Promise.allSettled(
-      batch.map(async (item) => {
-        let lastErr = null;
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          if (signal?.aborted) {
-            throw createAbortError("Descarga cancelada.");
-          }
-          try {
-            const blob = await client.request("GET /repos/{owner}/{repo}/git/blobs/{file_sha}", {
-              owner,
-              repo,
-              file_sha: item.blobSha,
-              signal
-            });
-            const parsed = parseGithubBlobPayload(blob, { path: item.path, isBinary: item.isBinary });
-            completed += 1;
-            onProgress?.(completed, total);
-            return {
-              path: item.path,
-              blobSha: item.blobSha,
-              mode: item.mode || null,
-              isBinary: parsed.isBinary,
-              base64: parsed.base64,
-              content: parsed.content
-            };
-          } catch (err) {
-            lastErr = err;
-            if (attempt < 2 && isRetryableBatchBlobError(err) && !signal?.aborted) {
-              // No martillar la API si GitHub exige esperar más de 5 segundos (Retry-After alto)
-              if (Number(err.retryAfterSeconds) > 5 && typeof retryDelayMs !== "number") {
-                throw err;
-              }
-              const defaultDelay = attempt === 0 ? 250 : 600;
-              const waitMs =
-                typeof retryDelayMs === "number"
-                  ? retryDelayMs
-                  : err.retryAfterSeconds > 0
-                    ? Math.min(Number(err.retryAfterSeconds) * 1000, 5000)
-                    : defaultDelay;
-              if (waitMs > 0) {
-                await waitRetry(waitMs);
-              }
-              continue;
-            }
+  const downloadOneItem = async (item) => {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (effectiveSignal.aborted) {
+        throw createAbortError("Descarga cancelada.");
+      }
+      try {
+        const blob = await client.request("GET /repos/{owner}/{repo}/git/blobs/{file_sha}", {
+          owner,
+          repo,
+          file_sha: item.blobSha,
+          signal: effectiveSignal
+        });
+        const parsed = parseGithubBlobPayload(blob, { path: item.path, isBinary: item.isBinary });
+        return {
+          path: item.path,
+          blobSha: item.blobSha,
+          mode: item.mode || null,
+          isBinary: parsed.isBinary,
+          base64: parsed.base64,
+          content: parsed.content
+        };
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2 && isRetryableBatchBlobError(err) && !effectiveSignal.aborted) {
+          // No martillar la API si GitHub exige esperar más de 5 segundos (Retry-After alto)
+          if (Number(err.retryAfterSeconds) > 5 && typeof retryDelayMs !== "number") {
             throw err;
           }
+          const defaultDelay = attempt === 0 ? 250 : 600;
+          const waitMs =
+            typeof retryDelayMs === "number"
+              ? retryDelayMs
+              : err.retryAfterSeconds > 0
+                ? Math.min(Number(err.retryAfterSeconds) * 1000, 5000)
+                : defaultDelay;
+          if (waitMs > 0) {
+            await waitRetrySliding(waitMs);
+          }
+          continue;
         }
-        throw lastErr;
-      })
-    );
-    let fatalError = null;
-    for (const outcome of settled) {
-      if (outcome.status === "fulfilled" && outcome.value) {
-        results.push(outcome.value);
-      } else if (outcome.status === "rejected") {
-        completed += 1;
-        onProgress?.(completed, total);
-        if (!fatalError && (throwOnFailure || isFatalBatchBlobError(outcome.reason))) {
-          fatalError = outcome.reason;
-        }
+        throw err;
       }
     }
-    if (fatalError) {
-      throw fatalError;
+    throw lastErr;
+  };
+
+  try {
+    const worker = async () => {
+      while (!effectiveSignal.aborted) {
+        const idx = nextIdx++;
+        if (idx >= items.length) break;
+        const item = items[idx];
+        try {
+          const downloaded = await downloadOneItem(item);
+          resultSlots[idx] = downloaded;
+          completed += 1;
+          onProgress?.(completed, total);
+        } catch (err) {
+          completed += 1;
+          onProgress?.(completed, total);
+          if (!fatalError && (throwOnFailure || isFatalBatchBlobError(err))) {
+            fatalError = err;
+            if (!poolAbort.signal.aborted) {
+              poolAbort.abort(err);
+            }
+            return;
+          }
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+  } finally {
+    if (signal && onExternalAbort) {
+      signal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+
+  if (signal?.aborted) {
+    throw createAbortError("Descarga cancelada.");
+  }
+  if (fatalError) {
+    throw fatalError;
+  }
+  for (let i = 0; i < resultSlots.length; i += 1) {
+    if (resultSlots[i]) {
+      results.push(resultSlots[i]);
     }
   }
   return results;
@@ -451,6 +503,7 @@ export async function downloadRepoFiles({ token, owner, repo, branch, onProgress
       commitSha: index.commitSha,
       branch: index.branch || branch,
       isTruncated: Boolean(index.isTruncated),
+      skipped: index.skipped || { tooLarge: 0, symlinks: 0, submodules: 0, total: 0 },
       files: []
     };
   }
@@ -469,6 +522,7 @@ export async function downloadRepoFiles({ token, owner, repo, branch, onProgress
     commitSha: index.commitSha,
     branch: index.branch || branch,
     isTruncated: Boolean(index.isTruncated),
+    skipped: index.skipped || { tooLarge: 0, symlinks: 0, submodules: 0, total: 0 },
     files
   };
 }
@@ -515,28 +569,38 @@ export async function compareRemoteCommits({ token, owner, repo, base, head }) {
     basehead: `${cleanBase}...${cleanHead}`
   });
   const files = Array.isArray(data?.files) ? data.files : [];
-  const result = files
-    .map((f) => {
-      if (f?.mode === "120000") return null;
-      const safePath = sanitizeRemoteRepoPath(f?.filename);
-      if (!safePath || isIgnoredRemoteRepoPath(safePath)) return null;
-      if (f?.status !== "removed" && typeof f?.size === "number" && f.size > getMaxRemoteFileBytes(safePath)) {
-        return null;
-      }
-      const safePrevRaw = f?.previous_filename ? sanitizeRemoteRepoPath(f.previous_filename) || null : null;
-      const safePrev = safePrevRaw && !isIgnoredRemoteRepoPath(safePrevRaw) ? safePrevRaw : null;
-      return {
-        path: safePath,
-        previousPath: safePrev,
-        status: f.status,
-        blobSha: f.status === "removed" ? null : f.sha || null
-      };
-    })
-    .filter(Boolean);
+  const skipped = { tooLarge: 0, symlinks: 0, submodules: 0, total: 0 };
+  const result = [];
+  for (const f of files) {
+    if (f?.mode === "160000") {
+      skipped.submodules += 1;
+      continue;
+    }
+    if (f?.mode === "120000") {
+      skipped.symlinks += 1;
+      continue;
+    }
+    const safePath = sanitizeRemoteRepoPath(f?.filename);
+    if (!safePath || isIgnoredRemoteRepoPath(safePath)) continue;
+    if (f?.status !== "removed" && typeof f?.size === "number" && f.size > getMaxRemoteFileBytes(safePath)) {
+      skipped.tooLarge += 1;
+      continue;
+    }
+    const safePrevRaw = f?.previous_filename ? sanitizeRemoteRepoPath(f.previous_filename) || null : null;
+    const safePrev = safePrevRaw && !isIgnoredRemoteRepoPath(safePrevRaw) ? safePrevRaw : null;
+    result.push({
+      path: safePath,
+      previousPath: safePrev,
+      status: f.status,
+      blobSha: f.status === "removed" ? null : f.sha || null
+    });
+  }
+  skipped.total = skipped.tooLarge + skipped.symlinks + skipped.submodules;
   Object.defineProperty(result, "compareMeta", {
     value: {
       status: typeof data?.status === "string" ? data.status : null,
-      truncated: files.length >= 300
+      truncated: files.length >= 300,
+      skipped
     },
     enumerable: false
   });

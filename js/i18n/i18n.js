@@ -1,9 +1,4 @@
 import es from "./locales/es.js";
-import en from "./locales/en.js";
-import pt from "./locales/pt.js";
-import fr from "./locales/fr.js";
-import de from "./locales/de.js";
-import it from "./locales/it.js";
 
 export const LANGUAGE_STORAGE_KEY = "ide.ui.language";
 export const DEFAULT_LANGUAGE = "es";
@@ -21,14 +16,83 @@ export const SUPPORTED_LANGUAGE_CODES = Object.freeze(SUPPORTED_LOCALES.map((loc
 
 const LOCALE_SET = new Set(SUPPORTED_LANGUAGE_CODES);
 
-const LOCALES = Object.freeze({
-  es,
-  en,
-  pt,
-  fr,
-  de,
-  it
+const LOCALE_LOADERS = Object.freeze({
+  en: () => import("./locales/en.js"),
+  pt: () => import("./locales/pt.js"),
+  fr: () => import("./locales/fr.js"),
+  de: () => import("./locales/de.js"),
+  it: () => import("./locales/it.js")
 });
+
+const LOCALES = {
+  es
+};
+
+const inFlightLocaleLoads = new Map();
+
+function dispatchLanguageChange(lang) {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+    window.dispatchEvent(new CustomEvent("studio:language-change", { detail: { lang } }));
+  }
+}
+
+/**
+ * Indica si el diccionario de un idioma ya está cargado en memoria.
+ * @param {string} lang
+ * @returns {boolean}
+ */
+export function isLocaleLoaded(lang) {
+  const normalized = normalizeLanguage(lang);
+  return Boolean(normalized && Object.prototype.hasOwnProperty.call(LOCALES, normalized));
+}
+
+/**
+ * Registra un diccionario ya cargado en memoria (útil para SSR/tests/caché externa).
+ * @param {string} lang
+ * @param {Record<string, string>} dict
+ * @returns {boolean}
+ */
+export function registerLocale(lang, dict) {
+  const normalized = normalizeLanguage(lang);
+  if (!normalized || !dict || typeof dict !== "object") return false;
+  LOCALES[normalized] = dict;
+  return true;
+}
+
+/**
+ * Carga bajo demanda (dynamic `import()`) el diccionario de un idioma no base.
+ * Deduplica cargas concurrentes y cae de forma segura a `es` ante fallos offline.
+ * @param {string} lang
+ * @returns {Promise<Record<string, string>>}
+ */
+export async function loadLocale(lang) {
+  const normalized = normalizeLanguage(lang) || DEFAULT_LANGUAGE;
+  if (Object.prototype.hasOwnProperty.call(LOCALES, normalized)) {
+    return LOCALES[normalized];
+  }
+  const loader = LOCALE_LOADERS[normalized];
+  if (!loader) {
+    return LOCALES[DEFAULT_LANGUAGE];
+  }
+  if (inFlightLocaleLoads.has(normalized)) {
+    return inFlightLocaleLoads.get(normalized);
+  }
+  const promise = loader()
+    .then((mod) => {
+      const dict = mod?.default && typeof mod.default === "object" ? mod.default : null;
+      if (dict) {
+        LOCALES[normalized] = dict;
+        return dict;
+      }
+      return LOCALES[DEFAULT_LANGUAGE];
+    })
+    .catch(() => LOCALES[DEFAULT_LANGUAGE])
+    .finally(() => {
+      inFlightLocaleLoads.delete(normalized);
+    });
+  inFlightLocaleLoads.set(normalized, promise);
+  return promise;
+}
 
 function getStorageSafe() {
   try {
@@ -101,6 +165,7 @@ export function detectInitialLanguage() {
 }
 
 let activeLanguage = detectInitialLanguage();
+let languageChangeSeq = 0;
 
 /**
  * Devuelve el código de idioma activo.
@@ -182,13 +247,15 @@ export function applyTranslations(root = typeof document !== "undefined" ? docum
 
 /**
  * Cambia el idioma activo de la interfaz, opcionalmente persistiéndolo en localStorage
- * y re-aplicando todas las traducciones visibles. Dispara `studio:language-change` en `window`.
+ * y re-aplicando todas las traducciones visibles. Si el diccionario aún no está en memoria,
+ * inicia la carga diferida y vuelve a aplicar al resolverse. Dispara `studio:language-change` en `window`.
  * @param {string} lang
  * @param {{ persist?: boolean, apply?: boolean }} [options]
  * @returns {string}
  */
 export function setLanguage(lang, { persist = true, apply = true } = {}) {
   const normalized = normalizeLanguage(lang) || DEFAULT_LANGUAGE;
+  const seq = ++languageChangeSeq;
   activeLanguage = normalized;
 
   if (typeof document !== "undefined" && document.documentElement) {
@@ -203,24 +270,79 @@ export function setLanguage(lang, { persist = true, apply = true } = {}) {
     applyTranslations(document);
   }
 
-  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
-    window.dispatchEvent(new CustomEvent("studio:language-change", { detail: { lang: normalized } }));
+  dispatchLanguageChange(normalized);
+
+  if (!isLocaleLoaded(normalized)) {
+    void loadLocale(normalized).then((dict) => {
+      if (seq !== languageChangeSeq || activeLanguage !== normalized || (dict === LOCALES[DEFAULT_LANGUAGE] && normalized !== DEFAULT_LANGUAGE)) {
+        return;
+      }
+      if (apply && typeof document !== "undefined") {
+        applyTranslations(document);
+      }
+      dispatchLanguageChange(normalized);
+    });
   }
 
   return normalized;
 }
 
 /**
+ * Variante asíncrona de `setLanguage` que espera la carga diferida del diccionario antes de aplicar traducciones.
+ * @param {string} lang
+ * @param {{ persist?: boolean, apply?: boolean }} [options]
+ * @returns {Promise<string>}
+ */
+export async function setLanguageAsync(lang, { persist = true, apply = true } = {}) {
+  const normalized = normalizeLanguage(lang) || DEFAULT_LANGUAGE;
+  const seq = ++languageChangeSeq;
+  await loadLocale(normalized);
+  if (seq !== languageChangeSeq) {
+    return activeLanguage;
+  }
+  activeLanguage = normalized;
+
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.lang = normalized;
+  }
+
+  if (persist) {
+    writeSavedLanguage(normalized);
+  }
+
+  if (apply && typeof document !== "undefined") {
+    applyTranslations(document);
+  }
+
+  dispatchLanguageChange(normalized);
+  return normalized;
+}
+
+/**
  * Inicializa i18n sincronizando `<html lang>` y aplicando las traducciones iniciales en el DOM.
+ * Si el idioma detectado no es el base (`es`), dispara su carga diferida sin bloquear el arranque.
  * @returns {string}
  */
 export function initI18n() {
-  activeLanguage = detectInitialLanguage();
+  const detected = detectInitialLanguage();
+  const seq = ++languageChangeSeq;
+  activeLanguage = detected;
   if (typeof document !== "undefined") {
     if (document.documentElement) {
       document.documentElement.lang = activeLanguage;
     }
     applyTranslations(document);
+  }
+  if (!isLocaleLoaded(detected)) {
+    void loadLocale(detected).then((dict) => {
+      if (seq !== languageChangeSeq || activeLanguage !== detected || (dict === LOCALES[DEFAULT_LANGUAGE] && detected !== DEFAULT_LANGUAGE)) {
+        return;
+      }
+      if (typeof document !== "undefined") {
+        applyTranslations(document);
+      }
+      dispatchLanguageChange(detected);
+    });
   }
   return activeLanguage;
 }

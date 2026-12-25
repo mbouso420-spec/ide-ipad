@@ -6,6 +6,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import * as acorn from "acorn";
+import { SHELL_CACHE, RUNTIME_CACHE } from "./helpers/appMeta.js";
 
 import * as gh from "../js/github/githubService.js";
 import { buildRemotePullPlan } from "../js/github/githubMerge.js";
@@ -1463,8 +1464,8 @@ describe("Ronda 2 — Parte 3: Editor, UI, CSS, A11y y PWA", () => {
     assert.ok(/role="tabpanel"[^>]*aria-labelledby="settings-tab-appearance"/i.test(html));
 
     const sw = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-    assert.ok(sw.includes('SHELL_CACHE = "studio-ide-shell-v60"'));
-    assert.ok(sw.includes('RUNTIME_CACHE = "studio-ide-runtime-v2"'));
+    assert.ok(sw.includes(`SHELL_CACHE = "${SHELL_CACHE}"`));
+    assert.ok(sw.includes(`RUNTIME_CACHE = "${RUNTIME_CACHE}"`));
     assert.ok(sw.includes('response.type !== "opaque"'));
     assert.ok(sw.includes("ignoreSearch: true"));
     assert.ok(sw.includes("fetchWithTimeout"));

@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'self'; form-action 'none';">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="index, follow, max-snippet:-1">
-  <meta name="description" content="Términos y condiciones de uso, descargo de IA, política de privacidad (GDPR, CCPA, Ley 25.326 AAIP) y política de cookies y almacenamiento local de Studio IDE.">
+  <meta name="description" content="Términos y condiciones de uso, descargo de IA, política de privacidad (GDPR, CCPA, Ley 25.326 AAIP) y política de cookies y almacenamiento local de Studio IDE. Includes English summary.">
   <link rel="canonical" href="https://mbouso420-spec.github.io/ide-ipad/legal.html">
   <link rel="icon" type="image/png" sizes="512x512" href="./assets/icon-512.png">
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
@@ -127,13 +127,14 @@
         <a href="#menores">7. Menores</a>
         <a href="#licencias">8. Licencias</a>
         <a href="#derechos">9. Derechos y Ley 25.326</a>
+        <a href="#en" lang="en">EN Summary</a>
       </nav>
     </header>
 
     <section id="identidad">
       <h2>1. Identidad del Proyecto y Alcance</h2>
       <p>
-        Studio IDE es un proyecto independiente de código abierto sin fines comerciales, mantenido públicamente en <a href="https://github.com/mbouso420-spec/ide-ipad" target="_blank" rel="noopener noreferrer">github.com/mbouso420-spec/ide-ipad</a> por su autor (<code>mbouso420-spec</code>) y colaboradores.
+        Studio IDE es un proyecto independiente de código abierto sin fines comerciales, mantenido públicamente en <a href="https://github.com/mbouso420-spec/ide-ipad" target="_blank" rel="noopener noreferrer">github.com/mbouso420-spec/ide-ipad</a> por su autor, <strong>Mateo Bouso (<code>mbouso420-spec</code>)</strong>, y colaboradores.
       </p>
       <p>
         Este documento regula el uso de la instancia web publicada en <code>https://mbouso420-spec.github.io/ide-ipad/</code> y explica de forma transparente cómo se tratan los datos técnicos y el almacenamiento local en el navegador. Al acceder o utilizar Studio IDE, confirmás que leíste y aceptás estas condiciones.
@@ -189,7 +190,7 @@
 
       <h3>5.1 Tratamiento 100 % local y medidas de seguridad</h3>
       <p>
-        Todos tus proyectos, configuraciones y credenciales opcionales (PAT de GitHub o claves de IA) permanecen en tu navegador. El respaldo persistente en <code>IndexedDB</code> cifra credenciales localmente con <code>AES-GCM 256</code> mediante clave WebCrypto no exportable, y las bóvedas exportadas (<code>.vault.json</code>) se cifran en tu dispositivo con <code>AES-GCM 256</code> y <code>PBKDF2-SHA256</code> (600.000 iteraciones). La app aplica además CSP restrictiva, <code>referrerpolicy="no-referrer"</code>, <code>iframe sandbox</code> sin <code>allow-same-origin</code> y escaneo preventivo de secretos antes de publicar en GitHub.
+        Todos tus proyectos, configuraciones y credenciales opcionales (PAT de GitHub o claves de IA) permanecen en tu navegador. El respaldo persistente en <code>IndexedDB</code> cifra credenciales localmente con <code>AES-GCM 256</code> mediante clave WebCrypto no exportable, y las bóvedas exportadas (<code>.vault.json</code>) se cifran en tu dispositivo con <code>AES-GCM 256</code> y <code>PBKDF2-SHA256</code> (600.000 iteraciones). La aplicación principal declara una política CSP de orígenes autorizados que permite <code>'unsafe-eval'</code> e <code>'unsafe-inline'</code> únicamente en <code>script-src</code> para el editor, el transpilador y las utilidades locales en navegador, mientras que toda vista previa de código del usuario corre aislada dentro de un <code>iframe sandbox</code> sin <code>allow-same-origin</code> con CSP propia, <code>MessageChannel</code> autenticado por nonce, <code>referrerpolicy="no-referrer"</code> y escaneo preventivo de secretos antes de publicar en GitHub.
       </p>
 
       <h3>5.2 Sin Google Fonts remoto (protección de IP desde la carga inicial)</h3>
@@ -239,7 +240,7 @@
           </tr>
           <tr>
             <td><code>localStorage</code></td>
-            <td>Preferencias elegidas por vos (tema visual, idioma, fuente, paneles, modo offline estricto), respaldo de recuperación y claves si elegís modo persistente.</td>
+            <td>Preferencias elegidas por vos (tema visual, idioma, fuente, paneles, modo offline estricto, temperatura y presupuesto de contexto IA), <strong>hilos de chat IA (hasta 5 por proyecto)</strong>, <strong>historiales recientes de SQL y <code>stdin</code> C/C++</strong>, <strong>contadores de bloqueo anti-fuerza bruta (<em>lockout</em>)</strong>, respaldo de recuperación y claves/endpoints si elegís modo persistente.</td>
             <td>Local hasta que las elimines desde <em>Configuración</em> o borres los datos del sitio.</td>
           </tr>
           <tr>
@@ -279,7 +280,7 @@
         <li><strong>@yowasp/clang (LLVM/Clang WASI):</strong> Apache License 2.0 con LLVM Exception.</li>
       </ul>
       <p>
-        Si creés que algún archivo incluido en el código fuente público del repositorio vulnera derechos de autor o contiene un problema de seguridad, podés notificarlo directamente en <a href="https://github.com/mbouso420-spec/ide-ipad/issues" target="_blank" rel="noopener noreferrer">github.com/mbouso420-spec/ide-ipad/issues</a> para su revisión y corrección inmediata.
+        Si creés que algún archivo incluido en el código fuente público del repositorio vulnera derechos de autor (DMCA), podés notificarlo en <a href="https://github.com/mbouso420-spec/ide-ipad/issues" target="_blank" rel="noopener noreferrer">github.com/mbouso420-spec/ide-ipad/issues</a>. Para reportar <strong>vulnerabilidades de seguridad</strong>, no abras un Issue público: seguí nuestra <a href="https://github.com/mbouso420-spec/ide-ipad/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Política de Seguridad (<code>SECURITY.md</code>)</a> y usá <a href="https://github.com/mbouso420-spec/ide-ipad/security/advisories/new" target="_blank" rel="noopener noreferrer">GitHub Private Vulnerability Reporting</a>.
       </p>
     </section>
 
@@ -310,13 +311,31 @@
         <li><strong>Divisibilidad (<em>Severability</em>):</strong> si alguna cláusula de este documento fuera declarada nula o inaplicable por una autoridad competente, las restantes permanecerán plenamente vigentes.</li>
         <li><strong>Ley aplicable:</strong> estos términos se interpretan sin perjuicio de las normas imperativas de protección de datos y defensa del consumidor vigentes en la jurisdicción de residencia del usuario.</li>
         <li><strong>Actualizaciones:</strong> podemos actualizar este documento cuando se incorporen nuevas integraciones o cambios regulatorios; la fecha de vigencia figura siempre en el encabezado.</li>
-        <li><strong>Contacto directo:</strong> consultas legales, de privacidad o de seguridad vía <a href="https://github.com/mbouso420-spec/ide-ipad/issues" target="_blank" rel="noopener noreferrer">github.com/mbouso420-spec/ide-ipad/issues</a> (repositorio oficial del titular <a href="https://github.com/mbouso420-spec" target="_blank" rel="noopener noreferrer">@mbouso420-spec</a>).</li>
+        <li><strong>Contacto directo:</strong> consultas legales o de privacidad vía <a href="https://github.com/mbouso420-spec/ide-ipad/issues" target="_blank" rel="noopener noreferrer">github.com/mbouso420-spec/ide-ipad/issues</a>; reportes de <strong>seguridad</strong> de forma privada vía <a href="https://github.com/mbouso420-spec/ide-ipad/security/advisories/new" target="_blank" rel="noopener noreferrer">GitHub Private Vulnerability Reporting</a> (ver <a href="https://github.com/mbouso420-spec/ide-ipad/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer"><code>SECURITY.md</code></a>). Repositorio oficial de <strong>Mateo Bouso (<a href="https://github.com/mbouso420-spec" target="_blank" rel="noopener noreferrer">@mbouso420-spec</a>)</strong>.</li>
       </ul>
+    </section>
+
+    <section id="en" lang="en">
+      <h2>English Summary — Terms, Privacy, AI Disclaimer &amp; Storage Policy</h2>
+      <p>
+        This is a concise English summary for international users of <strong>Studio IDE</strong> (available in 6 languages: ES, EN, PT, FR, DE, IT). The full legally binding text above is written in Spanish and includes mandatory statutory notices under Argentina's Law No. 25.326.
+      </p>
+      <ul>
+        <li><strong>Project &amp; Ownership:</strong> Studio IDE is a free, open-source project maintained by <strong>Mateo Bouso (<code>mbouso420-spec</code>)</strong> under the <a href="https://github.com/mbouso420-spec/ide-ipad/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>, provided «as is» without warranties. You retain 100% ownership of your code and projects. Always keep external backups (<code>.zip</code>, GitHub, Gist, or <code>.vault.json</code>), as browsers may evict local storage.</li>
+        <li><strong>Acceptable Use &amp; Liability:</strong> Do not use Studio IDE for malware, unauthorized attacks, or copyright infringement. The author and contributors are not liable for data loss, third-party API quotas/charges, or accidental exposure of secrets on external repositories.</li>
+        <li><strong>AI Disclaimer:</strong> Optional AI integrations (Google Gemini, Groq, OpenRouter, Mistral, or user-configured OpenAI-compatible endpoints) connect directly from your browser using your own API key. AI outputs may contain bugs, hallucinations, or insecure code — you are solely responsible for reviewing and testing code before using or deploying it.</li>
+        <li><strong>Privacy &amp; Zero Tracking:</strong> Zero backend owned by Studio IDE, zero telemetry, zero advertising/tracking cookies, zero data sales (CCPA/CPRA), and <strong>zero remote Google Fonts requests</strong> (system fonts only, preventing automatic IP transmission on initial load). Optional connections go directly from your browser to GitHub Pages, technical CDNs (<code>esm.sh</code>, jsDelivr on demand for WASM runtimes), or services you explicitly configure.</li>
+        <li><strong>Security Architecture:</strong> Optional credentials are backed up in <code>IndexedDB</code> encrypted with <code>AES-GCM 256</code> (non-extractable WebCrypto key), and exported <code>.vault.json</code> files use <code>AES-GCM 256</code> + <code>PBKDF2-SHA256</code> (600,000 iterations). The main shell CSP permits <code>'unsafe-eval'</code> and <code>'unsafe-inline'</code> in <code>script-src</code> strictly for the local editor and transpilers, while all user previews run inside an isolated <code>iframe sandbox</code> without <code>allow-same-origin</code> and nonce-authenticated <code>MessageChannel</code> bridges.</li>
+        <li><strong>Functional Browser Storage (ePrivacy):</strong> Strictly necessary local storage only: <code>IndexedDB</code> (projects, files, encrypted credential backups), <code>localStorage</code> (UI preferences, AI chat threads up to 5/project, SQL/<code>stdin</code> histories, lockout counters, persistent keys/endpoints if chosen), <code>sessionStorage</code> (session-only keys), and <code>Cache Storage</code> (offline App Shell + dedicated WASM cache). Clear anytime via <em>Settings</em> or browser site data controls.</li>
+        <li><strong>Age &amp; Rights (GDPR / CCPA / Law 25.326):</strong> Not directed to children under 13 (or 16 in the EEA without parental consent). Export, edit, or delete your data locally at any time.</li>
+        <li><strong>Security Reports &amp; Contact:</strong> Do <strong>not</strong> report security vulnerabilities in public Issues. Follow <a href="https://github.com/mbouso420-spec/ide-ipad/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer"><code>SECURITY.md</code></a> and use <a href="https://github.com/mbouso420-spec/ide-ipad/security/advisories/new" target="_blank" rel="noopener noreferrer">GitHub Private Vulnerability Reporting</a>. Non-sensitive legal or DMCA inquiries may be submitted via <a href="https://github.com/mbouso420-spec/ide-ipad/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
+      </ul>
+      <p style="margin-bottom:0;"><a href="#identidad">↑ Volver al texto legal completo en español</a></p>
     </section>
 
     <footer>
       <p style="margin:0;">
-        © 2026 Studio IDE · Código abierto bajo Licencia MIT · <a href="./">Abrir Studio IDE</a> · <a href="./llms.txt">llms.txt</a> · <a href="https://github.com/mbouso420-spec/ide-ipad" target="_blank" rel="noopener noreferrer">GitHub</a>
+        © 2026 Mateo Bouso (mbouso420-spec) · Studio IDE · Licencia MIT · <a href="./">Abrir Studio IDE</a> · <a href="./llms.txt">llms.txt</a> · <a href="https://github.com/mbouso420-spec/ide-ipad/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a> · <a href="https://github.com/mbouso420-spec/ide-ipad" target="_blank" rel="noopener noreferrer">GitHub</a>
       </p>
     </footer>
   </main>

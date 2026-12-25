@@ -79,10 +79,10 @@
 
   --color-error: oklch(73% 0.145 25);
   --color-error-soft: oklch(56% 0.15 25 / 0.13);
-  --color-success: oklch(66% 0.14 152);
-  --color-success-soft: oklch(66% 0.14 152 / 0.15);
-  --color-warning: oklch(74% 0.14 75);
-  --color-warning-soft: oklch(74% 0.14 75 / 0.16);
+  --color-success: oklch(78% 0.14 152);
+  --color-success-soft: oklch(66% 0.14 152 / 0.13);
+  --color-warning: oklch(83% 0.13 78);
+  --color-warning-soft: oklch(74% 0.14 75 / 0.12);
   --color-highlight-bg: oklch(80% 0.14 82);
   --color-highlight-ink: oklch(15% 0.015 255);
 
@@ -111,6 +111,7 @@
   --symbol-key-height: 34px;
   --left-panel-w: 256px;
   --right-panel-w: 340px;
+  --preview-dock-w: 440px;
   --bottom-drawer-h: 210px;
   --resizer-track: 8px;
   --tracking-display: -0.015em;
@@ -136,10 +137,17 @@
   --lang-text: oklch(70% 0.02 255);
 
   /* Capas Z */
+  --z-local-sticky: 2;
+  --z-device-chrome: 4;
+  --z-editor-overlay: 5;
+  --z-editor-divider: 6;
+  --z-device-cutout: 6;
   --z-raised: 10;
   --z-sticky: 200;
   --z-sticky-nav: 300;
   --z-modal: 400;
+  --z-context-menu: 410;
+  --z-tooltip: 9999;
 }
 
 /* ==========================================================================
@@ -181,7 +189,7 @@
   --color-accent-text: oklch(80% 0.14 325);
   --color-accent-ink: oklch(15% 0.02 285);
   --color-focus: oklch(74% 0.16 325);
-  --color-warning-soft: oklch(78% 0.14 80 / 0.16);
+  --color-warning-soft: oklch(78% 0.14 80 / 0.12);
   --color-highlight-bg: oklch(84% 0.14 85);
   --color-highlight-ink: oklch(15% 0.02 285);
 }
@@ -221,7 +229,7 @@
   --color-accent-text: oklch(82% 0.09 220);
   --color-accent-ink: oklch(15% 0.02 245);
   --color-focus: oklch(74% 0.11 220);
-  --color-warning-soft: oklch(78% 0.12 80 / 0.16);
+  --color-warning-soft: oklch(78% 0.12 80 / 0.12);
   --color-highlight-bg: oklch(83% 0.12 85);
   --color-highlight-ink: oklch(16% 0.02 245);
 }
@@ -261,7 +269,7 @@
   --color-accent-text: oklch(88% 0.14 95);
   --color-accent-ink: oklch(15% 0.01 60);
   --color-focus: oklch(78% 0.16 95);
-  --color-warning-soft: oklch(78% 0.15 80 / 0.16);
+  --color-warning-soft: oklch(78% 0.15 80 / 0.12);
   --color-highlight-bg: oklch(84% 0.15 90);
   --color-highlight-ink: oklch(15% 0.01 60);
 }
@@ -303,11 +311,11 @@
 
   --color-accent: oklch(68% 0.16 258);
   --color-accent-hover: oklch(73% 0.16 258);
-  --color-accent-soft: oklch(68% 0.16 258 / 0.2);
-  --color-accent-text: oklch(79% 0.13 255);
+  --color-accent-soft: oklch(68% 0.16 258 / 0.16);
+  --color-accent-text: oklch(82% 0.12 255);
   --color-accent-ink: oklch(14% 0.02 268);
   --color-focus: oklch(74% 0.15 258);
-  --color-warning-soft: oklch(76% 0.14 76 / 0.16);
+  --color-warning-soft: oklch(76% 0.14 76 / 0.12);
   --color-highlight-bg: oklch(82% 0.14 80);
   --color-highlight-ink: oklch(14% 0.02 268);
 }
@@ -344,11 +352,11 @@
 
   --color-accent: oklch(75% 0.15 305);
   --color-accent-hover: oklch(80% 0.15 305);
-  --color-accent-soft: oklch(75% 0.15 305 / 0.2);
-  --color-accent-text: oklch(83% 0.12 305);
+  --color-accent-soft: oklch(75% 0.15 305 / 0.16);
+  --color-accent-text: oklch(86% 0.1 305);
   --color-accent-ink: oklch(15% 0.02 280);
   --color-focus: oklch(78% 0.14 305);
-  --color-warning-soft: oklch(80% 0.13 82 / 0.16);
+  --color-warning-soft: oklch(80% 0.13 82 / 0.12);
   --color-highlight-bg: oklch(85% 0.13 85);
   --color-highlight-ink: oklch(15% 0.02 280);
 }
@@ -385,11 +393,11 @@
 
   --color-accent: oklch(78% 0.15 76);
   --color-accent-hover: oklch(83% 0.15 76);
-  --color-accent-soft: oklch(78% 0.15 76 / 0.2);
-  --color-accent-text: oklch(85% 0.13 80);
+  --color-accent-soft: oklch(78% 0.15 76 / 0.16);
+  --color-accent-text: oklch(88% 0.12 80);
   --color-accent-ink: oklch(15% 0.012 70);
   --color-focus: oklch(80% 0.15 76);
-  --color-warning-soft: oklch(78% 0.15 76 / 0.18);
+  --color-warning-soft: oklch(78% 0.15 76 / 0.12);
   --color-highlight-bg: oklch(83% 0.15 82);
   --color-highlight-ink: oklch(15% 0.012 70);
 }
@@ -430,7 +438,7 @@
   --color-accent-text: oklch(82% 0.13 185);
   --color-accent-ink: oklch(10% 0.01 250);
   --color-focus: oklch(78% 0.14 185);
-  --color-warning-soft: oklch(78% 0.14 78 / 0.18);
+  --color-warning-soft: oklch(78% 0.14 78 / 0.12);
   --color-highlight-bg: oklch(84% 0.14 84);
   --color-highlight-ink: oklch(10% 0.01 250);
 }
@@ -477,8 +485,8 @@
   --color-error-soft: oklch(55% 0.16 25 / 0.12);
   --color-success: oklch(43% 0.14 152);
   --color-success-soft: oklch(52% 0.14 152 / 0.14);
-  --color-warning: oklch(52% 0.15 72);
-  --color-warning-soft: oklch(52% 0.15 72 / 0.14);
+  --color-warning: oklch(43% 0.13 72);
+  --color-warning-soft: oklch(52% 0.15 72 / 0.12);
   --color-highlight-bg: oklch(88% 0.13 88);
   --color-highlight-ink: oklch(18% 0.02 255);
 
@@ -548,8 +556,8 @@
   --color-error-soft: oklch(55% 0.16 25 / 0.13);
   --color-success: oklch(44% 0.13 145);
   --color-success-soft: oklch(52% 0.13 145 / 0.14);
-  --color-warning: oklch(50% 0.15 72);
-  --color-warning-soft: oklch(50% 0.15 72 / 0.14);
+  --color-warning: oklch(42% 0.13 72);
+  --color-warning-soft: oklch(50% 0.15 72 / 0.12);
   --color-highlight-bg: oklch(85% 0.14 84);
   --color-highlight-ink: oklch(20% 0.025 220);
 
@@ -575,4 +583,13 @@
   --lang-json: oklch(47% 0.14 74);
   --lang-image: oklch(44% 0.13 168);
   --lang-text: oklch(45% 0.02 220);
+}
+
+/* Objetivos táctiles mínimos >= 44px en pantallas táctiles (iPadOS / iOS) */
+@media (pointer: coarse) {
+  :root {
+    --control-height: 44px;
+    --control-height-sm: 44px;
+    --symbol-key-height: 44px;
+  }
 }

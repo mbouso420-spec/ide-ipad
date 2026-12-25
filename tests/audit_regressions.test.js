@@ -3,9 +3,10 @@ import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import vm from "node:vm";
 import * as acorn from "acorn";
 import { fileURLToPath } from "node:url";
+import { SHELL_CACHE } from "./helpers/appMeta.js";
+import { createSwHarness } from "./helpers/swHarness.js";
 
 import { KeyboardRouter } from "../js/ui/keyboardRouter.js";
 import { initLayoutController } from "../js/ui/layout.js";
@@ -918,133 +919,50 @@ describe("Regresiones de Auditoría Integral", () => {
     });
 
     test("sw.js exige core shell en install y responde HTTP 503 o fallback offline sin lanzar Error crudo", async () => {
-      const swCode = await fs.readFile(path.join(ROOT_DIR, "sw.js"), "utf-8");
-      const listeners = new Map();
-      const cacheStores = new Map();
-      const getCache = (name) => {
-        if (!cacheStores.has(name)) {
-          const entries = new Map();
-          cacheStores.set(name, {
-            async match(req) {
-              const key = typeof req === "string" ? req : req.url;
-              return entries.get(key) || entries.get(key.replace("https://ide.local/", "./"));
-            },
-            async put(req, res) {
-              const key = typeof req === "string" ? req : req.url;
-              entries.set(key, res);
-            }
-          });
-        }
-        return cacheStores.get(name);
-      };
-
       let shouldFailCoreInstall = false;
-      const ctx = {
-        URL,
-        Set,
-        Promise,
-        Map,
-        Error,
-        setTimeout,
-        console: { warn: () => {} },
-        Request: class MockRequest {
-          constructor(url, init = {}) {
-            this.url = url;
-            Object.assign(this, init);
-          }
-        },
-        Response: class MockResponse {
-          constructor(body, init = {}) {
-            this.body = body;
-            this.status = init.status ?? 200;
-            this.statusText = init.statusText ?? "OK";
-            this.ok = this.status >= 200 && this.status < 300;
-            this.headers = init.headers || {};
-          }
-          clone() {
-            return this;
-          }
-          async text() {
-            return String(this.body || "");
-          }
-        },
-        caches: {
-          async open(name) {
-            return getCache(name);
-          },
-          async keys() {
-            return Array.from(cacheStores.keys());
-          },
-          async delete(name) {
-            return cacheStores.delete(name);
-          }
-        },
-        fetch: async (req) => {
+      const harness = createSwHarness({
+        rootDir: ROOT_DIR,
+        origin: "https://ide.local",
+        normalizeRelativeKeys: true,
+        fetch: async (req, _init, sandbox) => {
           const url = typeof req === "string" ? req : req.url;
           if (shouldFailCoreInstall && url === "./js/app.js") {
             return { ok: false, status: 500 };
           }
           if (url === "./index.html" || url === "./") {
-            return new ctx.Response("<html>shell</html>", { status: 200 });
+            return new sandbox.Response("<html>shell</html>", { status: 200 });
           }
           throw new Error("offline");
-        },
-        self: {
-          location: { origin: "https://ide.local" },
-          addEventListener(type, fn) {
-            listeners.set(type, fn);
-          },
-          skipWaiting: async () => {},
-          clients: { claim: async () => {} }
         }
-      };
-
-      vm.runInNewContext(swCode, ctx);
-      const installFn = listeners.get("install");
-      const fetchFn = listeners.get("fetch");
+      });
 
       // 1. Fallo en recurso crítico aborta install
       shouldFailCoreInstall = true;
-      let installPromise = null;
-      installFn({
-        waitUntil: (p) => {
-          installPromise = p;
-        }
-      });
-      await assert.rejects(installPromise, /crítico/);
+      await assert.rejects(() => harness.triggerInstall(), /crítico/);
 
       // 2. Fallback navigate offline y 503 offline limpio
-      const shellCache = await ctx.caches.open("studio-ide-shell-v60");
-      await shellCache.put("./index.html", new ctx.Response("<html>cached</html>", { status: 200 }));
+      const shellCache = await harness.sandbox.caches.open(SHELL_CACHE);
+      await shellCache.put("./index.html", new harness.sandbox.Response("<html>cached</html>", { status: 200 }));
 
-      let navPromise = null;
-      fetchFn({
-        request: { method: "GET", mode: "navigate", url: "https://ide.local/subpage" },
-        respondWith: (p) => {
-          navPromise = p;
-        }
-      });
-      const navRes = await navPromise;
+      const navRes = await harness.triggerFetch({
+        method: "GET",
+        mode: "navigate",
+        url: "https://ide.local/subpage"
+      }).responsePromise;
       assert.equal(await navRes.text(), "<html>cached</html>");
 
-      let cdnPromise = null;
-      fetchFn({
-        request: { method: "GET", mode: "cors", url: "https://esm.sh/pkg" },
-        respondWith: (p) => {
-          cdnPromise = p;
-        }
-      });
-      const cdnRes = await cdnPromise;
+      const cdnRes = await harness.triggerFetch({
+        method: "GET",
+        mode: "cors",
+        url: "https://esm.sh/pkg"
+      }).responsePromise;
       assert.equal(cdnRes.status, 503);
 
-      let assetPromise = null;
-      fetchFn({
-        request: { method: "GET", mode: "cors", url: "https://ide.local/missing.js" },
-        respondWith: (p) => {
-          assetPromise = p;
-        }
-      });
-      const assetRes = await assetPromise;
+      const assetRes = await harness.triggerFetch({
+        method: "GET",
+        mode: "cors",
+        url: "https://ide.local/missing.js"
+      }).responsePromise;
       assert.equal(assetRes.status, 503);
     });
   });

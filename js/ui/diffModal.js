@@ -1,3 +1,5 @@
+import { t } from "../i18n/i18n.js";
+
 /**
  * Visor de diferencias (Diff en verde y rojo) para revisar cambios línea por línea
  * en un archivo único o en lotes multi-archivo (IA con selección por archivo y revisión pre-commit).
@@ -77,7 +79,7 @@ export function initDiffModal() {
     if (row.type === "skip") {
       const skipEl = document.createElement("div");
       skipEl.className = "diff-row diff-row-skip";
-      skipEl.textContent = `… ${row.count} líneas sin cambios …`;
+      skipEl.textContent = t("diff.skipRows", { count: row.count });
       return skipEl;
     }
 
@@ -121,8 +123,8 @@ export function initDiffModal() {
       const empty = document.createElement("div");
       empty.className = "diff-empty-note";
       empty.textContent = lineEndingsOnly
-        ? "Los archivos solo difieren en el formato de fin de línea (CRLF de Windows vs LF de Unix)."
-        : "El contenido nuevo es idéntico al actual (sin diferencias).";
+        ? t("diff.lineEndingsOnly")
+        : t("diff.identical");
       bodyEl.appendChild(empty);
       return diffResult;
     }
@@ -142,7 +144,10 @@ export function initDiffModal() {
         const loadMoreBtn = document.createElement("button");
         loadMoreBtn.type = "button";
         loadMoreBtn.className = "btn btn-ghost btn-sm diff-load-more-btn";
-        loadMoreBtn.textContent = `Mostrar ${Math.min(remaining, INITIAL_DIFF_ROW_CHUNK)} líneas más (${remaining} restantes)`;
+        loadMoreBtn.textContent = t("diff.loadMore", {
+          chunk: Math.min(remaining, INITIAL_DIFF_ROW_CHUNK),
+          remaining
+        });
         loadMoreBtn.addEventListener("click", () => appendChunk(loadMoreBtn));
         target.appendChild(loadMoreBtn);
       }
@@ -168,7 +173,7 @@ export function initDiffModal() {
     btnPrev.type = "button";
     btnPrev.className = "btn btn-ghost btn-sm";
     btnPrev.id = "btn-diff-prev";
-    btnPrev.textContent = "← Anterior";
+    btnPrev.textContent = t("diff.prev");
     btnPrev.disabled = activeIndex <= 0;
     btnPrev.addEventListener("click", () => {
       if (multiState && multiState.activeIndex > 0) {
@@ -179,13 +184,13 @@ export function initDiffModal() {
 
     const counter = document.createElement("span");
     counter.className = "diff-multi-counter code-font";
-    counter.textContent = `Archivo ${activeIndex + 1} de ${items.length}`;
+    counter.textContent = t("diff.fileCounter", { current: activeIndex + 1, total: items.length });
 
     const btnNext = document.createElement("button");
     btnNext.type = "button";
     btnNext.className = "btn btn-ghost btn-sm";
     btnNext.id = "btn-diff-next";
-    btnNext.textContent = "Siguiente →";
+    btnNext.textContent = t("diff.next");
     btnNext.disabled = activeIndex >= items.length - 1;
     btnNext.addEventListener("click", () => {
       if (multiState && multiState.activeIndex < multiState.items.length - 1) {
@@ -208,7 +213,7 @@ export function initDiffModal() {
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.checked = Boolean(item.checked);
-        cb.setAttribute("aria-label", `Incluir ${item.path}`);
+        cb.setAttribute("aria-label", t("diff.includeAria", { path: item.path }));
         cb.addEventListener("change", () => {
           item.checked = cb.checked;
           syncConfirmMultiButton();
@@ -219,7 +224,7 @@ export function initDiffModal() {
       const fileBtn = document.createElement("button");
       fileBtn.type = "button";
       fileBtn.className = "diff-multi-file-btn code-font";
-      const tag = item.badge || (item.isNew ? "Nuevo" : "Editado");
+      const tag = item.badge || (item.isNew ? t("diff.tagNew") : t("diff.tagEdited"));
       fileBtn.textContent = `${item.path} (${tag})`;
       fileBtn.addEventListener("click", () => {
         if (!multiState) return;
@@ -245,7 +250,7 @@ export function initDiffModal() {
     const { items, activeIndex, barRefs } = multiState;
     barRefs.btnPrev.disabled = activeIndex <= 0;
     barRefs.btnNext.disabled = activeIndex >= items.length - 1;
-    barRefs.counter.textContent = `Archivo ${activeIndex + 1} de ${items.length}`;
+    barRefs.counter.textContent = t("diff.fileCounter", { current: activeIndex + 1, total: items.length });
     for (let idx = 0; idx < barRefs.pillEls.length; idx += 1) {
       barRefs.pillEls[idx].classList?.toggle("is-active", idx === activeIndex);
     }
@@ -255,7 +260,7 @@ export function initDiffModal() {
     if (!confirmBtn || !multiState?.selectable) return;
     const selectedCount = multiState.items.filter((it) => it.checked).length;
     confirmBtn.disabled = selectedCount === 0;
-    confirmBtn.textContent = `Aplicar seleccionados (${selectedCount})`;
+    confirmBtn.textContent = t("diff.applySelected", { count: selectedCount });
   }
 
   function syncActiveMultiItem() {
@@ -274,8 +279,11 @@ export function initDiffModal() {
     syncConfirmMultiButton();
   }
 
-  function renderDiffView({ title, oldCode, newCode, confirmLabel, onConfirm }) {
-    if (!dialog || !bodyEl) return;
+  function renderDiffView({ title, oldCode, newCode, confirmLabel, onConfirm, onCancel = null }) {
+    if (!dialog || !bodyEl) {
+      onCancel?.();
+      return;
+    }
 
     multiState = null;
     if (multiBarEl) {
@@ -283,9 +291,9 @@ export function initDiffModal() {
       multiBarEl.innerHTML = "";
     }
     pendingConfirmAction = onConfirm || null;
-    pendingCancelAction = null;
+    pendingCancelAction = typeof onCancel === "function" ? onCancel : null;
     if (titleEl) {
-      titleEl.textContent = title || "Revisar diferencias";
+      titleEl.textContent = title || t("diff.defaultTitle");
     }
 
     renderLinesDiff(oldCode || "", newCode || "");
@@ -294,11 +302,11 @@ export function initDiffModal() {
       confirmBtn.disabled = false;
       if (onConfirm) {
         confirmBtn.hidden = false;
-        confirmBtn.textContent = confirmLabel || "Confirmar y aplicar";
-        cancelBtn.textContent = "Cancelar";
+        confirmBtn.textContent = confirmLabel || t("diff.confirmApply");
+        cancelBtn.textContent = t("common.cancel");
       } else {
         confirmBtn.hidden = true;
-        cancelBtn.textContent = "Cerrar";
+        cancelBtn.textContent = t("common.close");
       }
     }
 
@@ -307,7 +315,7 @@ export function initDiffModal() {
     }
   }
 
-  function openMultiFileDiff({ title = "Revisar lote multi-archivo", items = [], initialIndex = 0, selectable = false, onConfirm = null, onCancel = null }) {
+  function openMultiFileDiff({ title = t("diff.multiDefaultTitle"), items = [], initialIndex = 0, selectable = false, onConfirm = null, onCancel = null }) {
     if (!dialog || !bodyEl || !Array.isArray(items) || items.length === 0) {
       onCancel?.();
       return;
@@ -332,11 +340,11 @@ export function initDiffModal() {
     if (confirmBtn && cancelBtn) {
       if (selectable && typeof onConfirm === "function") {
         confirmBtn.hidden = false;
-        cancelBtn.textContent = "Cancelar";
+        cancelBtn.textContent = t("common.cancel");
       } else {
         confirmBtn.hidden = true;
         confirmBtn.disabled = false;
-        cancelBtn.textContent = "Cerrar";
+        cancelBtn.textContent = t("common.close");
       }
     }
 
@@ -347,13 +355,14 @@ export function initDiffModal() {
   }
 
   return {
-    openConfirmApplyDiff({ fileName, oldCode, newCode, onConfirm }) {
+    openConfirmApplyDiff({ fileName, oldCode, newCode, onConfirm, onCancel = null }) {
       renderDiffView({
-        title: `Aplicar cambios en ${fileName}`,
+        title: t("diff.applyFileTitle", { file: fileName }),
         oldCode,
         newCode,
-        confirmLabel: "Confirmar y aplicar",
-        onConfirm
+        confirmLabel: t("diff.confirmApply"),
+        onConfirm,
+        onCancel
       });
     },
     openReadOnlyDiff({ title, oldCode, newCode }) {
@@ -366,7 +375,7 @@ export function initDiffModal() {
     },
     openMultiFileApplyDiff({ files, onConfirm, onCancel }) {
       openMultiFileDiff({
-        title: "Aplicar lote IA",
+        title: t("diff.applyBatchTitle"),
         items: files,
         initialIndex: 0,
         selectable: true,
@@ -374,7 +383,7 @@ export function initDiffModal() {
         onCancel
       });
     },
-    openMultiFileReadOnlyDiff({ title = "Cambios pendientes", items, initialIndex = 0 }) {
+    openMultiFileReadOnlyDiff({ title = t("diff.pendingChangesTitle"), items, initialIndex = 0 }) {
       openMultiFileDiff({
         title,
         items,

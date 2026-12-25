@@ -229,11 +229,40 @@ export function initGithubController({
     onRefreshSyncPanel: () => refreshSyncPanel()
   });
 
+  function formatSkippedNotice(skipped) {
+    if (!skipped || !skipped.total) return "";
+    const parts = [];
+    if (skipped.tooLarge > 0) parts.push(`${skipped.tooLarge} >350 KB`);
+    if (skipped.symlinks > 0) parts.push(`${skipped.symlinks} symlink(s)`);
+    if (skipped.submodules > 0) parts.push(`${skipped.submodules} submódulo(s)`);
+    return parts.length > 0 ? ` (Omitidos: ${parts.join(", ")})` : "";
+  }
+
+  function isProtectedBranchError(error) {
+    const msg = String(error?.message || "").toLowerCase();
+    return msg.includes("protected branch") || msg.includes("branch protection") || msg.includes("repository rule");
+  }
+
+  function isFineGrainedPermissionError(error) {
+    const status = Number(error?.status) || 0;
+    const msg = String(error?.message || "").toLowerCase();
+    return status === 403 && !error?.credentialRejected && (msg.includes("resource not accessible by personal access token") || msg.includes("permission") || msg.includes("insufficient"));
+  }
+
+  function isSsoAuthError(error) {
+    const msg = String(error?.message || "").toLowerCase();
+    return Boolean(error?.isSsoRequired || msg.includes("organization sso") || msg.includes("saml"));
+  }
+
   async function handleDiffCommitFile({ commit, file }) {
     const project = getActiveProject();
     if (!project || project.kind !== "github" || !project.github) return;
     const sha = String(commit?.sha || "").trim();
     const shortSha = String(commit?.shortSha || sha.slice(0, 7));
+    const statusKey = String(file?.status || "modified").toLowerCase();
+    const isRemoved = statusKey === "removed" || statusKey === "deleted";
+    const refToFetch = isRemoved ? `${sha}^` : sha;
+    const refLabel = isRemoved ? `${shortSha}^` : shortSha;
     const filePath = String(file?.filename || "").trim();
     if (!sha || !filePath) return;
 
@@ -241,13 +270,13 @@ export function initGithubController({
     await onFlushPendingSaves?.();
     if (destroyed || getActiveProject()?.id !== project.id) return;
 
-    setStatus(historyStatusEl, `Cargando "${filePath}" (${shortSha})…`, "neutral");
+    setStatus(historyStatusEl, `Cargando "${filePath}" (${refLabel})…`, "neutral");
     const remoteFile = await fetchFileContentAtRef({
       token,
       owner: project.github.owner,
       repo: project.github.repo,
       path: filePath,
-      ref: sha
+      ref: refToFetch
     });
     if (destroyed || getActiveProject()?.id !== project.id) return;
 
@@ -316,10 +345,16 @@ export function initGithubController({
     if (!project || project.kind !== "github" || !project.github) return;
     const sha = String(commit?.sha || "").trim();
     const shortSha = String(commit?.shortSha || sha.slice(0, 7));
+    const statusKey = String(file?.status || "modified").toLowerCase();
+    const isRemoved = statusKey === "removed" || statusKey === "deleted";
+    const refToFetch = isRemoved ? `${sha}^` : sha;
+    const refLabel = isRemoved ? `${shortSha}^` : shortSha;
     const filePath = String(file?.filename || "").trim();
     if (!sha || !filePath) return;
 
-    const msg = `¿Restaurar "${filePath}" a la versión del commit ${shortSha}? Esto reemplazará tu copia local y quedará como cambio pendiente para revisar antes de hacer commit.`;
+    const msg = isRemoved
+      ? `¿Restaurar el archivo eliminado "${filePath}" desde la versión previa al borrado (${refLabel})? Quedará como cambio pendiente para revisar antes de hacer commit.`
+      : `¿Restaurar "${filePath}" a la versión del commit ${shortSha}? Esto reemplazará tu copia local y quedará como cambio pendiente para revisar antes de hacer commit.`;
     const confirmed =
       typeof onRequestConfirm === "function"
         ? await onRequestConfirm({
@@ -337,13 +372,13 @@ export function initGithubController({
     await onFlushPendingSaves?.();
     if (destroyed || getActiveProject()?.id !== project.id) return;
 
-    setStatus(historyStatusEl, `Restaurando "${filePath}" desde ${shortSha}…`, "neutral");
+    setStatus(historyStatusEl, `Restaurando "${filePath}" desde ${refLabel}…`, "neutral");
     const remoteFile = await fetchFileContentAtRef({
       token,
       owner: project.github.owner,
       repo: project.github.repo,
       path: filePath,
-      ref: sha
+      ref: refToFetch
     });
     if (destroyed || getActiveProject()?.id !== project.id) return;
 
@@ -399,7 +434,7 @@ export function initGithubController({
 
   async function syncRemoteBranchSnapshot({ token, owner, repo, branch, offlineCached }) {
     if (offlineCached) {
-      const { commitSha, branch: resolvedBranch, files, isTruncated } = await downloadRepoFiles({
+      const { commitSha, branch: resolvedBranch, files, isTruncated, skipped } = await downloadRepoFiles({
         token,
         owner,
         repo,
@@ -412,7 +447,7 @@ export function initGithubController({
         commitSha,
         files
       });
-      return { updated, wasTruncated: Boolean(isTruncated) };
+      return { updated, wasTruncated: Boolean(isTruncated), skipped };
     }
     const index = await fetchRepoTreeIndex({ token, owner, repo, branch });
     const updated = await hydrateLazyGithubProject({
@@ -422,7 +457,7 @@ export function initGithubController({
       commitSha: index.commitSha,
       entries: index.entries
     });
-    return { updated, wasTruncated: Boolean(index.isTruncated) };
+    return { updated, wasTruncated: Boolean(index.isTruncated), skipped: index.skipped };
   }
 
   function cleanupDialogTransientState() {
@@ -581,7 +616,7 @@ export function initGithubController({
         setStatus(authMsgEl, `${redactSensitiveTokens(check.message, [token])} El token quedó guardado.`, "error");
         return;
       }
-      await connectAndLoadRepos(token, connectSeq);
+      await connectAndLoadRepos(token, connectSeq, check.tokenMeta || null);
     } finally {
       connectBtn.disabled = checkAuthLockout("github").locked;
     }
@@ -720,22 +755,23 @@ export function initGithubController({
         entries: index.entries
       });
 
+      const skippedMsg = formatSkippedNotice(index.skipped);
       if (index.isTruncated) {
         setStatus(
           cloneStatusEl,
-          `Atención: Árbol truncado por GitHub (>100.000 entradas). Se indexaron ${index.entries.length} archivos, pero el listado puede estar incompleto.`,
+          `Atención: Árbol truncado por GitHub (>100.000 entradas). Se indexaron ${index.entries.length} archivos, pero el listado puede estar incompleto.${skippedMsg}`,
           "error"
         );
       } else {
         setStatus(
           cloneStatusEl,
-          `Árbol cargado al instante (${index.entries.length} archivos en el Explorador, sin descargar todo).`,
-          "ok"
+          `Árbol cargado al instante (${index.entries.length} archivos en el Explorador, sin descargar todo).${skippedMsg}`,
+          skippedMsg ? "neutral" : "ok"
         );
       }
       await onProjectClonedOrSynced(project.id);
       await refreshSyncPanel();
-      if (!index.isTruncated) {
+      if (!index.isTruncated && !skippedMsg) {
         dialog?.close();
       }
     });
@@ -744,7 +780,7 @@ export function initGithubController({
   cloneBtn?.addEventListener("click", () => {
     void handleOpenOrClone("clone", cloneBtn, "No se pudo descargar el repositorio.", async ({ token, owner, repo, branch }) => {
       setStatus(cloneStatusEl, `Conectando con ${owner}/${repo} (${branch})…`, "neutral");
-      const { commitSha, branch: resolvedBranch, files, isTruncated } = await downloadRepoFiles({
+      const { commitSha, branch: resolvedBranch, files, isTruncated, skipped } = await downloadRepoFiles({
         token,
         owner,
         repo,
@@ -762,14 +798,19 @@ export function initGithubController({
         files
       });
 
+      const skippedMsg = formatSkippedNotice(skipped);
       if (isTruncated) {
         setStatus(
           cloneStatusEl,
-          `Atención: Repositorio clonado parcialmente (árbol truncado por GitHub en ${files.length} archivos).`,
+          `Atención: Repositorio clonado parcialmente (árbol truncado por GitHub en ${files.length} archivos).${skippedMsg}`,
           "error"
         );
       } else {
-        setStatus(cloneStatusEl, `Repositorio listo (${files.length} archivos guardados para editar en el iPad).`, "ok");
+        setStatus(
+          cloneStatusEl,
+          `Repositorio listo (${files.length} archivos guardados en este dispositivo).${skippedMsg}`,
+          skippedMsg ? "neutral" : "ok"
+        );
       }
       await onProjectClonedOrSynced(project.id);
       await refreshSyncPanel();
@@ -787,7 +828,81 @@ export function initGithubController({
 
     try {
       await onFlushPendingSaves?.();
+      if (destroyed || getActiveProject()?.id !== project.id) return;
       const pendingChanges = await getPendingGithubChanges(project.id);
+      if (destroyed || getActiveProject()?.id !== project.id) return;
+      const { owner, repo, branch, commitSha: baseSha } = project.github;
+
+      // Flujo inteligente: si hay cambios locales sin subir y conocemos el commit base,
+      // comparar contra GitHub usando classifyRemotePullChanges/buildRemotePullPlan
+      // para proteger los cambios locales en lugar de sobrescribirlos ciegamente.
+      if (pendingChanges.length > 0 && baseSha && !pendingPullConfirm) {
+        setStatus(pushStatusEl, `Comparando cambios remotos en ${owner}/${repo} (${branch})…`, "neutral");
+        const remoteHeadSha = await fetchBranchHeadSha({ token, owner, repo, branch });
+        if (destroyed || getActiveProject()?.id !== project.id) return;
+        if (remoteHeadSha && remoteHeadSha === baseSha) {
+          resetPullConfirm();
+          setStatus(
+            pushStatusEl,
+            `Ya estás al día con la última versión remota (${baseSha.slice(0, 7)}). Tus ${pendingChanges.length} cambio(s) locales siguen intactos.`,
+            "ok"
+          );
+          return;
+        }
+        if (remoteHeadSha && token) {
+          const [diffFiles, localEntries] = await Promise.all([
+            compareRemoteCommits({ token, owner, repo, base: baseSha, head: remoteHeadSha }),
+            getProjectEntries(project.id)
+          ]);
+          if (destroyed || getActiveProject()?.id !== project.id) return;
+          const compareMeta = diffFiles?.compareMeta;
+          if (!compareMeta?.truncated && compareMeta?.status !== "diverged") {
+            const classification = classifyRemotePullChanges({
+              localEntries,
+              localPendingChanges: pendingChanges,
+              remoteDiffFiles: diffFiles
+            });
+            const skippedMsg = formatSkippedNotice(compareMeta?.skipped);
+            if (classification.conflicts.length === 0) {
+              const plan = await buildRemotePullPlan({
+                project,
+                localEntries,
+                classification,
+                newCommitSha: remoteHeadSha,
+                fetchBlob: (blobSha, filePath) =>
+                  fetchSingleRepoBlob({ token, owner, repo, blobSha, path: filePath })
+              });
+              if (destroyed || getActiveProject()?.id !== project.id) return;
+              const result = await applyRemotePullPlan(project.id, plan);
+              if (destroyed || getActiveProject()?.id !== project.id) return;
+              hideConflictBox();
+              historyPanel.reset();
+              resetPullConfirm();
+              await onProjectClonedOrSynced(result?.project?.id || project.id);
+              await refreshSyncPanel();
+              setStatus(
+                pushStatusEl,
+                `Pull inteligente completado (${result.updatesCount} actualizado(s), ${result.deletionsCount} eliminado(s)); tus ${pendingChanges.length} cambio(s) locales quedaron intactos.${skippedMsg}`,
+                skippedMsg ? "neutral" : "ok"
+              );
+              return;
+            }
+            // Hay conflictos superpuestos: abrir panel de resolución sin descartar cambios locales.
+            showConflictBox(
+              new RemoteAheadError(remoteHeadSha, baseSha),
+              project
+            );
+            activeMergeClassification = classification;
+            renderConflictClassification(classification);
+            setStatus(
+              pushStatusEl,
+              `Se detectaron ${classification.conflicts.length} conflicto(s) con cambios locales. Revisá cada archivo y tocá "Aplicar integración".${skippedMsg}`,
+              "error"
+            );
+            return;
+          }
+        }
+      }
 
       if (pendingChanges.length > 0 && !pendingPullConfirm) {
         pendingPullConfirm = true;
@@ -795,7 +910,7 @@ export function initGithubController({
         pullBtn.textContent = "Confirmar descarte";
         setStatus(
           pushStatusEl,
-          `Tenés ${pendingChanges.length} archivo(s) locales sin subir. Tocá Confirmar descarte si querés sobrescribirlos con la versión remota.`,
+          `No se pudo integrar automáticamente con tus ${pendingChanges.length} archivo(s) locales sin subir. Tocá Confirmar descarte solo si querés sobrescribirlos con la versión remota.`,
           "error"
         );
         pullConfirmTimer = window.setTimeout(() => {
@@ -806,10 +921,9 @@ export function initGithubController({
 
       resetPullConfirm();
 
-      const { owner, repo, branch } = project.github;
       setStatus(pushStatusEl, `Actualizando ${owner}/${repo} (${branch}) desde GitHub…`, "neutral");
 
-      const { updated, wasTruncated } = await syncRemoteBranchSnapshot({
+      const { updated, wasTruncated, skipped } = await syncRemoteBranchSnapshot({
         token,
         owner,
         repo,
@@ -820,10 +934,15 @@ export function initGithubController({
       historyPanel.reset();
       await onProjectClonedOrSynced(updated.id);
       await refreshSyncPanel();
+      const skippedMsg = formatSkippedNotice(skipped);
       if (wasTruncated) {
-        setStatus(pushStatusEl, "Atención: Árbol remoto truncado por GitHub (>100.000 entradas). El listado puede estar incompleto.", "error");
+        setStatus(pushStatusEl, `Atención: Árbol remoto truncado por GitHub (>100.000 entradas). El listado puede estar incompleto.${skippedMsg}`, "error");
       } else {
-        setStatus(pushStatusEl, "Árbol y archivos sincronizados con la última versión remota.", "ok");
+        setStatus(
+          pushStatusEl,
+          `Árbol y archivos sincronizados con la última versión remota.${skippedMsg}`,
+          skippedMsg ? "neutral" : "ok"
+        );
       }
     } catch (error) {
       setStatus(pushStatusEl, formatSafeErrorMessage(error, [token], "Error al actualizar."), "error");
@@ -918,6 +1037,7 @@ export function initGithubController({
       hideConflictBox();
       // Solo se consolida lo que viajó en este commit: lo editado mientras tanto sigue pendiente.
       await markProjectSynced(project.id, commitSha, changes);
+      let reconcileWarning = "";
       if (force) {
         // Reconciliar archivos modificados remotamente (incluso en force-push parcial) sin perder modo offlineCached.
         try {
@@ -1074,15 +1194,27 @@ export function initGithubController({
               }
             }
           }
-        } catch {
-          /* si falla re-hidratación best-effort, mantener estado consolidado del commit */
+        } catch (reconcileErr) {
+          reconcileWarning = formatSafeErrorMessage(
+            reconcileErr,
+            [token],
+            "no se pudo reconciliar el árbol local"
+          );
         }
       }
       if (commitMsgInput) commitMsgInput.value = "";
       historyPanel.reset();
       await onProjectClonedOrSynced(project.id);
       await refreshSyncPanel();
-      setStatus(pushStatusEl, `Commit publicado con éxito (${commitSha.slice(0, 7)}).`, "ok");
+      if (reconcileWarning) {
+        setStatus(
+          pushStatusEl,
+          `Commit publicado (${commitSha.slice(0, 7)}), pero falló la reconciliación del árbol local (${reconcileWarning}). Tocá "Actualizar remoto".`,
+          "neutral"
+        );
+      } else {
+        setStatus(pushStatusEl, `Commit publicado con éxito (${commitSha.slice(0, 7)}).`, "ok");
+      }
     } catch (error) {
       if (error?.partialCommitSha && error?.initializedFilePath) {
         // Si un repo vacío alcanzó a crear el commit inicial antes de fallar fase 2, sincronizar ese archivo.
@@ -1099,9 +1231,28 @@ export function initGithubController({
       }
       if (error instanceof RemoteAheadError) {
         showConflictBox(error, project);
+      } else if (isSsoAuthError(error)) {
+        setStatus(
+          pushStatusEl,
+          "La organización exige autorizar tu token para SSO/SAML en GitHub antes de hacer push.",
+          "error"
+        );
+        showTokenWarning("Tu token requiere autorización SSO/SAML en la organización de GitHub.");
       } else if (error?.status === 401 || error?.credentialRejected) {
         setStatus(pushStatusEl, INVALID_TOKEN_MSG, "error");
         showTokenWarning("Tu token de GitHub venció o fue revocado: no se pudo hacer push.");
+      } else if (isProtectedBranchError(error)) {
+        setStatus(
+          pushStatusEl,
+          `La rama "${project.github.branch}" está protegida en GitHub y no admite push directo. Creá una nueva rama con el botón "+" arriba y subí tus cambios allí.`,
+          "error"
+        );
+      } else if (isFineGrainedPermissionError(error)) {
+        setStatus(
+          pushStatusEl,
+          "Tu fine-grained PAT no tiene permisos de escritura en este repositorio. En GitHub activá 'Repository permissions → Contents: Read and write' y volvé a intentar.",
+          "error"
+        );
       } else {
         setStatus(pushStatusEl, formatSafeErrorMessage(error, [token], "Error al publicar commit."), "error");
       }
@@ -1198,8 +1349,32 @@ export function initGithubController({
     if (!isSyncBusy() && !pushBtn.disabled) void executePush(false);
   }, listenOpts);
 
-  conflictForceBtn?.addEventListener("click", () => {
-    if (!isSyncBusy() && !conflictForceBtn.disabled) void executePush(true);
+  if (conflictForceBtn) {
+    conflictForceBtn.title = "Crea un nuevo commit sobre el HEAD remoto (no reescribe historial Git, pero reemplaza en remoto los archivos incluidos en este commit).";
+    const span = conflictForceBtn.querySelector?.("span");
+    if (span) {
+      span.textContent = "Commit sobre HEAD remoto";
+    } else if (!conflictForceBtn.children || conflictForceBtn.children.length === 0) {
+      conflictForceBtn.textContent = "Commit sobre HEAD remoto";
+    }
+  }
+
+  conflictForceBtn?.addEventListener("click", async () => {
+    if (isSyncBusy() || conflictForceBtn.disabled) return;
+    const project = getActiveProject();
+    const branchLabel = project?.github?.branch || "remota";
+    const confirmMsg = `Esto creará un nuevo commit sobre el HEAD actual de "${branchLabel}" (no reescribe el historial Git ni hace force-push destructivo), pero sobrescribirá en GitHub los cambios remotos de los archivos que estás subiendo. ¿Querés continuar?`;
+    const confirmed =
+      typeof onRequestConfirm === "function"
+        ? await onRequestConfirm({
+            title: "Publicar commit sobre HEAD remoto",
+            message: confirmMsg,
+            confirmText: "Publicar igual",
+            danger: true
+          })
+        : false;
+    if (!confirmed || destroyed || isSyncBusy()) return;
+    void executePush(true);
   }, listenOpts);
 
   conflictViewBtn?.addEventListener("click", async () => {
@@ -1547,7 +1722,7 @@ export function initGithubController({
 
       const { owner, repo } = project.github;
       setStatus(pushStatusEl, `Cambiando y sincronizando rama "${chosen}" desde GitHub…`, "neutral");
-      const { updated, wasTruncated } = await syncRemoteBranchSnapshot({
+      const { updated, wasTruncated, skipped } = await syncRemoteBranchSnapshot({
         token,
         owner,
         repo,
@@ -1559,14 +1734,19 @@ export function initGithubController({
       isSwitchingBranch = false;
       await onProjectClonedOrSynced?.(updated.id);
       await refreshSyncPanel();
+      const skippedMsg = formatSkippedNotice(skipped);
       if (wasTruncated) {
         setStatus(
           pushStatusEl,
-          `Rama "${chosen}" cargada, pero el árbol remoto fue truncado por GitHub (>100.000 entradas).`,
+          `Rama "${chosen}" cargada, pero el árbol remoto fue truncado por GitHub (>100.000 entradas).${skippedMsg}`,
           "error"
         );
       } else {
-        setStatus(pushStatusEl, `Rama activa cambiada a "${chosen}".`, "ok");
+        setStatus(
+          pushStatusEl,
+          `Rama activa cambiada a "${chosen}".${skippedMsg}`,
+          skippedMsg ? "neutral" : "ok"
+        );
       }
     } catch (error) {
       syncBranchSelect.value = prevBranch;
@@ -1577,7 +1757,7 @@ export function initGithubController({
     }
   }, listenOpts);
 
-  async function connectAndLoadRepos(token, expectedSeq = authConnectSeq) {
+  async function connectAndLoadRepos(token, expectedSeq = authConnectSeq, tokenMeta = null) {
     if (connectBtn) connectBtn.disabled = true;
     setStatus(authMsgEl, "Verificando cuenta y repositorios en GitHub…", "neutral");
     try {
@@ -1590,6 +1770,11 @@ export function initGithubController({
       isSessionConnected = true;
       onReposListChanged?.(reposCache);
       applyConnectedSessionUi(connectedUserLogin, reposCache);
+      if (tokenMeta?.warnings?.length > 0) {
+        const warnText = tokenMeta.warnings.join(" ");
+        showTokenWarning(warnText);
+        setStatus(authMsgEl, `Conectado como @${connectedUserLogin}. Atención: ${warnText}`, "neutral");
+      }
       localBackupPanel.refreshGistList();
 
       if (reposCache.length > 0) {
@@ -1835,7 +2020,9 @@ export function initGithubController({
       hideTokenWarning();
     } catch (error) {
       if (destroyed || getGithubToken() !== token) return;
-      if (error?.status === 401 || error?.credentialRejected) {
+      if (isSsoAuthError(error)) {
+        showTokenWarning("Tu organización de GitHub requiere autorizar este token con SSO/SAML (el token sigue activo, no está vencido).");
+      } else if (error?.status === 401 || error?.credentialRejected) {
         isSessionConnected = false;
         // El token guardado dejó de funcionar: avisar ahora y no recién al intentar el push.
         showTokenWarning("Tu token de GitHub venció o fue revocado. Conectá uno nuevo para ver tus repos y hacer push.");

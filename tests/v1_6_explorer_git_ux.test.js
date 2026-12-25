@@ -417,9 +417,12 @@ describe("githubHistoryPanel UI: acciones Diff y Restaurar por archivo", () => {
     assert.ok(modDiffBtn, "Debe renderizar botón Diff para archivo modificado");
     assert.ok(modRestoreBtn, "Debe renderizar botón Restaurar para archivo modificado");
 
-    // Archivo removed -> no tiene Diff ni Restaurar
-    assert.equal(rows[1].querySelector('[data-history-action="diff"]'), null);
-    assert.equal(rows[1].querySelector('[data-history-action="restore"]'), null);
+    // Archivo removed -> también permite Diff y Restaurar desde la versión previa al borrado
+    const remDiffBtn = rows[1].querySelector('[data-history-action="diff"]');
+    const remRestoreBtn = rows[1].querySelector('[data-history-action="restore"]');
+    assert.ok(remDiffBtn, "Debe renderizar botón Diff para archivo eliminado");
+    assert.ok(remRestoreBtn, "Debe renderizar botón Restaurar para archivo eliminado");
+    assert.match(remRestoreBtn.getAttribute("aria-label") || "", /commit anterior/i);
 
     modDiffBtn.click();
     await flushMicrotasks();

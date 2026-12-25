@@ -2109,7 +2109,16 @@ function getSqlPreviewParts() {
           return;
         }
         if (!isPaginatedQuery && (!activeWorker || !workerReady)) {
-          onReady(applyExportRowCap(lastResults));
+          var suspendedExport = applyExportRowCap(lastResults);
+          var hasSuspResults = suspendedExport.results && suspendedExport.results.length > 0;
+          if (hasSuspResults) {
+            sendLog("warn", "El motor SQLite fue suspendido en segundo plano: se exportan únicamente las últimas filas en memoria (hasta 5.000). Ejecutá la consulta nuevamente para exportar el conjunto completo.");
+          }
+          onReady({
+            results: suspendedExport.results,
+            isFull: false,
+            truncated: true
+          });
           return;
         }
         var baseQuery = isPaginatedQuery && lastFullQuery

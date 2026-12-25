@@ -663,8 +663,13 @@ describe("Fase 2 Hardening — githubController.js y githubLocalBackupPanel.js",
     });
 
     const { map } = mountGithubDialogDom();
+    let confirmCalls = 0;
     const ctrl = initGithubController({
       getActiveProject: () => project,
+      onRequestConfirm: async () => {
+        confirmCalls += 1;
+        return true;
+      },
       onProjectClonedOrSynced: async (pid) => {
         project = await getProject(pid);
       }
@@ -691,6 +696,7 @@ describe("Fase 2 Hardening — githubController.js y githubLocalBackupPanel.js",
       map["btn-gh-conflict-force"].click();
 
       await waitUntil(() => /Commit publicado con éxito/i.test(map["gh-push-status"].textContent));
+      assert.ok(confirmCalls >= 1, "Debe pedir confirmación antes de publicar sobre HEAD remoto");
 
       const afterProj = await getProject(project.id);
       assert.equal(afterProj.offlineCached, true, "Debe conservar offlineCached=true");

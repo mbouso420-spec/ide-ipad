@@ -122,15 +122,23 @@ function parseBackupPayload(raw) {
 }
 
 const MAX_EMERGENCY_BACKUP_CHARS = 2 * 1024 * 1024;
+const ACTIVE_TAB_BACKUP_PROTECT_MS = 5 * 60 * 1000;
 
 /**
- * @param {Array<{ projectId: string, filePath: string, content: string }>} items
+ * @param {Array<{ projectId: string, filePath: string, content: string, editedAt?: number }>} items
  * @param {Storage} [storage]
  * @param {string|null} [projectId]
  * @param {string|null} [instanceId]
+ * @param {{ savedAt?: number }} [options]
  * @returns {boolean} true si quedó escrito
  */
-export function writeEmergencyBackup(items, storage = getDefaultStorage(), projectId = null, instanceId = null) {
+export function writeEmergencyBackup(
+  items,
+  storage = getDefaultStorage(),
+  projectId = null,
+  instanceId = null,
+  options = {}
+) {
   if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function") {
     return false;
   }
@@ -146,24 +154,35 @@ export function writeEmergencyBackup(items, storage = getDefaultStorage(), proje
     }
 
     // Evita serializar respaldos masivos en localStorage (~5 MB por origen); el autoguardado en IDB cubre archivos grandes.
-    // Si supera el límite, limpiar cualquier respaldo viejo para esta clave para no dejar datos obsoletos.
+    // Preservar cualquier respaldo previo válido en lugar de borrarlo cuando el nuevo total supera 2M chars.
     let estimatedChars = 128;
+    let maxItemEditedAt = 0;
     for (const it of clean) {
       estimatedChars += it.projectId.length + it.filePath.length + it.content.length + 64;
       if (estimatedChars > MAX_EMERGENCY_BACKUP_CHARS) {
-        try { storage.removeItem(targetKey); } catch (_) {}
         return false;
+      }
+      if (typeof it.editedAt === "number" && Number.isFinite(it.editedAt) && it.editedAt > maxItemEditedAt) {
+        maxItemEditedAt = it.editedAt;
       }
     }
 
+    const now = Date.now();
+    const maxAllowedSavedAt = now + MAX_FUTURE_CLOCK_SKEW_MS;
+    const explicitSavedAt =
+      options && typeof options.savedAt === "number" && Number.isFinite(options.savedAt) && options.savedAt > 0
+        ? options.savedAt
+        : 0;
+    const rawSavedAt = Math.max(now, explicitSavedAt, maxItemEditedAt);
+    const savedAt = rawSavedAt > maxAllowedSavedAt ? maxAllowedSavedAt : rawSavedAt;
+
     const payloadStr = JSON.stringify({
-      savedAt: Date.now(),
+      savedAt,
       projectId: projectId || null,
       instanceId: instanceId || null,
       items: clean.map(({ projectId: p, filePath, content }) => ({ projectId: p, filePath, content }))
     });
     if (payloadStr.length > MAX_EMERGENCY_BACKUP_CHARS) {
-      try { storage.removeItem(targetKey); } catch (_) {}
       return false;
     }
     try {
@@ -185,12 +204,17 @@ export function writeEmergencyBackup(items, storage = getDefaultStorage(), proje
         candidateKeys.push(EMERGENCY_BACKUP_KEY);
       }
 
+      // Nunca evictar respaldos recientes de otras pestañas potencialmente activas.
       const staleCandidates = candidateKeys
         .map((k) => {
           const raw = storage.getItem(k);
           return { key: k, raw, savedAt: parseBackupPayload(raw).savedAt };
         })
-        .filter((entry) => entry.raw !== null)
+        .filter(
+          (entry) =>
+            entry.raw !== null &&
+            (entry.savedAt === 0 || now - entry.savedAt > ACTIVE_TAB_BACKUP_PROTECT_MS)
+        )
         .sort((a, b) => a.savedAt - b.savedAt);
 
       const evicted = [];

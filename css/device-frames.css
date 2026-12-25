@@ -395,7 +395,7 @@
   align-items: center;
   gap: 8px;
   pointer-events: none;
-  z-index: 4;
+  z-index: var(--z-device-chrome);
 }
 
 .preview-device-stage.is-framed[data-device-model="iphone-se"][data-orientation="landscape"] .device-se-top {
@@ -447,7 +447,7 @@
     inset 0 1px 3px rgba(0, 0, 0, 0.9),
     inset 0 -1px 1px rgba(255, 255, 255, 0.12);
   pointer-events: none;
-  z-index: 4;
+  z-index: var(--z-device-chrome);
 }
 
 .preview-device-stage.is-framed[data-device-model="iphone-se"][data-orientation="landscape"] .preview-device-home-btn {
@@ -509,7 +509,7 @@
   border-bottom-right-radius: 18px;
   box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06);
   pointer-events: none;
-  z-index: 6;
+  z-index: var(--z-device-cutout);
 }
 
 .preview-device-stage.is-framed[data-cutout="notch"][data-orientation="landscape"] .device-cutout-notch {
@@ -567,7 +567,7 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.08),
     0 1px 3px rgba(0, 0, 0, 0.35);
   pointer-events: none;
-  z-index: 6;
+  z-index: var(--z-device-cutout);
 }
 
 .preview-device-stage.is-framed[data-cutout="dynamic-island"][data-orientation="landscape"] .device-cutout-island {
@@ -608,7 +608,7 @@
   background: radial-gradient(circle at 35% 35%, #3b6fb6 0%, #0e192c 60%, #05070b 100%);
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.14);
   pointer-events: none;
-  z-index: 6;
+  z-index: var(--z-device-cutout);
 }
 
 .preview-device-stage.is-framed[data-device-model="ipad-air"][data-orientation="landscape"] .device-cutout-ipad-cam {
@@ -633,7 +633,7 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
   user-select: none;
-  z-index: 4;
+  z-index: var(--z-device-chrome);
 }
 
 .preview-device-stage.is-framed[data-device-model="iphone-x"] .preview-device-statusbar,
@@ -689,7 +689,7 @@
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--font-body);
   font-size: 12px;
   user-select: none;
-  z-index: 4;
+  z-index: var(--z-device-chrome);
 }
 
 .preview-safari-bar-top {
@@ -786,7 +786,7 @@
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.72);
   pointer-events: none;
-  z-index: 6;
+  z-index: var(--z-device-cutout);
 }
 
 .preview-device-stage.is-framed[data-device-model="ipad-air"] .preview-device-home-indicator {

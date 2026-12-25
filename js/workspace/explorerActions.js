@@ -83,7 +83,7 @@ export function createExplorerActions({
     } else {
       blob = new Blob([target.content ?? ""], { type: "text/plain;charset=utf-8" });
     }
-    downloadBlob(blob, filename, { revokeDelayMs: 1000 });
+    downloadBlob(blob, filename, { revokeDelayMs: 30_000 });
   }
 
   async function downloadCurrentActiveFile() {
@@ -332,6 +332,13 @@ export function createExplorerActions({
     await github.refreshTopbarBadge();
   }
 
+  function isFilePendingOfflinePayload(f) {
+    if (!f || !f.blobSha) return false;
+    if (f.contentLoaded === false) return true;
+    if (f.isBinary && !f.base64) return true;
+    return false;
+  }
+
   async function onExportProjectZip() {
     const sourceProjectId = getActiveProject()?.id;
     const explorer = getExplorer();
@@ -344,7 +351,8 @@ export function createExplorerActions({
     }
     explorer.setAutosaveStatus("Preparando archivo ZIP…");
 
-    const unloaded = filesOnly.filter((f) => f.contentLoaded === false && f.blobSha);
+    const unloaded = filesOnly.filter((f) => isFilePendingOfflinePayload(f));
+    let downloadError = null;
     if (unloaded.length > 0) {
       try {
         await githubLazySync.ensureFilesLoaded(unloaded, (done, total) => {
@@ -352,31 +360,59 @@ export function createExplorerActions({
             explorer.setAutosaveStatus(`Descargando archivos para el ZIP (${done}/${total})…`);
           }
         });
-      } catch {
-        // Continuar si falla la red
+      } catch (err) {
+        downloadError = err;
       }
     }
     if (getActiveProject()?.id !== sourceProjectId) return;
 
     try {
-      const zipFiles = getFilesOnly().map((f) => {
+      const skippedPaths = [];
+      const zipFiles = [];
+      for (const f of getFilesOnly()) {
+        const isMissingText = f.contentLoaded === false && f.blobSha;
+        const isMissingBinary = f.isBinary && !f.base64 && !f.content && f.blobSha;
+        if (isMissingText || isMissingBinary) {
+          skippedPaths.push(f.path);
+          continue;
+        }
         if (f.isBinary && (f.base64 || f.content)) {
-          return {
+          zipFiles.push({
             path: f.path,
             content: base64ToUint8Array(f.base64 || f.content, { strict: true })
-          };
+          });
+        } else {
+          zipFiles.push({
+            path: f.path,
+            content: f.content || ""
+          });
         }
-        return {
-          path: f.path,
-          content: f.content || ""
-        };
-      });
+      }
+      if (zipFiles.length === 0) {
+        const reason = downloadError instanceof Error ? `: ${downloadError.message}` : "";
+        explorer.setAutosaveStatus(`No se pudo descargar ningún archivo para exportar el ZIP${reason}`);
+        return;
+      }
+      if (skippedPaths.length > 0 && typeof console !== "undefined" && typeof console.warn === "function") {
+        console.warn(
+          `[ZIP] ${skippedPaths.length} archivo(s) omitido(s) por no estar descargados:`,
+          skippedPaths
+        );
+      }
       const { buildZipBlob, downloadZip } = await import("../storage/zipExporter.js");
       if (getActiveProject()?.id !== sourceProjectId) return;
       const zipBlob = buildZipBlob(zipFiles);
       const projectName = (getActiveProject()?.name || "proyecto").replace(/[/\\?%*:|"<>]/g, "-");
       downloadZip(zipBlob, `${projectName}.zip`);
-      explorer.setAutosaveStatus(`Proyecto exportado como "${projectName}.zip"`);
+      if (skippedPaths.length > 0) {
+        const sample = skippedPaths.slice(0, 3).join(", ");
+        const suffix = skippedPaths.length > 3 ? ` (+${skippedPaths.length - 3})` : "";
+        explorer.setAutosaveStatus(
+          `ZIP exportado con ${skippedPaths.length} archivo(s) omitido(s) sin descargar: ${sample}${suffix}`
+        );
+      } else {
+        explorer.setAutosaveStatus(`Proyecto exportado como "${projectName}.zip"`);
+      }
     } catch (err) {
       explorer.setAutosaveStatus(
         err instanceof Error ? `Error al exportar ZIP: ${err.message}` : "No se pudo crear el archivo ZIP"
@@ -405,30 +441,61 @@ export function createExplorerActions({
     await autosaveManager.flushPendingSaves();
     if (getActiveProject()?.id !== sourceProjectId) return;
 
-    const pending = getFilesOnly().filter((f) => f.contentLoaded === false && f.blobSha);
-    if (pending.length === 0) {
-      await markOfflineReady(sourceProjectId, "Copia offline completa en el iPad");
+    const pending = getFilesOnly().filter((f) => isFilePendingOfflinePayload(f));
+    const hasMemoryOnly = Boolean(githubLazySync.hasMemoryOnlyFiles?.());
+    if (pending.length === 0 && !hasMemoryOnly) {
+      await markOfflineReady(sourceProjectId, "Copia offline completa en el dispositivo");
       return;
     }
 
     explorer.setOfflineRepoState({
       visible: true,
       isOfflineReady: false,
-      pendingCount: pending.length,
+      pendingCount: pending.length + (hasMemoryOnly ? 1 : 0),
       busy: true
     });
-    explorer.setAutosaveStatus(`Guardando copia offline (0/${pending.length})…`);
+    explorer.setAutosaveStatus(
+      pending.length > 0
+        ? `Guardando copia offline (0/${pending.length})…`
+        : "Reintentando guardado en IndexedDB…"
+    );
 
     try {
-      await githubLazySync.ensureFilesLoaded(pending, (done, total) => {
-        if (getActiveProject()?.id === sourceProjectId) {
-          explorer.setAutosaveStatus(`Guardando copia offline (${done}/${total})…`);
+      let memPersistFailed = false;
+      if (hasMemoryOnly && typeof githubLazySync.persistMemoryOnlyFiles === "function") {
+        const memResult = await githubLazySync.persistMemoryOnlyFiles();
+        if (getActiveProject()?.id !== sourceProjectId) {
+          return;
         }
-      });
-      if (getActiveProject()?.id !== sourceProjectId) {
+        memPersistFailed = memResult?.persistedAll === false;
+      }
+
+      let loadResult = null;
+      if (pending.length > 0) {
+        loadResult = await githubLazySync.ensureFilesLoaded(pending, (done, total) => {
+          if (getActiveProject()?.id === sourceProjectId) {
+            explorer.setAutosaveStatus(`Guardando copia offline (${done}/${total})…`);
+          }
+        });
+        if (getActiveProject()?.id !== sourceProjectId) {
+          return;
+        }
+      }
+      const stillPending = getFilesOnly().some((f) => isFilePendingOfflinePayload(f));
+      const persistFailed =
+        memPersistFailed ||
+        loadResult?.persistedAll === false ||
+        Boolean(githubLazySync.hasMemoryOnlyFiles?.());
+      if (persistFailed || stillPending) {
+        githubLazySync.syncOfflineButtonState();
+        explorer.setAutosaveStatus(
+          persistFailed
+            ? "Copia offline incompleta: falló el guardado en IndexedDB (almacenamiento lleno). Liberá espacio y reintentá."
+            : "Copia offline incompleta: algunos archivos no se pudieron descargar."
+        );
         return;
       }
-      await markOfflineReady(sourceProjectId, "Copia offline guardada en el iPad");
+      await markOfflineReady(sourceProjectId, "Copia offline guardada en el dispositivo");
     } catch (error) {
       if (getActiveProject()?.id === sourceProjectId) {
         githubLazySync.syncOfflineButtonState();

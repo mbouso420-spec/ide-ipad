@@ -560,12 +560,18 @@
     color var(--dur-micro) var(--ease-out);
 }
 
-.editor-autocomplete-pill:hover,
-.editor-autocomplete-pill:focus-visible {
+.editor-autocomplete-pill:hover {
   background: var(--color-accent-soft);
   border-color: var(--color-rule-strong);
   color: var(--color-ink);
-  outline: none;
+}
+
+.editor-autocomplete-pill:focus-visible {
+  background: var(--color-accent-soft);
+  border-color: var(--color-focus);
+  color: var(--color-ink);
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .editor-autocomplete-pill.is-selected {
@@ -631,7 +637,7 @@
   text-overflow: ellipsis;
   opacity: 0;
   visibility: hidden;
-  z-index: 10;
+  z-index: var(--z-raised);
   transition: opacity var(--dur-micro, 120ms) var(--ease-out, ease);
 }
 
@@ -665,7 +671,7 @@
   width: 14px;
   height: 100%;
   pointer-events: none;
-  z-index: 10;
+  z-index: var(--z-raised);
   overflow: hidden;
 }
 
@@ -714,7 +720,7 @@
   right: 14px;
   background: transparent;
   border-left: var(--rule-hair) solid color-mix(in oklab, var(--color-rule) 42%, transparent);
-  z-index: 5;
+  z-index: var(--z-editor-overlay);
   cursor: pointer;
   user-select: none;
   touch-action: none;
@@ -783,7 +789,7 @@
   cursor: col-resize;
   flex-shrink: 0;
   position: relative;
-  z-index: 6;
+  z-index: var(--z-editor-divider);
   user-select: none;
   touch-action: none;
   transition: background-color var(--dur-micro) var(--ease-out);
@@ -1351,8 +1357,10 @@ body.is-resizing-bottom-drawer {
 
   .editor-tab-split,
   .editor-tab-close {
-    width: 32px;
-    height: 32px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .editor-tab-split {
@@ -1361,13 +1369,13 @@ body.is-resizing-bottom-drawer {
 
   .editor-tab-split .icon-svg,
   .editor-tab-close .icon-svg {
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 16px;
   }
 
   .editor-split-sync-btn {
-    min-height: 32px;
-    padding-inline: var(--space-xs);
+    min-height: 44px;
+    padding-inline: var(--space-sm);
   }
 
   .editor-mount .cm-textfield,

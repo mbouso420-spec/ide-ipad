@@ -1,5 +1,6 @@
 import { readStoredBool, saveStoredValue } from "../utils/storage.js";
 import { normalizeLanguageId } from "../editor/languageConfig.js";
+import { t } from "../i18n/i18n.js";
 
 const SYMBOL_STORAGE_KEY = "ide.symbols.visible";
 
@@ -336,10 +337,16 @@ export function initSymbolBar({ onInsert, onToggle }) {
   function applyVisibility() {
     document.body.dataset.symbolsVisible = String(visible);
     if (toggleBtn) {
-      toggleBtn.setAttribute("aria-pressed", String(visible));
+      const val = String(visible);
+      toggleBtn.setAttribute("aria-checked", val);
+      if (toggleBtn.getAttribute?.("role") !== "menuitemcheckbox") {
+        toggleBtn.setAttribute("aria-pressed", val);
+      } else {
+        toggleBtn.removeAttribute?.("aria-pressed");
+      }
       toggleBtn.title = visible
-        ? "Teclado táctil y barra de símbolos activos (tocá para volver a Modo Teclado Físico sin barra flotante)"
-        : "Modo Teclado Físico activo: sin barra flotante de teclado virtual en iPad (tocá para abrir teclado en pantalla)";
+        ? t("symbols.touchActiveTitle")
+        : t("symbols.hardwareActiveTitle");
     }
   }
 
@@ -349,17 +356,22 @@ export function initSymbolBar({ onInsert, onToggle }) {
    * Actualiza las teclas rápidas según la extensión o lenguaje del archivo activo.
    * @param {string} langKey
    */
-  function setLanguage(langKey) {
+  function setLanguage(langKey, { force = false } = {}) {
     const canon = normalizeLanguageId(langKey);
     const normalized = canon === "c" ? "cpp" : canon === "tsx" ? "ts" : canon;
     const resolvedKey = Object.prototype.hasOwnProperty.call(LANGUAGE_SYMBOLS, normalized) ? normalized : "js";
-    if (resolvedKey === lastLangKey && track && track.children.length > 0) {
+    if (!force && resolvedKey === lastLangKey && track && track.children.length > 0) {
       return;
     }
     lastLangKey = resolvedKey;
     const config = LANGUAGE_SYMBOLS[resolvedKey];
     if (langPill) {
-      langPill.textContent = config.label;
+      langPill.textContent =
+        resolvedKey === "text"
+          ? t("symbols.label.text")
+          : resolvedKey === "image"
+            ? t("symbols.label.image")
+            : config.label;
     }
     if (!track) {
       return;
@@ -376,12 +388,21 @@ export function initSymbolBar({ onInsert, onToggle }) {
       btn.className = "symbol-key";
       btn.dataset.symbolIndex = String(idx);
       btn.textContent = item.label;
-      btn.setAttribute("aria-label", `Insertar ${item.label}`);
+      btn.setAttribute("aria-label", t("symbols.insertAria", { label: item.label }));
       (frag || track).appendChild(btn);
     });
     if (frag) {
       track.appendChild(frag);
     }
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio:language-change", () => {
+      applyVisibility();
+      if (lastLangKey) {
+        setLanguage(lastLangKey, { force: true });
+      }
+    }, listenOpts);
   }
 
   return {

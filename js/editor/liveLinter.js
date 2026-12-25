@@ -28,10 +28,29 @@ const LIVE_LINT_EXTENSIONS = new Set([
   "jsx",
   "ts",
   "tsx",
+  "mts",
+  "cts",
   "json",
   "html",
   "htm",
-  "css"
+  "css",
+  "c",
+  "h",
+  "cpp",
+  "cxx",
+  "cc",
+  "hpp",
+  "hxx",
+  "hh",
+  "rs",
+  "go",
+  "java",
+  "cs",
+  "py",
+  "pyw",
+  "sql",
+  "md",
+  "markdown"
 ]);
 
 const JSON_NUM_STICKY_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
@@ -1131,8 +1150,14 @@ export async function lintTypeScript(code, ext = "ts", { parseFn = null } = {}) 
       fileName: `document.${ext || "ts"}`
     });
     transpiledCode = res.code;
-    if (res.usedJsx && transpiledCode.startsWith(JSX_RUNTIME_HELPER)) {
-      transpiledCode = transpiledCode.slice(JSX_RUNTIME_HELPER.length);
+    if (res.usedJsx) {
+      if (transpiledCode.endsWith(`\n${JSX_RUNTIME_HELPER}`)) {
+        transpiledCode = transpiledCode.slice(0, -(JSX_RUNTIME_HELPER.length + 1));
+      } else if (transpiledCode.endsWith(JSX_RUNTIME_HELPER)) {
+        transpiledCode = transpiledCode.slice(0, -JSX_RUNTIME_HELPER.length);
+      } else if (transpiledCode.startsWith(JSX_RUNTIME_HELPER)) {
+        transpiledCode = transpiledCode.slice(JSX_RUNTIME_HELPER.length);
+      }
     }
   } catch (err) {
     const rawLine = err?.line ?? err?.loc?.line;
@@ -1158,6 +1183,407 @@ export async function lintTypeScript(code, ext = "ts", { parseFn = null } = {}) 
 }
 
 /**
+ * Escáner léxico/estructural 100% offline para lenguajes compilados/script/consulta/markup
+ * (C, C++, Rust, Go, Java, C#, Python, SQL, Markdown): detecta cadenas/comentarios sin cerrar,
+ * delimitadores desbalanceados (`()`, `[]`, `{}`), bloques de código Markdown sin cerrar y mezcla
+ * de tabs/espacios en Python.
+ */
+function lintGenericDelimiters(code, ext) {
+  const src = String(code ?? "").replace(/\r\n?/g, "\n");
+  if (!src.trim()) return [];
+  const issues = [];
+  const push = (line, column, severity, message) => {
+    if (issues.length >= MAX_LIVE_DIAGNOSTICS) return;
+    issues.push({ line: Math.max(1, line), column: Math.max(1, column), severity, message });
+  };
+
+  if (ext === "md" || ext === "markdown") {
+    const lines = src.split("\n");
+    let openFence = null;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        if (!openFence) {
+          openFence = { char: marker[0], len: marker.length, line: i + 1 };
+        } else if (marker[0] === openFence.char && marker.length >= openFence.len && line.trim().length === marker.length) {
+          openFence = null;
+        }
+        continue;
+      }
+      if (!openFence && /\[[^\]\n]+\]\([^)\n]*$/.test(line)) {
+        const col = line.lastIndexOf("](") + 2;
+        push(i + 1, col, "warning", "[Markdown] Enlace con paréntesis sin cerrar.");
+      }
+    }
+    if (openFence) {
+      push(openFence.line, 1, "error", `[Markdown] Bloque de código (${openFence.char.repeat(3)}) sin cerrar.`);
+    }
+    return issues;
+  }
+
+  const labelByExt = {
+    c: "C",
+    h: "C",
+    cpp: "C++",
+    cxx: "C++",
+    cc: "C++",
+    hpp: "C++",
+    hxx: "C++",
+    hh: "C++",
+    rs: "Rust",
+    go: "Go",
+    java: "Java",
+    cs: "C#",
+    py: "Python",
+    pyw: "Python",
+    sql: "SQL"
+  };
+  const tag = `[${labelByExt[ext] || ext.toUpperCase()}]`;
+  const isPython = ext === "py" || ext === "pyw";
+  const isSql = ext === "sql";
+  const isRust = ext === "rs";
+  const isGo = ext === "go";
+  const isJavaOrCSharp = ext === "java" || ext === "cs";
+  const isCpp = ext === "cpp" || ext === "cxx" || ext === "cc" || ext === "hpp" || ext === "hxx" || ext === "hh";
+  const checkCurly = !isSql;
+  const checkBracket = !isSql;
+
+  if (isPython) {
+    let sawTabs = false;
+    let sawSpaces = false;
+    let firstMixedLine = 0;
+    const pyLines = src.split("\n");
+    for (let l = 0; l < pyLines.length; l += 1) {
+      const m = pyLines[l].match(/^([ \t]+)\S/);
+      if (!m) continue;
+      const ws = m[1];
+      if (ws.includes("\t") && ws.includes(" ") && !firstMixedLine) {
+        firstMixedLine = l + 1;
+      }
+      if (ws.includes("\t")) sawTabs = true;
+      if (ws.includes(" ")) sawSpaces = true;
+    }
+    if (firstMixedLine) {
+      push(firstMixedLine, 1, "warning", `${tag} Mezcla de tabuladores y espacios en la misma línea de indentación.`);
+    } else if (sawTabs && sawSpaces) {
+      push(1, 1, "warning", `${tag} El archivo mezcla indentación con tabuladores y espacios.`);
+    }
+  }
+
+  const stack = [];
+  const matchClose = { ")": "(", "]": "[", "}": "{" };
+  const expectedClose = { "(": ")", "[": "]", "{": "}" };
+  const len = src.length;
+  let i = 0;
+  let line = 1;
+  let col = 1;
+  let lineStart = true;
+
+  const advance = (count = 1) => {
+    for (let k = 0; k < count && i < len; k += 1) {
+      if (src.charCodeAt(i) === 10) {
+        line += 1;
+        col = 1;
+        lineStart = true;
+      } else {
+        col += 1;
+        if (src[i] !== " " && src[i] !== "\t") lineStart = false;
+      }
+      i += 1;
+    }
+  };
+
+  while (i < len) {
+    const ch = src[i];
+    const next = src[i + 1] || "";
+
+    if (isSql) {
+      if (ch === "-" && next === "-") {
+        while (i < len && src[i] !== "\n") advance(1);
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        const startLine = line;
+        const startCol = col;
+        advance(2);
+        let closed = false;
+        while (i < len) {
+          if (src[i] === "*" && src[i + 1] === "/") {
+            advance(2);
+            closed = true;
+            break;
+          }
+          advance(1);
+        }
+        if (!closed) push(startLine, startCol, "error", `${tag} Comentario de bloque /* ... */ sin cerrar.`);
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === "`") {
+        const q = ch;
+        const startLine = line;
+        const startCol = col;
+        advance(1);
+        let closed = false;
+        while (i < len) {
+          if (src[i] === q) {
+            if (src[i + 1] === q) {
+              advance(2);
+              continue;
+            }
+            advance(1);
+            closed = true;
+            break;
+          }
+          advance(1);
+        }
+        if (!closed) push(startLine, startCol, "error", `${tag} Literal ${q}...${q} sin cerrar.`);
+        continue;
+      }
+    } else if (isPython) {
+      if (ch === "#") {
+        while (i < len && src[i] !== "\n") advance(1);
+        continue;
+      }
+      if ((ch === '"' || ch === "'") && src[i + 1] === ch && src[i + 2] === ch) {
+        const triple = ch.repeat(3);
+        const startLine = line;
+        const startCol = col;
+        advance(3);
+        let closed = false;
+        while (i < len) {
+          if (src[i] === "\\") {
+            advance(2);
+            continue;
+          }
+          if (src.startsWith(triple, i)) {
+            advance(3);
+            closed = true;
+            break;
+          }
+          advance(1);
+        }
+        if (!closed) push(startLine, startCol, "error", `${tag} Cadena multilínea ${triple} sin cerrar.`);
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const q = ch;
+        const startLine = line;
+        const startCol = col;
+        advance(1);
+        let closed = false;
+        while (i < len && src[i] !== "\n") {
+          if (src[i] === "\\") {
+            advance(2);
+            continue;
+          }
+          if (src[i] === q) {
+            advance(1);
+            closed = true;
+            break;
+          }
+          advance(1);
+        }
+        if (!closed) push(startLine, startCol, "error", `${tag} Cadena ${q}...${q} sin cerrar.`);
+        continue;
+      }
+    } else {
+      // C / C++ / Rust / Go / Java / C#
+      if (lineStart && (ext === "c" || ext === "h" || isCpp) && ch === "#") {
+        while (i < len) {
+          if (src[i] === "\\" && src[i + 1] === "\n") {
+            advance(2);
+            continue;
+          }
+          if (src[i] === "\n") {
+            advance(1);
+            break;
+          }
+          advance(1);
+        }
+        continue;
+      }
+      if (ch === "/" && next === "/") {
+        while (i < len && src[i] !== "\n") advance(1);
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        const startLine = line;
+        const startCol = col;
+        advance(2);
+        let closed = false;
+        while (i < len) {
+          if (src[i] === "*" && src[i + 1] === "/") {
+            advance(2);
+            closed = true;
+            break;
+          }
+          advance(1);
+        }
+        if (!closed) push(startLine, startCol, "error", `${tag} Comentario de bloque /* ... */ sin cerrar.`);
+        continue;
+      }
+      if (isCpp && ch === "R" && next === '"') {
+        const openParen = src.indexOf("(", i + 2);
+        if (openParen !== -1) {
+          const delim = src.slice(i + 2, openParen);
+          if (delim.length <= 16 && !/[\s()\\]/.test(delim)) {
+            const closeSeq = `)${delim}"`;
+            const closeIdx = src.indexOf(closeSeq, openParen + 1);
+            if (closeIdx === -1) {
+              push(line, col, "error", `${tag} Raw string R"${delim}(...)${delim}" sin cerrar.`);
+              break;
+            }
+            advance((closeIdx + closeSeq.length) - i);
+            continue;
+          }
+        }
+      }
+      if (ext === "cs" && ch === "@" && (next === '"' || (next === "$" && src[i + 2] === '"'))) {
+        const startLine = line;
+        const startCol = col;
+        advance(next === "$" ? 3 : 2);
+        let closed = false;
+        while (i < len) {
+          if (src[i] === '"') {
+            if (src[i + 1] === '"') {
+              advance(2);
+              continue;
+            }
+            advance(1);
+            closed = true;
+            break;
+          }
+          advance(1);
+        }
+        if (!closed) push(startLine, startCol, "error", `${tag} Cadena verbatim @"..." sin cerrar.`);
+        continue;
+      }
+      if (isJavaOrCSharp && ch === '"' && src[i + 1] === '"' && src[i + 2] === '"') {
+        const startLine = line;
+        const startCol = col;
+        advance(3);
+        let closed = false;
+        while (i < len) {
+          if (src.startsWith('"""', i)) {
+            advance(3);
+            closed = true;
+            break;
+          }
+          advance(1);
+        }
+        if (!closed) push(startLine, startCol, "error", `${tag} Bloque de texto """ sin cerrar.`);
+        continue;
+      }
+      if (isGo && ch === "`") {
+        const startLine = line;
+        const startCol = col;
+        advance(1);
+        let closed = false;
+        while (i < len) {
+          if (src[i] === "`") {
+            advance(1);
+            closed = true;
+            break;
+          }
+          advance(1);
+        }
+        if (!closed) push(startLine, startCol, "error", `${tag} Cadena raw con backtick sin cerrar.`);
+        continue;
+      }
+      if (isRust && ch === "r" && (next === '"' || next === "#")) {
+        let hashes = 0;
+        let k = i + 1;
+        while (src[k] === "#") {
+          hashes += 1;
+          k += 1;
+        }
+        if (src[k] === '"') {
+          const closeSeq = `"${"#".repeat(hashes)}`;
+          const closeIdx = src.indexOf(closeSeq, k + 1);
+          if (closeIdx === -1) {
+            push(line, col, "error", `${tag} Raw string r${"#".repeat(hashes)}"..." sin cerrar.`);
+            break;
+          }
+          advance((closeIdx + closeSeq.length) - i);
+          continue;
+        }
+      }
+      if (isRust && ch === "'") {
+        // Evitar falsos positivos con lifetimes de Rust ('a, 'static)
+        if (/^'[A-Za-z_][A-Za-z0-9_]*(?!')/.test(src.slice(i, i + 32)) && src[i + 2] !== "'") {
+          advance(1);
+          continue;
+        }
+      }
+      if (isCpp && /[0-9]/.test(ch)) {
+        advance(1);
+        while (i < len) {
+          if (/[A-Za-z0-9_.]/.test(src[i])) {
+            advance(1);
+            continue;
+          }
+          if (src[i] === "'" && i + 1 < len && /[0-9A-Za-z_]/.test(src[i + 1])) {
+            advance(2);
+            continue;
+          }
+          break;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const q = ch;
+        const startLine = line;
+        const startCol = col;
+        advance(1);
+        let closed = false;
+        while (i < len && src[i] !== "\n") {
+          if (src[i] === "\\") {
+            advance(2);
+            continue;
+          }
+          if (src[i] === q) {
+            advance(1);
+            closed = true;
+            break;
+          }
+          advance(1);
+        }
+        if (!closed) push(startLine, startCol, "error", `${tag} Literal ${q}...${q} sin cerrar.`);
+        continue;
+      }
+    }
+
+    const isOpen = ch === "(" || (checkBracket && ch === "[") || (checkCurly && ch === "{");
+    const isClose = ch === ")" || (checkBracket && ch === "]") || (checkCurly && ch === "}");
+    if (isOpen) {
+      stack.push({ ch, line, col });
+    } else if (isClose) {
+      const expected = matchClose[ch];
+      const top = stack[stack.length - 1];
+      if (!top) {
+        push(line, col, "error", `${tag} Delimitador '${ch}' inesperado sin apertura.`);
+      } else if (top.ch !== expected) {
+        push(line, col, "error", `${tag} Se encontró '${ch}' pero se esperaba '${expectedClose[top.ch]}' (abierto en línea ${top.line}).`);
+        stack.pop();
+      } else {
+        stack.pop();
+      }
+    }
+
+    advance(1);
+  }
+
+  for (let s = stack.length - 1; s >= 0 && issues.length < MAX_LIVE_DIAGNOSTICS; s -= 1) {
+    const unclosed = stack[s];
+    push(unclosed.line, unclosed.col, "error", `${tag} Delimitador '${unclosed.ch}' sin cerrar.`);
+  }
+
+  return issues;
+}
+
+/**
  * Ejecuta diagnóstico en vivo sobre el archivo indicado si su extensión está soportada.
  * @param {string} filePath
  * @param {string} content
@@ -1177,8 +1603,11 @@ export async function lintDocument(filePath, content, { parseJsFn = null, projec
   if (ext === "css") {
     return lintCss(content, { filePath, projectPaths });
   }
-  if (ext === "ts" || ext === "tsx" || ext === "jsx") {
+  if (ext === "ts" || ext === "tsx" || ext === "mts" || ext === "cts" || ext === "jsx") {
     return lintTypeScript(content, ext, { parseFn: parseJsFn });
   }
-  return lintJavaScript(content, ext, { parseFn: parseJsFn });
+  if (ext === "js" || ext === "mjs" || ext === "cjs") {
+    return lintJavaScript(content, ext, { parseFn: parseJsFn });
+  }
+  return lintGenericDelimiters(content, ext);
 }

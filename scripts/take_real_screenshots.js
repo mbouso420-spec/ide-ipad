@@ -1,15 +1,13 @@
 /* global document */
-import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { startStaticServer } from "../tests/helpers/staticServer.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
-const REAL_ROOT_DIR = fs.realpathSync(ROOT_DIR);
-const ROOT_PREFIX = REAL_ROOT_DIR.endsWith(path.sep) ? REAL_ROOT_DIR : REAL_ROOT_DIR + path.sep;
 const OUT_DIR = path.join(ROOT_DIR, "docs", "screenshots");
 const onlyArg = process.argv.find((arg) => arg.startsWith("--only="));
 const onlyShots = onlyArg
@@ -33,19 +31,6 @@ const puppeteerModulePath = path.join(
   "puppeteer-core.js"
 );
 const { default: puppeteer } = await import(pathToFileURL(puppeteerModulePath).href);
-
-const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".mjs": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".ico": "image/x-icon",
-  ".webmanifest": "application/manifest+json"
-};
 
 function findBrowserExecutable() {
   const envCandidates = [process.env.CHROME_PATH, process.env.PUPPETEER_EXECUTABLE_PATH].filter(Boolean);
@@ -99,85 +84,8 @@ let browser = null;
 let tempUserDataDir = null;
 
 try {
-  server = http.createServer((req, res) => {
-    let decodedPath;
-    try {
-      decodedPath = decodeURIComponent((req.url || "/").split("?")[0]);
-    } catch {
-      res.writeHead(400);
-      res.end("Bad request");
-      return;
-    }
-
-    const relativePath = decodedPath.replace(/^\/+/, "") || "index.html";
-    let filePath = path.resolve(REAL_ROOT_DIR, relativePath);
-
-    if (filePath !== REAL_ROOT_DIR && !filePath.startsWith(ROOT_PREFIX)) {
-      res.writeHead(403);
-      res.end("Forbidden");
-      return;
-    }
-
-    if (!fs.existsSync(filePath)) {
-      res.writeHead(404);
-      res.end("Not found");
-      return;
-    }
-
-    let realFilePath;
-    try {
-      realFilePath = fs.realpathSync(filePath);
-    } catch {
-      res.writeHead(404);
-      res.end("Not found");
-      return;
-    }
-    if (realFilePath !== REAL_ROOT_DIR && !realFilePath.startsWith(ROOT_PREFIX)) {
-      res.writeHead(403);
-      res.end("Forbidden");
-      return;
-    }
-
-    let stat = fs.statSync(realFilePath);
-    if (stat.isDirectory()) {
-      const indexPath = path.join(realFilePath, "index.html");
-      if (!fs.existsSync(indexPath)) {
-        res.writeHead(404);
-        res.end("Not found");
-        return;
-      }
-      realFilePath = fs.realpathSync(indexPath);
-      if (!realFilePath.startsWith(ROOT_PREFIX)) {
-        res.writeHead(403);
-        res.end("Forbidden");
-        return;
-      }
-      stat = fs.statSync(realFilePath);
-    }
-
-    if (!stat.isFile()) {
-      res.writeHead(404);
-      res.end("Not found");
-      return;
-    }
-
-    const ext = path.extname(realFilePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || "application/octet-stream";
-
-    res.writeHead(200, {
-      "Content-Type": contentType,
-      "Cache-Control": "no-cache"
-    });
-    fs.createReadStream(realFilePath).pipe(res);
-  });
-
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const addr = server.address();
-  const port = typeof addr === "object" && addr ? addr.port : 8088;
-  const baseUrl = `http://127.0.0.1:${port}`;
+  server = await startStaticServer(ROOT_DIR);
+  const { baseUrl } = server;
   console.log(`Local HTTP server running at ${baseUrl}`);
 
   const executablePath = findBrowserExecutable();
@@ -206,7 +114,19 @@ try {
   await page.goto(`${baseUrl}/index.html`, { waitUntil: "networkidle0", timeout: 15000 });
 
   await page.waitForSelector(".ide-workspace", { timeout: 10000 });
-  await new Promise((r) => setTimeout(r, 2500));
+  await page.waitForSelector(".editor-tab-item", { timeout: 15000 });
+  await page.waitForSelector(".tree-node-btn", { timeout: 15000 });
+  await page.waitForFunction(() => document.fonts ? document.fonts.status === "loaded" : true, { timeout: 5000 }).catch(() => undefined);
+
+  const waitForDialogClosed = (selector) =>
+    page.waitForFunction(
+      (sel) => {
+        const el = document.querySelector(sel);
+        return !el || !el.open;
+      },
+      { timeout: 5000 },
+      selector
+    ).catch(() => undefined);
 
   if (!fs.existsSync(OUT_DIR)) {
     fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -227,6 +147,17 @@ try {
       return true;
     }, extensions);
 
+  const waitForActiveTabExt = (extensions) =>
+    page.waitForFunction(
+      (exts) => {
+        const activeTab = document.querySelector("#editor-tabs .editor-tab-item.is-active .editor-tab-trigger, #editor-tabs .editor-tab-trigger[aria-selected='true']");
+        const label = (activeTab?.textContent || "").trim().toLowerCase();
+        return exts.some((ext) => label.endsWith(ext));
+      },
+      { timeout: 6000 },
+      extensions
+    ).catch(() => undefined);
+
   // 1. CAPTURE MAIN OVERVIEW
   if (shouldCapture("01")) {
     console.log("Capturing 01-studio-ide-overview.png...");
@@ -237,13 +168,12 @@ try {
   if (shouldCapture("02")) {
     console.log("Opening web preview with realistic iPhone Pro Max frame...");
     await clickEntryByExtension([".html"]);
-    await new Promise((r) => setTimeout(r, 800));
+    await waitForActiveTabExt([".html"]);
 
     await page.click("#btn-live-preview");
     await page.waitForSelector("#preview-dialog[open]", { timeout: 8000 });
     await page.waitForSelector("#preview-device-model", { timeout: 5000 });
     await page.select("#preview-device-model", "iphone-pro-max");
-    await new Promise((r) => setTimeout(r, 300));
     const safariPressed = await page.$eval(
       "#btn-preview-safari-bar",
       (el) => el.getAttribute("aria-pressed") === "true"
@@ -251,7 +181,11 @@ try {
     if (!safariPressed) {
       await page.click("#btn-preview-safari-bar");
     }
-    await new Promise((r) => setTimeout(r, 2200));
+    await page.waitForSelector("#preview-iframe", { timeout: 8000 });
+    await page.waitForFunction(() => {
+      const iframe = document.getElementById("preview-iframe");
+      return Boolean(iframe && (iframe.getAttribute("srcdoc") || iframe.getAttribute("src")));
+    }, { timeout: 5000 }).catch(() => undefined);
 
     console.log("Capturing 02-live-preview-responsive.png...");
     await page.screenshot({ path: path.join(OUT_DIR, "02-live-preview-responsive.png") });
@@ -260,24 +194,24 @@ try {
     await page.click("#btn-preview-safari-bar").catch(() => undefined);
     await page.click('.preview-device-btn[data-device="desktop"]').catch(() => undefined);
     await page.click("#btn-close-preview");
-    await new Promise((r) => setTimeout(r, 800));
+    await waitForDialogClosed("#preview-dialog");
   }
 
   // 3. CAPTURE C/C++ RUNNER PREVIEW
   if (shouldCapture("03")) {
     console.log("Opening C/C++ runner preview...");
     await clickEntryByExtension([".cpp", ".c"]);
-    await new Promise((r) => setTimeout(r, 800));
+    await waitForActiveTabExt([".cpp", ".c"]);
 
     await page.click("#btn-live-preview");
     await page.waitForSelector("#preview-dialog[open]", { timeout: 8000 });
-    await new Promise((r) => setTimeout(r, 2500));
+    await page.waitForSelector("#preview-iframe, .c-runner-panel", { timeout: 8000 });
 
     console.log("Capturing 03-c-runner-interactive.png...");
     await page.screenshot({ path: path.join(OUT_DIR, "03-c-runner-interactive.png") });
 
     await page.click("#btn-close-preview");
-    await new Promise((r) => setTimeout(r, 800));
+    await waitForDialogClosed("#preview-dialog");
   }
 
   // 4. CAPTURE AI ASSISTANT IN ACTION
@@ -296,7 +230,7 @@ try {
         chatInput.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
-    await new Promise((r) => setTimeout(r, 900));
+    await page.waitForSelector("#chat-mention-popover:not([hidden]), .mention-popover:not([hidden])", { timeout: 3000 }).catch(() => undefined);
 
     console.log("Capturing 04-ai-assistant.png...");
     await page.screenshot({ path: path.join(OUT_DIR, "04-ai-assistant.png") });
@@ -316,13 +250,13 @@ try {
     console.log("Opening GitHub dialog...");
     await page.click("#btn-open-github");
     await page.waitForSelector("#github-dialog[open]", { timeout: 8000 });
-    await new Promise((r) => setTimeout(r, 1200));
+    await page.waitForSelector("#github-dialog .dialog-body, #github-dialog input, #github-dialog button", { timeout: 5000 }).catch(() => undefined);
 
     console.log("Capturing 05-github-branches-sync.png...");
     await page.screenshot({ path: path.join(OUT_DIR, "05-github-branches-sync.png") });
 
     await page.click("#btn-close-github");
-    await new Promise((r) => setTimeout(r, 800));
+    await waitForDialogClosed("#github-dialog");
   }
 
   // 6. CAPTURE QUICK OPEN PALETTE (Cmd+P)
@@ -337,13 +271,13 @@ try {
         input.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
-    await new Promise((r) => setTimeout(r, 800));
+    await page.waitForSelector("#quick-open-list [role='option'], #quick-open-list .quick-open-item, #quick-open-empty:not([hidden])", { timeout: 3000 }).catch(() => undefined);
 
     console.log("Capturing 06-quick-open.png...");
     await page.screenshot({ path: path.join(OUT_DIR, "06-quick-open.png") });
 
     await page.click("#btn-close-quick-open").catch(() => undefined);
-    await new Promise((r) => setTimeout(r, 600));
+    await waitForDialogClosed("#quick-open-dialog");
   }
 
   // 7-9. CAPTURE SETTINGS (APPEARANCE / MODELS / STORAGE & PWA)
@@ -354,27 +288,27 @@ try {
 
     if (shouldCapture("07")) {
       await page.click("#settings-tab-appearance");
-      await new Promise((r) => setTimeout(r, 800));
+      await page.waitForSelector("#settings-panel-appearance:not([hidden])", { timeout: 5000 });
       console.log("Capturing 07-themes-and-appearance.png...");
       await page.screenshot({ path: path.join(OUT_DIR, "07-themes-and-appearance.png") });
     }
 
     if (shouldCapture("08")) {
       await page.click("#settings-tab-models");
-      await new Promise((r) => setTimeout(r, 900));
+      await page.waitForSelector("#settings-panel-models:not([hidden])", { timeout: 5000 });
       console.log("Capturing 08-ai-quotas-and-models.png...");
       await page.screenshot({ path: path.join(OUT_DIR, "08-ai-quotas-and-models.png") });
     }
 
     if (shouldCapture("09")) {
       await page.click("#settings-tab-storage");
-      await new Promise((r) => setTimeout(r, 900));
+      await page.waitForSelector("#settings-panel-storage:not([hidden])", { timeout: 5000 });
       console.log("Capturing 09-storage-vault-pwa.png...");
       await page.screenshot({ path: path.join(OUT_DIR, "09-storage-vault-pwa.png") });
     }
 
     await page.click("#btn-close-settings");
-    await new Promise((r) => setTimeout(r, 700));
+    await waitForDialogClosed("#settings-dialog");
   }
 
   // 10. CAPTURE SQLITE WASM LIVE RUNNER
@@ -382,29 +316,33 @@ try {
     console.log("Opening SQLite live preview...");
     const clickedSql = await clickEntryByExtension([".sql"]);
     if (clickedSql) {
-      await new Promise((r) => setTimeout(r, 800));
+      await waitForActiveTabExt([".sql"]);
       await page.click("#btn-live-preview");
       await page.waitForSelector("#preview-dialog[open]", { timeout: 8000 });
-      await new Promise((r) => setTimeout(r, 3500));
+      await page.waitForSelector("#preview-iframe", { timeout: 8000 });
+      await page.waitForFunction(() => {
+        const iframe = document.getElementById("preview-iframe");
+        return Boolean(iframe && (iframe.getAttribute("srcdoc") || iframe.getAttribute("src")));
+      }, { timeout: 5000 }).catch(() => undefined);
 
       console.log("Capturing 10-sql-runner-interactive.png...");
       await page.screenshot({ path: path.join(OUT_DIR, "10-sql-runner-interactive.png") });
 
       await page.click("#btn-close-preview").catch(() => undefined);
-      await new Promise((r) => setTimeout(r, 600));
+      await waitForDialogClosed("#preview-dialog");
     }
   }
 
-  // 11. CAPTURE v1.6.0 LIVE PREVIEW DOCK + CONSOLE JUMP-TO-LINE + CORREGIR CON IA
+  // 11. CAPTURE LIVE PREVIEW DOCK + CONSOLE JUMP-TO-LINE + AI FIX
   if (shouldCapture("11")) {
-    console.log("Preparing v1.6.0 Live Preview Dock + Console Error Jump/AI screenshot...");
+    console.log("Preparing Live Preview Dock + Console Error Jump/AI screenshot...");
     // Ocultar panel lateral derecho de IA para dar máxima nitidez al Editor + Live Preview Dock lado a lado
     await page.click("#btn-close-right").catch(() => undefined);
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 250));
 
-    // Abrir web/app.js e introducir una línea de error real para mostrar salto exacto + Corregir con IA
+    // Abrir un archivo .js del proyecto e introducir un error de referencia real para mostrar salto exacto + Corregir con IA
     await clickEntryByExtension([".js"]);
-    await new Promise((r) => setTimeout(r, 800));
+    await page.waitForSelector("#editor-mount .cm-line, #editor-mount textarea, .fallback-textarea", { timeout: 8000 });
 
     const cmLine = await page.$("#editor-mount .cm-line:last-child, .cm-content .cm-line:last-child");
     if (cmLine) {
@@ -420,17 +358,19 @@ try {
         }
       });
     }
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 350));
 
     await page.click("#btn-live-preview");
     await page.waitForSelector("#preview-dialog[open]", { timeout: 8000 });
-    await new Promise((r) => setTimeout(r, 1200));
 
     await page.click("#btn-preview-dock");
     await page.waitForSelector("#preview-dock-panel:not([hidden])", { timeout: 8000 });
-    await new Promise((r) => setTimeout(r, 1800));
+    await page.waitForFunction(
+      () => (document.getElementById("preview-console-list")?.textContent || "").includes("impuestoPendiente"),
+      { timeout: 8000 }
+    ).catch(() => undefined);
 
-    // Dar ancho cómodo al dock y asegurar visibilidad completa de los botones Ir a L6 + Corregir con IA
+    // Dar ancho cómodo al dock y asegurar visibilidad completa de las acciones de consola
     await page.evaluate(() => {
       document.documentElement.style.setProperty("--preview-dock-w", "500px");
       const consolePanel = document.getElementById("preview-console-panel");
@@ -442,13 +382,13 @@ try {
         list.scrollTop = list.scrollHeight;
       }
     });
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 250));
 
     console.log("Capturing 11-live-preview-dock-and-ai-fix.png...");
     await page.screenshot({ path: path.join(OUT_DIR, "11-live-preview-dock-and-ai-fix.png") });
 
     await page.click("#btn-close-preview").catch(() => undefined);
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForDialogClosed("#preview-dialog");
   }
 
   console.log("All real browser screenshots captured successfully!");
@@ -460,7 +400,7 @@ try {
     await browser.close().catch(() => undefined);
   }
   if (server) {
-    server.close();
+    await server.close();
   }
   if (tempUserDataDir) {
     try {

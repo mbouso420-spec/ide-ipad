@@ -1,5 +1,6 @@
-const SHELL_CACHE = "studio-ide-shell-v60";
+const SHELL_CACHE = "studio-ide-shell-v61";
 const RUNTIME_CACHE = "studio-ide-runtime-v2";
+const WASM_RUNTIME_CACHE = "studio-ide-wasm-v1";
 const CORE_SHELL_URLS = new Set(["./", "./index.html", "./manifest.json", "./js/app.js"]);
 const ACORN_CDN_URL = "https://esm.sh/acorn@8.14.0";
 
@@ -24,6 +25,8 @@ const IMPORTMAP_CDN_URLS = [
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
+  "./legal.html",
+  "./llms.txt",
   "./manifest.json",
   "./assets/apple-touch-icon.png",
   "./assets/icon-512.png",
@@ -157,7 +160,12 @@ const CDN_WARM_CONCURRENCY = 5;
 const APP_SHELL_FETCH_TIMEOUT_MS = 3500;
 const RUNTIME_CACHE_MAX_ENTRIES = 180;
 const RUNTIME_CACHE_MAX_BYTES = 45 * 1024 * 1024;
-const DEFAULT_HEAVY_ASSET_ESTIMATE_BYTES = 4 * 1024 * 1024;
+const WASM_CACHE_MAX_ENTRIES = 60;
+const WASM_CACHE_MAX_BYTES = 250 * 1024 * 1024;
+const WASM_FETCH_TIMEOUT_MS = 180000;
+const LRU_COLD_MATCH_BATCH_SIZE = 6;
+const LRU_COLD_MATCH_MAX_PER_PRUNE = 48;
+const DEFAULT_HEAVY_ASSET_ESTIMATE_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MEDIUM_ASSET_ESTIMATE_BYTES = 2 * 1024 * 1024;
 const DEFAULT_SMALL_ASSET_ESTIMATE_BYTES = 64 * 1024;
 const RUNTIME_PRUNE_MIN_INTERVAL_MS = 15000;
@@ -165,12 +173,34 @@ const RUNTIME_PRUNE_PUT_THRESHOLD = 5;
 
 const pinnedRuntimeUrls = new Set([ACORN_CDN_URL, ...IMPORTMAP_CDN_URLS]);
 
-let runtimeLruTick = 0;
-const runtimeLruOrder = new Map();
-const runtimeEntryBytes = new Map();
-let runtimePruneInFlight = null;
-let lastRuntimePruneAt = 0;
-let runtimePutsSincePrune = 0;
+function createCacheLruState({ maxEntries, maxBytes, protectPinned }) {
+  return {
+    tick: 0,
+    generation: 0,
+    order: new Map(),
+    entryBytes: new Map(),
+    pruneInFlight: null,
+    lastPruneAt: 0,
+    putsSincePrune: 0,
+    maxEntries,
+    maxBytes,
+    protectPinned
+  };
+}
+
+const runtimeLruState = createCacheLruState({
+  maxEntries: RUNTIME_CACHE_MAX_ENTRIES,
+  maxBytes: RUNTIME_CACHE_MAX_BYTES,
+  protectPinned: true
+});
+const wasmLruState = createCacheLruState({
+  maxEntries: WASM_CACHE_MAX_ENTRIES,
+  maxBytes: WASM_CACHE_MAX_BYTES,
+  protectPinned: false
+});
+
+let warmCoreCdnStarted = false;
+let warmCoreCdnTimer = null;
 
 function isPinnedRuntimeUrl(url) {
   return Boolean(url && pinnedRuntimeUrls.has(url));
@@ -182,6 +212,37 @@ function isCacheableCdnUrl(parsedUrl) {
       parsedUrl.protocol === "https:" &&
       CACHEABLE_CDN_HOSTS.has(parsedUrl.hostname)
   );
+}
+
+function isWasmRuntimeUrl(parsedUrl) {
+  if (!parsedUrl || !isCacheableCdnUrl(parsedUrl)) {
+    return false;
+  }
+  const pathname = String(parsedUrl.pathname || "");
+  if (/\/npm\/@yowasp\//i.test(pathname)) {
+    return true;
+  }
+  if (/\/pyodide\//i.test(pathname)) {
+    return true;
+  }
+  if (/\/npm\/sql\.js(?:@|\/)/i.test(pathname)) {
+    return true;
+  }
+  if (/\.(?:wasm|tar|data|whl)(?:$|\?)/i.test(pathname)) {
+    return true;
+  }
+  if (parsedUrl.hostname === "cdn.jsdelivr.net" && /\.(?:zip|bin|so)(?:$|\?)/i.test(pathname)) {
+    return true;
+  }
+  return false;
+}
+
+function isWasmContentType(response) {
+  const ctype =
+    response && response.headers && typeof response.headers.get === "function"
+      ? String(response.headers.get("content-type") || "").toLowerCase()
+      : "";
+  return ctype.includes("application/wasm");
 }
 
 function isImmutableVersionedCdnUrl(parsedUrl) {
@@ -262,66 +323,143 @@ function estimateResponseBytes(url, response) {
   return DEFAULT_SMALL_ASSET_ESTIMATE_BYTES;
 }
 
-function touchRuntimeLru(key, response = null) {
+function touchCacheLru(state, key, response = null) {
   const url = normalizeCacheKeyUrl(key);
   if (!url) {
     return;
   }
-  runtimeLruTick += 1;
-  runtimeLruOrder.delete(url);
-  runtimeLruOrder.set(url, runtimeLruTick);
+  state.tick += 1;
+  state.order.delete(url);
+  state.order.set(url, state.tick);
   if (response) {
-    runtimeEntryBytes.set(url, estimateResponseBytes(url, response));
+    state.entryBytes.set(url, estimateResponseBytes(url, response));
   }
-  if (runtimeLruOrder.size > RUNTIME_CACHE_MAX_ENTRIES * 2) {
-    const oldestKey = runtimeLruOrder.keys().next().value;
+  const maxTracked = Math.max(20, state.maxEntries * 2);
+  if (state.order.size > maxTracked) {
+    const oldestKey = state.order.keys().next().value;
     if (oldestKey) {
-      runtimeLruOrder.delete(oldestKey);
-      runtimeEntryBytes.delete(oldestKey);
+      state.order.delete(oldestKey);
+      state.entryBytes.delete(oldestKey);
     }
   }
 }
 
-async function pruneRuntimeCache(
+function touchRuntimeLru(key, response = null) {
+  touchCacheLru(runtimeLruState, key, response);
+}
+
+function touchWasmLru(key, response = null) {
+  touchCacheLru(wasmLruState, key, response);
+}
+
+async function resolveMissingEntryBytesBatch(cache, pendingItems, state, expectedGen) {
+  for (let start = 0; start < pendingItems.length; start += LRU_COLD_MATCH_BATCH_SIZE) {
+    if (state.generation !== expectedGen) {
+      return false;
+    }
+    const batch = pendingItems.slice(start, start + LRU_COLD_MATCH_BATCH_SIZE);
+    await Promise.all(
+      batch.map(async (item) => {
+        const matched = await cache.match(item.req).catch(() => undefined);
+        if (state.generation !== expectedGen) {
+          return;
+        }
+        const bytes = estimateResponseBytes(item.url, matched);
+        item.bytes = bytes;
+        if (item.url && matched) {
+          state.entryBytes.set(item.url, bytes);
+        }
+      })
+    );
+  }
+  return state.generation === expectedGen;
+}
+
+async function pruneCacheBucket(
   cache,
-  { maxEntries = RUNTIME_CACHE_MAX_ENTRIES, maxBytes = RUNTIME_CACHE_MAX_BYTES } = {}
+  state,
+  {
+    maxEntries = state.maxEntries,
+    maxBytes = state.maxBytes,
+    protectPinned = state.protectPinned
+  } = {}
 ) {
   if (!cache || typeof cache.keys !== "function" || typeof cache.delete !== "function") {
     return;
   }
-  if (runtimePruneInFlight) {
-    return runtimePruneInFlight;
+  if (state.pruneInFlight) {
+    return state.pruneInFlight;
   }
-  runtimePruneInFlight = (async () => {
-    lastRuntimePruneAt = Date.now();
-    runtimePutsSincePrune = 0;
+  const startGen = state.generation;
+  state.pruneInFlight = (async () => {
+    state.lastPruneAt = Date.now();
+    state.putsSincePrune = 0;
     const requests = await cache.keys().catch(() => []);
+    if (state.generation !== startGen) {
+      return;
+    }
     if (!Array.isArray(requests) || requests.length === 0) {
+      state.order.clear();
+      state.entryBytes.clear();
       return;
     }
 
+    const presentUrls = new Set();
     const entries = [];
-    let totalBytes = 0;
+    const pendingColdMatch = [];
 
     for (let i = 0; i < requests.length; i += 1) {
       const req = requests[i];
       const url = normalizeCacheKeyUrl(req);
-      let bytes = runtimeEntryBytes.get(url);
-      if (bytes === undefined) {
-        const matched =
-          typeof cache.match === "function"
-            ? await cache.match(req).catch(() => undefined)
-            : undefined;
-        bytes = estimateResponseBytes(url, matched);
-        if (url) {
-          runtimeEntryBytes.set(url, bytes);
-        }
+      if (url) {
+        presentUrls.add(url);
       }
-      totalBytes += bytes;
-      const lruScore = runtimeLruOrder.has(url)
-        ? requests.length + runtimeLruOrder.get(url)
+      const knownBytes = state.entryBytes.get(url);
+      const lruScore = state.order.has(url)
+        ? requests.length + state.order.get(url)
         : i;
-      entries.push({ req, url, bytes, lruScore, pinned: isPinnedRuntimeUrl(url) });
+      const entry = {
+        req,
+        url,
+        bytes: knownBytes !== undefined ? knownBytes : estimateResponseBytes(url, null),
+        lruScore,
+        pinned: protectPinned ? isPinnedRuntimeUrl(url) : false
+      };
+      entries.push(entry);
+      if (
+        knownBytes === undefined &&
+        typeof cache.match === "function" &&
+        pendingColdMatch.length < LRU_COLD_MATCH_MAX_PER_PRUNE
+      ) {
+        pendingColdMatch.push(entry);
+      }
+    }
+
+    if (pendingColdMatch.length > 0) {
+      const stillValid = await resolveMissingEntryBytesBatch(cache, pendingColdMatch, state, startGen);
+      if (!stillValid) {
+        return;
+      }
+    }
+    if (state.generation !== startGen) {
+      return;
+    }
+
+    // Limpiar metadatos huérfanos en memoria cuando iPadOS o una poda externa borró entradas.
+    for (const trackedUrl of state.order.keys()) {
+      if (!presentUrls.has(trackedUrl)) {
+        state.order.delete(trackedUrl);
+      }
+    }
+    for (const trackedUrl of state.entryBytes.keys()) {
+      if (!presentUrls.has(trackedUrl)) {
+        state.entryBytes.delete(trackedUrl);
+      }
+    }
+
+    let totalBytes = 0;
+    for (const entry of entries) {
+      totalBytes += entry.bytes;
     }
 
     if (entries.length <= maxEntries && totalBytes <= maxBytes) {
@@ -337,6 +475,9 @@ async function pruneRuntimeCache(
 
     let remainingEntries = entries.length;
     for (const entry of entries) {
+      if (state.generation !== startGen) {
+        return;
+      }
       if (remainingEntries <= maxEntries && totalBytes <= maxBytes) {
         break;
       }
@@ -344,31 +485,61 @@ async function pruneRuntimeCache(
         continue;
       }
       const deleted = await cache.delete(entry.req).catch(() => false);
+      if (state.generation !== startGen) {
+        return;
+      }
       if (deleted !== false) {
         remainingEntries -= 1;
         totalBytes = Math.max(0, totalBytes - entry.bytes);
         if (entry.url) {
-          runtimeLruOrder.delete(entry.url);
-          runtimeEntryBytes.delete(entry.url);
+          state.order.delete(entry.url);
+          state.entryBytes.delete(entry.url);
         }
       }
     }
   })().finally(() => {
-    runtimePruneInFlight = null;
+    state.pruneInFlight = null;
   });
-  return runtimePruneInFlight;
+  return state.pruneInFlight;
 }
 
-function scheduleThrottledRuntimePrune(cache) {
-  runtimePutsSincePrune += 1;
+async function pruneRuntimeCache(
+  cache,
+  { maxEntries = RUNTIME_CACHE_MAX_ENTRIES, maxBytes = RUNTIME_CACHE_MAX_BYTES } = {}
+) {
+  return pruneCacheBucket(cache, runtimeLruState, {
+    maxEntries,
+    maxBytes,
+    protectPinned: true
+  });
+}
+
+function scheduleThrottledCachePrune(cache, state, { maxEntries, maxBytes, protectPinned }) {
+  state.putsSincePrune += 1;
   const now = Date.now();
   if (
-    runtimePutsSincePrune < RUNTIME_PRUNE_PUT_THRESHOLD &&
-    now - lastRuntimePruneAt < RUNTIME_PRUNE_MIN_INTERVAL_MS
+    state.putsSincePrune < RUNTIME_PRUNE_PUT_THRESHOLD &&
+    now - state.lastPruneAt < RUNTIME_PRUNE_MIN_INTERVAL_MS
   ) {
     return Promise.resolve();
   }
-  return pruneRuntimeCache(cache).catch(() => undefined);
+  return pruneCacheBucket(cache, state, { maxEntries, maxBytes, protectPinned }).catch(() => undefined);
+}
+
+function scheduleThrottledRuntimePrune(cache) {
+  return scheduleThrottledCachePrune(cache, runtimeLruState, {
+    maxEntries: RUNTIME_CACHE_MAX_ENTRIES,
+    maxBytes: RUNTIME_CACHE_MAX_BYTES,
+    protectPinned: true
+  });
+}
+
+function scheduleThrottledWasmPrune(cache) {
+  return scheduleThrottledCachePrune(cache, wasmLruState, {
+    maxEntries: WASM_CACHE_MAX_ENTRIES,
+    maxBytes: WASM_CACHE_MAX_BYTES,
+    protectPinned: false
+  });
 }
 
 function safeCachePut(cache, key, response) {
@@ -442,8 +613,12 @@ function isSafeSameOriginNavigateShellResponse(response, requestUrl) {
     }
   }
   const pathname = effectiveUrl?.pathname || "";
-  const isIndexPath = pathname === "/" || pathname.endsWith("/") || pathname.endsWith("/index.html");
-  if (!isIndexPath) return false;
+  const isAllowedShellPath =
+    pathname === "/" ||
+    pathname.endsWith("/") ||
+    pathname.endsWith("/index.html") ||
+    pathname.endsWith("/legal.html");
+  if (!isAllowedShellPath) return false;
   const contentType =
     response.headers && typeof response.headers.get === "function"
       ? String(response.headers.get("content-type") || "").toLowerCase()
@@ -593,6 +768,133 @@ async function warmCoreCdnBundles() {
   await pruneRuntimeCache(cache).catch(() => undefined);
 }
 
+function scheduleDeferredWarmCoreCdnBundles() {
+  if (warmCoreCdnStarted || warmCoreCdnTimer !== null) {
+    return;
+  }
+  warmCoreCdnStarted = true;
+  if (typeof setTimeout === "function") {
+    warmCoreCdnTimer = setTimeout(() => {
+      warmCoreCdnTimer = null;
+      warmCoreCdnBundles().catch(() => undefined);
+    }, 0);
+    if (warmCoreCdnTimer && typeof warmCoreCdnTimer.unref === "function") {
+      warmCoreCdnTimer.unref();
+    }
+  } else {
+    Promise.resolve()
+      .then(() => warmCoreCdnBundles())
+      .catch(() => undefined);
+  }
+}
+
+function isSameOriginMessageEvent(event, { allowMissingSource = false } = {}) {
+  const selfOrigin = self?.location?.origin || "";
+  if (!selfOrigin) {
+    return false;
+  }
+  if (typeof event?.origin === "string" && event.origin !== "") {
+    if (event.origin !== selfOrigin) {
+      return false;
+    }
+  }
+  const source = event?.source;
+  if (!source) {
+    return allowMissingSource;
+  }
+  if (typeof source.url === "string" && source.url !== "") {
+    try {
+      return new URL(source.url, self.location.href || selfOrigin).origin === selfOrigin;
+    } catch {
+      return false;
+    }
+  }
+  return typeof event?.origin === "string" && event.origin === selfOrigin;
+}
+
+function postMessageReply(event, payload) {
+  const port = event?.ports?.[0];
+  if (port && typeof port.postMessage === "function") {
+    try {
+      port.postMessage(payload);
+    } catch {
+      // Puerto cerrado antes de responder
+    }
+  }
+}
+
+async function hasCacheBucket(cacheName) {
+  if (typeof caches.has === "function") {
+    return caches.has(cacheName).catch(() => false);
+  }
+  if (typeof caches.keys === "function") {
+    const keys = await caches.keys().catch(() => []);
+    return Array.isArray(keys) && keys.includes(cacheName);
+  }
+  return false;
+}
+
+async function computeWasmCacheStats() {
+  const startGen = wasmLruState.generation;
+  const exists = await hasCacheBucket(WASM_RUNTIME_CACHE);
+  if (!exists) {
+    return { ok: true, cacheName: WASM_RUNTIME_CACHE, entries: 0, totalBytes: 0 };
+  }
+  const cache = await caches.open(WASM_RUNTIME_CACHE).catch(() => null);
+  if (!cache || typeof cache.keys !== "function") {
+    return { ok: true, cacheName: WASM_RUNTIME_CACHE, entries: 0, totalBytes: 0 };
+  }
+  const requests = await cache.keys().catch(() => []);
+  if (!Array.isArray(requests) || requests.length === 0) {
+    return { ok: true, cacheName: WASM_RUNTIME_CACHE, entries: 0, totalBytes: 0 };
+  }
+  let totalBytes = 0;
+  for (let start = 0; start < requests.length; start += LRU_COLD_MATCH_BATCH_SIZE) {
+    const batch = requests.slice(start, start + LRU_COLD_MATCH_BATCH_SIZE);
+    const sizes = await Promise.all(
+      batch.map(async (req) => {
+        const url = normalizeCacheKeyUrl(req);
+        const cachedSize = wasmLruState.entryBytes.get(url);
+        if (cachedSize !== undefined) {
+          return cachedSize;
+        }
+        const matched =
+          typeof cache.match === "function"
+            ? await cache.match(req).catch(() => undefined)
+            : undefined;
+        const size = estimateResponseBytes(url, matched);
+        if (url && matched && wasmLruState.generation === startGen) {
+          wasmLruState.entryBytes.set(url, size);
+        }
+        return size;
+      })
+    );
+    for (const s of sizes) {
+      totalBytes += s;
+    }
+  }
+  return {
+    ok: true,
+    cacheName: WASM_RUNTIME_CACHE,
+    entries: requests.length,
+    totalBytes
+  };
+}
+
+async function clearWasmCacheBucket() {
+  wasmLruState.generation += 1;
+  const inFlight = wasmLruState.pruneInFlight;
+  if (inFlight) {
+    await inFlight.catch(() => undefined);
+  }
+  await caches.delete(WASM_RUNTIME_CACHE);
+  wasmLruState.order.clear();
+  wasmLruState.entryBytes.clear();
+  wasmLruState.putsSincePrune = 0;
+  wasmLruState.lastPruneAt = 0;
+  return { ok: true };
+}
+
 self.addEventListener("install", (event) => {
   const limitShellFetch = createConcurrencyLimiter(8);
   event.waitUntil(
@@ -606,17 +908,58 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      const staleKeys = keys.filter((k) => k !== SHELL_CACHE && k !== RUNTIME_CACHE);
+      const staleKeys = keys.filter(
+        (k) => k !== SHELL_CACHE && k !== RUNTIME_CACHE && k !== WASM_RUNTIME_CACHE
+      );
       await Promise.all(staleKeys.map((k) => caches.delete(k)));
       await self.clients.claim();
-      await warmCoreCdnBundles().catch(() => undefined);
+      // Precalentar bundles CDN de forma diferida para no bloquear eventos fetch post-update.
+      scheduleDeferredWarmCoreCdnBundles();
     })()
   );
 });
 
 self.addEventListener("message", (event) => {
-  if (event?.data?.type === "SKIP_WAITING") {
+  const msgType = event?.data?.type;
+  if (msgType === "SKIP_WAITING") {
+    if (!isSameOriginMessageEvent(event, { allowMissingSource: true })) {
+      return;
+    }
     self.skipWaiting();
+    return;
+  }
+  if (msgType === "GET_WASM_CACHE_STATS") {
+    if (!isSameOriginMessageEvent(event, { allowMissingSource: false })) {
+      return;
+    }
+    const task = computeWasmCacheStats()
+      .then((stats) => postMessageReply(event, stats))
+      .catch((err) =>
+        postMessageReply(event, {
+          ok: false,
+          error: err?.message || "No se pudo consultar la caché WASM."
+        })
+      );
+    if (typeof event.waitUntil === "function") {
+      event.waitUntil(task);
+    }
+    return;
+  }
+  if (msgType === "CLEAR_WASM_CACHE") {
+    if (!isSameOriginMessageEvent(event, { allowMissingSource: false })) {
+      return;
+    }
+    const task = clearWasmCacheBucket()
+      .then((res) => postMessageReply(event, res))
+      .catch((err) =>
+        postMessageReply(event, {
+          ok: false,
+          error: err?.message || "No se pudo limpiar la caché WASM."
+        })
+      );
+    if (typeof event.waitUntil === "function") {
+      event.waitUntil(task);
+    }
   }
 });
 
@@ -636,18 +979,37 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cachear módulos ESM (CodeMirror 6, Acorn) y binarios WASM bajo demanda en caché runtime con poda LRU
+  // Cachear módulos ESM (CodeMirror 6, Acorn) en RUNTIME_CACHE y runtimes WASM pesados en WASM_RUNTIME_CACHE
   if (isCacheableCdnUrl(url)) {
     const isImmutable = isImmutableVersionedCdnUrl(url);
-    const isHeavyWasmAsset =
-      /\.(?:wasm|tar|data|zip|whl|bin)(?:$|\?)/i.test(url.pathname) || url.hostname === "cdn.jsdelivr.net";
-    const cdnTimeoutMs = isHeavyWasmAsset ? 60000 : 15000;
+    const isWasmReq = isWasmRuntimeUrl(url);
+    const isHeavyAsset =
+      isWasmReq ||
+      /\.(?:wasm|tar|data|zip|whl|bin)(?:$|\?)/i.test(url.pathname) ||
+      url.hostname === "cdn.jsdelivr.net";
+    const cdnTimeoutMs = isWasmReq ? WASM_FETCH_TIMEOUT_MS : isHeavyAsset ? 60000 : 15000;
+    const initialCacheName = isWasmReq ? WASM_RUNTIME_CACHE : RUNTIME_CACHE;
 
     event.respondWith(
-      caches.open(RUNTIME_CACHE).then(async (cache) => {
-        const cached = await cache.match(request);
+      caches.open(initialCacheName).then(async (cache) => {
+        let cached = await cache.match(request);
+        let effectiveCache = cache;
+        let isWasmBucket = isWasmReq;
+        if (!cached && !isWasmReq) {
+          const hasWasmBucket = await hasCacheBucket(WASM_RUNTIME_CACHE);
+          if (hasWasmBucket) {
+            const wasmCache = await caches.open(WASM_RUNTIME_CACHE).catch(() => null);
+            const wasmCached = wasmCache ? await wasmCache.match(request).catch(() => undefined) : undefined;
+            if (wasmCached) {
+              cached = wasmCached;
+              effectiveCache = wasmCache;
+              isWasmBucket = true;
+            }
+          }
+        }
+        const touchHit = (res) => (isWasmBucket ? touchWasmLru(request, res) : touchRuntimeLru(request, res));
         if (isImmutable && cached) {
-          touchRuntimeLru(request, cached);
+          touchHit(cached);
           return cached;
         }
 
@@ -681,9 +1043,24 @@ self.addEventListener("fetch", (event) => {
               );
             }
             if (isCacheableResponse(response) && hasSafeRedirectOrigin(response, request.url)) {
-              await safeCachePut(cache, request, response);
-              touchRuntimeLru(request, response);
-              const pruneTask = scheduleThrottledRuntimePrune(cache);
+              let putCache = effectiveCache;
+              let putIsWasm = isWasmBucket;
+              if (!putIsWasm && isWasmContentType(response)) {
+                const wasmCache = await caches.open(WASM_RUNTIME_CACHE).catch(() => null);
+                if (wasmCache) {
+                  putCache = wasmCache;
+                  putIsWasm = true;
+                }
+              }
+              await safeCachePut(putCache, request, response);
+              if (putIsWasm) {
+                touchWasmLru(request, response);
+              } else {
+                touchRuntimeLru(request, response);
+              }
+              const pruneTask = putIsWasm
+                ? scheduleThrottledWasmPrune(putCache)
+                : scheduleThrottledRuntimePrune(putCache);
               if (typeof event.waitUntil === "function") {
                 event.waitUntil(pruneTask);
               } else {
@@ -707,7 +1084,7 @@ self.addEventListener("fetch", (event) => {
           );
 
         if (cached) {
-          touchRuntimeLru(request, cached);
+          touchHit(cached);
           if (typeof event.waitUntil === "function") {
             event.waitUntil(networkPromise.catch(() => undefined));
           }
@@ -724,16 +1101,22 @@ self.addEventListener("fetch", (event) => {
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.open(SHELL_CACHE).then(async (cache) => {
+        const isLegalPage = url.pathname.endsWith("/legal.html");
         const matchCachedShell = async () =>
-          (await cache.match(request, { ignoreSearch: true })) ||
-          (url.pathname.endsWith("/")
-            ? (await cache.match("./index.html", { ignoreSearch: true })) ||
-              (await cache.match("./", { ignoreSearch: true }))
-            : undefined);
+          isLegalPage
+            ? (await cache.match("./legal.html", { ignoreSearch: true })) ||
+              (await cache.match(request, { ignoreSearch: true }))
+            : (await cache.match(request, { ignoreSearch: true })) ||
+              (url.pathname.endsWith("/")
+                ? (await cache.match("./index.html", { ignoreSearch: true })) ||
+                  (await cache.match("./", { ignoreSearch: true }))
+                : undefined);
 
         const matchNavigateFallback = async () =>
-          (await cache.match("./index.html", { ignoreSearch: true })) ||
-          (await cache.match("./", { ignoreSearch: true }));
+          isLegalPage
+            ? cache.match("./legal.html", { ignoreSearch: true })
+            : (await cache.match("./index.html", { ignoreSearch: true })) ||
+              (await cache.match("./", { ignoreSearch: true }));
 
         try {
           const isNavigate = request.mode === "navigate";
@@ -747,10 +1130,22 @@ self.addEventListener("fetch", (event) => {
           if (isCacheableResponse(fresh)) {
             if (isNavigate) {
               if (isSafeSameOriginNavigateShellResponse(fresh, url)) {
-                await Promise.all([
-                  safeCachePut(cache, "./", fresh),
-                  safeCachePut(cache, "./index.html", fresh)
-                ]);
+                let finalPathname = url.pathname || "";
+                if (fresh.url) {
+                  try {
+                    finalPathname = new URL(fresh.url, self.location.href).pathname;
+                  } catch {
+                    // Conservar pathname original validado
+                  }
+                }
+                if (finalPathname.endsWith("/legal.html")) {
+                  await safeCachePut(cache, "./legal.html", fresh);
+                } else {
+                  await Promise.all([
+                    safeCachePut(cache, "./", fresh),
+                    safeCachePut(cache, "./index.html", fresh)
+                  ]);
+                }
               }
             } else {
               await safeCachePut(cache, request, fresh);

@@ -2,10 +2,10 @@ import { keyboardRouter } from "./keyboardRouter.js";
 import { getStorageQuotaEstimate, getPersistentStorageStatus, formatStorageBytes } from "../storage/storageQuota.js";
 import { broadcastWorkspaceChange } from "../storage/workspaceDb.js";
 import { escapeHtml, downloadBlob } from "../utils/dom.js";
-import { getLanguage, setLanguage, t } from "../i18n/i18n.js";
+import { getLanguage, setLanguageAsync, t } from "../i18n/i18n.js";
 import { readStoredValue, saveStoredValue, removeStoredValue } from "../utils/storage.js";
 import { estimateTokens } from "../ai/markdownRenderer.js";
-import { THEME_STORAGE_KEY, THEME_CATALOG, applyTheme, normalizeThemeId } from "./themeManager.js";
+import { THEME_STORAGE_KEY, THEME_CATALOG, applyTheme, getThemeLabel, normalizeThemeId } from "./themeManager.js";
 import {
   applyPendingPwaUpdate,
   checkForPwaUpdate,
@@ -45,6 +45,10 @@ import {
   getApiKey,
   getSavedModel,
   getSavedProviderId,
+  getAiTemperature,
+  setAiTemperature,
+  getAiContextBudget,
+  setAiContextBudget,
   getModelContextWindow,
   getProviderQuotaStatus,
   getProviderLocalUsage,
@@ -56,7 +60,7 @@ import {
   fetchLiveFreeModels
 } from "../ai/providers.js";
 
-export const APP_VERSION = "1.9.1";
+export const APP_VERSION = "1.9.2";
 const SW_SHELL_CACHE_PREFIX = "studio-ide-shell-";
 const MAX_VAULT_FILE_BYTES = 1024 * 1024;
 const QUOTA_TICK_INTERVAL_MS = 1000;
@@ -347,6 +351,11 @@ export function initSettingsModal({
   const selectKeyStorage = document.getElementById("setting-key-storage");
   const selectAutosave = document.getElementById("setting-autosave-delay");
   const chkStrictOfflinePreview = document.getElementById("settings-strict-offline-preview");
+  const aiTempInput = document.getElementById("setting-ai-temperature");
+  const aiTempValueEl = document.getElementById("setting-ai-temperature-value");
+  const aiContextBudgetSelect = document.getElementById("setting-ai-context-budget");
+  const wasmCacheStatusEl = document.getElementById("wasm-cache-status");
+  const btnClearWasmCache = document.getElementById("btn-clear-wasm-cache");
   const modelsListEl = document.getElementById("settings-active-models-list");
   const simToggleBtn = document.getElementById("btn-models-sim-toggle");
   const simBarEl = document.getElementById("models-sim-bar");
@@ -592,6 +601,7 @@ export function initSettingsModal({
       const active = cid === normalized;
       card.classList.toggle("is-active", active);
       card.setAttribute("aria-checked", String(active));
+      card.setAttribute("tabindex", active ? "0" : "-1");
     });
   }
 
@@ -622,12 +632,14 @@ export function initSettingsModal({
       const btn = document.createElement("button");
       btn.type = "button";
       const isSelected = theme.id === normalized;
+      const localizedLabel = getThemeLabel(theme.id);
       btn.className = isSelected ? "theme-swatch-card is-active" : "theme-swatch-card";
       btn.setAttribute("role", "radio");
       btn.setAttribute("aria-checked", String(isSelected));
+      btn.setAttribute("tabindex", isSelected ? "0" : "-1");
       btn.setAttribute("data-theme-id", theme.id);
-      btn.setAttribute("aria-label", theme.label);
-      btn.title = theme.label;
+      btn.setAttribute("aria-label", localizedLabel);
+      btn.title = localizedLabel;
 
       const dotsWrap = document.createElement("span");
       dotsWrap.className = "theme-swatch-dots";
@@ -662,6 +674,7 @@ export function initSettingsModal({
     }
     syncControlsWithState();
     refreshStorageInfo();
+    void refreshWasmCacheStatus();
     refreshAppVersionInfo();
     syncPwaUpdateControls();
     if (shortcutsFilter) shortcutsFilter.value = "";
@@ -731,6 +744,7 @@ export function initSettingsModal({
     const provider = AI_PROVIDERS[effectiveProviderId] || AI_PROVIDERS.gemini;
     const maxModelTokens = getModelContextWindow(effectiveProviderId, activeModelId);
 
+    const uiLocale = getLanguage();
     if (isSimulated) {
       const remainingTokens = Math.max(0, maxModelTokens - usedTokens);
       const availablePct = maxModelTokens > 0
@@ -748,7 +762,7 @@ export function initSettingsModal({
         trackEl.setAttribute("aria-valuenow", String(availablePct));
       }
       if (detailEl) {
-        detailEl.textContent = t("settings.models.simDetail", { used: usedTokens.toLocaleString() });
+        detailEl.textContent = t("settings.models.simDetail", { used: usedTokens.toLocaleString(uiLocale) });
       }
       if (remainingEl) {
         remainingEl.textContent = t("settings.models.simRemaining");
@@ -766,7 +780,7 @@ export function initSettingsModal({
         trackEl.setAttribute("aria-valuenow", "0");
       }
       if (detailEl) {
-        detailEl.textContent = t("settings.models.noKeyDetail", { used: usedTokens.toLocaleString() });
+        detailEl.textContent = t("settings.models.noKeyDetail", { used: usedTokens.toLocaleString(uiLocale) });
       }
       if (remainingEl) {
         remainingEl.textContent = t("settings.models.noKeyRemaining");
@@ -806,13 +820,13 @@ export function initSettingsModal({
       }
       if (detailEl) {
         detailEl.textContent = t("settings.models.contextDetail", {
-          used: usedTokens.toLocaleString(),
-          max: maxModelTokens.toLocaleString()
+          used: usedTokens.toLocaleString(uiLocale),
+          max: maxModelTokens.toLocaleString(uiLocale)
         });
       }
       if (remainingEl) {
         remainingEl.textContent = t("settings.models.contextRemaining", {
-          remaining: remainingTokens.toLocaleString(),
+          remaining: remainingTokens.toLocaleString(uiLocale),
           provider: provider.name.split(" ")[0]
         });
       }
@@ -847,12 +861,13 @@ export function initSettingsModal({
       };
     }
     if (quota.state === "warning" || quota.state === "active") {
+      const uiLocale = getLanguage();
       const parts = [];
       if (Number.isFinite(quota.limitRequests) && Number.isFinite(quota.remainingRequests)) {
-        parts.push(`${quota.remainingRequests.toLocaleString()} / ${quota.limitRequests.toLocaleString()} req`);
+        parts.push(`${quota.remainingRequests.toLocaleString(uiLocale)} / ${quota.limitRequests.toLocaleString(uiLocale)} req`);
       }
       if (Number.isFinite(quota.limitTokens) && Number.isFinite(quota.remainingTokens)) {
-        parts.push(`${quota.remainingTokens.toLocaleString()} / ${quota.limitTokens.toLocaleString()} tok/min`);
+        parts.push(`${quota.remainingTokens.toLocaleString(uiLocale)} / ${quota.limitTokens.toLocaleString(uiLocale)} tok/min`);
       }
       const prefix = quota.state === "warning"
         ? t("settings.models.quotaWarning", { pct: safePct })
@@ -959,9 +974,10 @@ export function initSettingsModal({
         lastRenderedQuotaStates.set(p.id, quota ? quota.state : "unconfigured");
         lastRenderedUsageRequests.set(p.id, localUsage ? localUsage.requests : 0);
 
+        const uiLocale = getLanguage();
         const contextLineText = showConnectedLook
-          ? t("settings.models.providerContextOpen", { used: safeUsedTokens.toLocaleString(), max: maxTokens.toLocaleString() })
-          : t("settings.models.providerContextCap", { max: maxTokens.toLocaleString() });
+          ? t("settings.models.providerContextOpen", { used: safeUsedTokens.toLocaleString(uiLocale), max: maxTokens.toLocaleString(uiLocale) })
+          : t("settings.models.providerContextCap", { max: maxTokens.toLocaleString(uiLocale) });
 
         let quotaHtml = "";
         if (!keyFailedVerify) {
@@ -983,7 +999,7 @@ export function initSettingsModal({
               localUsage || consoleLinkHtml
                 ? `
             <div class="models-quota-usage"${localUsage ? ` data-local-usage-el="${escapeHtml(p.id)}"` : ""}>
-              ${localUsage ? `<span>${escapeHtml(t("settings.models.localUsage", { period: localUsage.periodLabel, requests: localUsage.requests.toLocaleString(), unit: localUsage.requests === 1 ? t("settings.models.reqSingular") : t("settings.models.reqPlural"), tokens: localUsage.tokens.toLocaleString() }))}</span>` : ""}
+              ${localUsage ? `<span>${escapeHtml(t("settings.models.localUsage", { period: localUsage.periodLabel, requests: localUsage.requests.toLocaleString(uiLocale), unit: localUsage.requests === 1 ? t("settings.models.reqSingular") : t("settings.models.reqPlural"), tokens: localUsage.tokens.toLocaleString(uiLocale) }))}</span>` : ""}
               ${consoleLinkHtml}
             </div>`
                 : "";
@@ -1001,12 +1017,12 @@ export function initSettingsModal({
             const unconfiguredResetLabel = unconfiguredSchedule?.resetAt
               ? formatQuotaResetLabel(unconfiguredSchedule.resetAt, nowMs)
               : unconfiguredSchedule?.resetKind === "rolling24h"
-                ? "Ventana móvil 24 h (se calcula al enviar)"
+                ? t("settings.models.rolling24hCalc")
                 : "";
             quotaHtml = `
           <div class="models-provider-quota" data-quota-state="unconfigured" data-quota-provider="${escapeHtml(p.id)}">
             <div class="models-quota-row">
-              <span class="models-quota-main">Sin API key · ${escapeHtml(cadence)}</span>
+              <span class="models-quota-main">${escapeHtml(t("settings.models.noKeyCadence", { cadence }))}</span>
               ${unconfiguredResetLabel ? `<span class="models-quota-reset" data-quota-reset-el="${escapeHtml(p.id)}">${escapeHtml(unconfiguredResetLabel)}</span>` : ""}
             </div>
           </div>`;
@@ -1191,6 +1207,19 @@ export function initSettingsModal({
 
     if (chkStrictOfflinePreview) {
       chkStrictOfflinePreview.checked = getStrictOfflinePreviewMode();
+    }
+
+    if (aiTempInput) {
+      const tempVal = typeof getAiTemperature === "function" ? getAiTemperature() : 0.25;
+      aiTempInput.value = String(tempVal);
+      if (aiTempValueEl) {
+        aiTempValueEl.textContent = Number(tempVal).toFixed(2);
+      }
+    }
+
+    if (aiContextBudgetSelect) {
+      const budgetVal = typeof getAiContextBudget === "function" ? getAiContextBudget() : 16000;
+      aiContextBudgetSelect.value = String(budgetVal);
     }
 
     refreshTokensMeter();
@@ -1411,9 +1440,132 @@ export function initSettingsModal({
     if (vaultPassphraseInput) vaultPassphraseInput.value = "";
   }, listenOpts);
 
+  function sendServiceWorkerMessage(payload, timeoutMs = 4000) {
+    return new Promise((resolve) => {
+      const controllerWorker =
+        typeof navigator !== "undefined" ? navigator.serviceWorker?.controller : null;
+      if (!controllerWorker || typeof controllerWorker.postMessage !== "function" || typeof MessageChannel !== "function") {
+        resolve(null);
+        return;
+      }
+      let settled = false;
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          channel.port1.close();
+        } catch (_) {}
+        resolve(null);
+      }, timeoutMs);
+      if (typeof timer?.unref === "function") timer.unref();
+      channel.port1.onmessage = (evt) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          channel.port1.close();
+        } catch (_) {}
+        resolve(evt?.data || null);
+      };
+      try {
+        controllerWorker.postMessage(payload, [channel.port2]);
+      } catch (_) {
+        clearTimeout(timer);
+        resolve(null);
+      }
+    });
+  }
+
+  async function refreshWasmCacheStatus() {
+    if (!wasmCacheStatusEl) return;
+    const stats = await sendServiceWorkerMessage({ type: "GET_WASM_CACHE_STATS" });
+    if (!stats || !stats.ok) {
+      wasmCacheStatusEl.textContent = t("settings.wasm.cacheUnavailable");
+      if (btnClearWasmCache) btnClearWasmCache.disabled = true;
+      return;
+    }
+    const entries = Math.max(0, Number(stats.entries) || 0);
+    const totalBytes = Math.max(0, Number(stats.totalBytes) || 0);
+    if (entries === 0) {
+      wasmCacheStatusEl.textContent = t("settings.wasm.cacheEmpty");
+      if (btnClearWasmCache) btnClearWasmCache.disabled = true;
+    } else {
+      wasmCacheStatusEl.textContent = t("settings.wasm.cacheStats", {
+        size: formatStorageBytes(totalBytes),
+        entries
+      });
+      if (btnClearWasmCache) btnClearWasmCache.disabled = false;
+    }
+  }
+
+  btnClearWasmCache?.addEventListener("click", async () => {
+    if (btnClearWasmCache) btnClearWasmCache.disabled = true;
+    const res = await sendServiceWorkerMessage({ type: "CLEAR_WASM_CACHE" });
+    if (res?.ok) {
+      if (wasmCacheStatusEl) {
+        wasmCacheStatusEl.textContent = t("settings.wasm.cleared");
+      }
+      if (btnClearWasmCache) btnClearWasmCache.disabled = true;
+    } else {
+      if (wasmCacheStatusEl) {
+        wasmCacheStatusEl.textContent = t("settings.wasm.clearError");
+      }
+      if (btnClearWasmCache) btnClearWasmCache.disabled = false;
+    }
+  }, listenOpts);
+
+  aiTempInput?.addEventListener("input", () => {
+    const raw = Number(aiTempInput.value);
+    if (Number.isFinite(raw)) {
+      if (aiTempValueEl) aiTempValueEl.textContent = raw.toFixed(2);
+      setAiTemperature?.(raw);
+    }
+  }, listenOpts);
+
+  aiTempInput?.addEventListener("change", () => {
+    const raw = Number(aiTempInput.value);
+    if (Number.isFinite(raw)) {
+      if (aiTempValueEl) aiTempValueEl.textContent = raw.toFixed(2);
+      setAiTemperature?.(raw);
+    }
+  }, listenOpts);
+
+  aiContextBudgetSelect?.addEventListener("change", () => {
+    const raw = Number(aiContextBudgetSelect.value);
+    if (Number.isFinite(raw) && raw > 0) {
+      setAiContextBudget?.(raw);
+    }
+  }, listenOpts);
+
+  themeGridEl?.addEventListener("keydown", (event) => {
+    const key = event?.key;
+    if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(key)) return;
+    const cards = Array.from(themeGridEl.querySelectorAll?.(".theme-swatch-card") || []);
+    if (cards.length === 0) return;
+    const currentIdx = Math.max(0, cards.indexOf(event.target?.closest?.(".theme-swatch-card")));
+    let nextIdx = currentIdx;
+    if (key === "ArrowRight" || key === "ArrowDown") {
+      nextIdx = (currentIdx + 1) % cards.length;
+    } else if (key === "ArrowLeft" || key === "ArrowUp") {
+      nextIdx = (currentIdx - 1 + cards.length) % cards.length;
+    } else if (key === "Home") {
+      nextIdx = 0;
+    } else if (key === "End") {
+      nextIdx = cards.length - 1;
+    }
+    event.preventDefault();
+    const nextCard = cards[nextIdx];
+    const nextThemeId = nextCard?.dataset?.themeId || nextCard?.getAttribute?.("data-theme-id");
+    if (nextThemeId) {
+      applySelectedTheme(nextThemeId);
+      nextCard.focus?.();
+    }
+  }, listenOpts);
+
   selectLanguage?.addEventListener("change", (e) => {
     const chosen = (e?.target ? e.target.value : selectLanguage?.value) || "es";
-    setLanguage(chosen, { persist: true, apply: true });
+    void setLanguageAsync(chosen, { persist: true, apply: true });
   }, listenOpts);
 
   window?.addEventListener?.("studio:language-change", () => {
@@ -1426,6 +1578,7 @@ export function initSettingsModal({
     renderShortcutsList(shortcutsFilter?.value || "");
     refreshTokensMeter();
     refreshStorageInfo();
+    void refreshWasmCacheStatus();
     refreshAppVersionInfo();
     syncPwaUpdateControls();
   }, listenOpts);
@@ -1449,7 +1602,15 @@ export function initSettingsModal({
         onWordWrapChange(enabled);
       } else {
         const btnWrap = document.getElementById("btn-editor-wrap");
-        if (btnWrap) btnWrap.setAttribute("aria-pressed", String(enabled));
+        if (btnWrap) {
+          const val = String(enabled);
+          btnWrap.setAttribute("aria-checked", val);
+          if (btnWrap.getAttribute?.("role") !== "menuitemcheckbox") {
+            btnWrap.setAttribute("aria-pressed", val);
+          } else {
+            btnWrap.removeAttribute?.("aria-pressed");
+          }
+        }
       }
     }
   }, listenOpts);
@@ -1462,7 +1623,15 @@ export function initSettingsModal({
         onMinimapChange(enabled);
       } else {
         const btnMinimap = document.getElementById("btn-editor-minimap");
-        if (btnMinimap) btnMinimap.setAttribute("aria-pressed", String(enabled));
+        if (btnMinimap) {
+          const val = String(enabled);
+          btnMinimap.setAttribute("aria-checked", val);
+          if (btnMinimap.getAttribute?.("role") !== "menuitemcheckbox") {
+            btnMinimap.setAttribute("aria-pressed", val);
+          } else {
+            btnMinimap.removeAttribute?.("aria-pressed");
+          }
+        }
       }
     }
   }, listenOpts);

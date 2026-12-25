@@ -49,6 +49,8 @@ export function createGithubLazySync({
   listProjects
 }) {
   const inFlightFileFetches = new Map();
+  /** @type {WeakMap<object, { blobSha: string | null, payload: unknown }>} */
+  const memoryOnlyFiles = new WeakMap();
   let previewPreloadController = null;
   const MAX_PREVIEW_PRELOAD_FILES = 100;
 
@@ -57,6 +59,88 @@ export function createGithubLazySync({
     if (f.contentLoaded === false) return true;
     if (f.isBinary && !f.base64) return true;
     return false;
+  }
+
+  function isFileOfflinePending(f) {
+    return isFileMissingRemotePayload(f) || (Boolean(f) && memoryOnlyFiles.has(f));
+  }
+
+  function hasMemoryOnlyFiles() {
+    return getFilesOnly().some((f) => Boolean(f) && memoryOnlyFiles.has(f));
+  }
+
+  async function persistMemoryOnlyFiles() {
+    const activeProject = getActiveProject();
+    if (!activeProject || activeProject.kind !== "github") {
+      return { persistedAll: true, persistedCount: 0, failedPersistCount: 0 };
+    }
+    const sourceProjectId = activeProject.id;
+    const candidates = getFilesOnly()
+      .filter((f) => Boolean(f) && memoryOnlyFiles.has(f))
+      .map((fileObj) => {
+        const entry = memoryOnlyFiles.get(fileObj);
+        return {
+          fileObj,
+          payload: entry.payload,
+          blobSha: entry.blobSha || fileObj.blobSha || null
+        };
+      });
+    if (candidates.length === 0) {
+      return { persistedAll: true, persistedCount: 0, failedPersistCount: 0 };
+    }
+
+    const syncedFiles = [];
+    let hasDeleted = false;
+    let persistedCount = 0;
+    let failedPersistCount = 0;
+
+    if (typeof cacheBatchFn === "function") {
+      let savedList = null;
+      let batchPersistFailed = false;
+      try {
+        savedList = await cacheBatchFn(
+          sourceProjectId,
+          candidates.map((c) => ({ path: c.fileObj.path, payload: c.payload, blobSha: c.blobSha }))
+        );
+      } catch {
+        batchPersistFailed = true;
+      }
+      candidates.forEach((c, idx) => {
+        const savedRecord = Array.isArray(savedList) ? (savedList[idx] || null) : null;
+        if (!batchPersistFailed && savedRecord) {
+          memoryOnlyFiles.delete(c.fileObj);
+          const { deleted } = applyCachedBlobRecordToFile(c.fileObj, savedRecord, c.payload);
+          if (deleted) hasDeleted = true;
+          persistedCount += 1;
+          syncedFiles.push(c.fileObj);
+        } else {
+          failedPersistCount += 1;
+        }
+      });
+    } else {
+      for (const c of candidates) {
+        try {
+          const { deleted } = await cacheAndSyncGithubFileFn({
+            projectId: sourceProjectId,
+            fileObj: c.fileObj,
+            remotePayload: c.payload,
+            blobSha: c.blobSha
+          });
+          memoryOnlyFiles.delete(c.fileObj);
+          if (deleted) hasDeleted = true;
+          persistedCount += 1;
+          syncedFiles.push(c.fileObj);
+        } catch {
+          failedPersistCount += 1;
+        }
+      }
+    }
+
+    const persistedAll = failedPersistCount === 0;
+    if (getActiveProject()?.id === sourceProjectId) {
+      await finalizeLoadedProjectFiles(sourceProjectId, syncedFiles, hasDeleted, { persistedAll });
+    }
+    return { persistedAll, persistedCount, failedPersistCount };
   }
 
   function isWebScriptOrMarkupFile(file) {
@@ -80,7 +164,7 @@ export function createGithubLazySync({
       explorer.setOfflineRepoState({ visible: false });
       return;
     }
-    const pendingCount = getFilesOnly().filter((f) => isFileMissingRemotePayload(f)).length;
+    const pendingCount = getFilesOnly().filter((f) => isFileOfflinePending(f)).length;
     explorer.setOfflineRepoState({
       visible: true,
       isOfflineReady: pendingCount === 0,
@@ -89,7 +173,7 @@ export function createGithubLazySync({
     });
   }
 
-  async function finalizeLoadedProjectFiles(sourceProjectId, loadedFiles, hasDeleted = false) {
+  async function finalizeLoadedProjectFiles(sourceProjectId, loadedFiles, hasDeleted = false, { persistedAll = true } = {}) {
     const activeProject = getActiveProject();
     if (!activeProject || activeProject.id !== sourceProjectId) {
       return;
@@ -130,7 +214,11 @@ export function createGithubLazySync({
     }
 
     const currentFiles = getFilesOnly();
-    if (currentFiles.length > 0 && currentFiles.every((f) => !isFileMissingRemotePayload(f))) {
+    const canMarkOffline =
+      persistedAll &&
+      currentFiles.length > 0 &&
+      currentFiles.every((f) => !isFileOfflinePending(f));
+    if (canMarkOffline) {
       await markProjectOfflineCached(activeProject.id, true);
       if (getActiveProject()?.id !== sourceProjectId) return;
       activeProject.offlineCached = true;
@@ -181,10 +269,11 @@ export function createGithubLazySync({
         remotePayload: blobPayload,
         blobSha: fileObj.blobSha
       });
+      memoryOnlyFiles.delete(fileObj);
       if (getActiveProject()?.id !== sourceProjectId) {
         return;
       }
-      await finalizeLoadedProjectFiles(sourceProjectId, [fileObj], deleted);
+      await finalizeLoadedProjectFiles(sourceProjectId, [fileObj], deleted, { persistedAll: true });
     })();
 
     inFlightFileFetches.set(fetchKey, promise);
@@ -219,7 +308,7 @@ export function createGithubLazySync({
 
     if (unloaded.length === 0) {
       await Promise.all(alreadyInFlight);
-      return;
+      return { loadedCount: 0, persistedAll: !hasMemoryOnlyFiles(), failedPersistCount: 0 };
     }
 
     const batchPromise = (async () => {
@@ -235,6 +324,7 @@ export function createGithubLazySync({
       const byPath = new Map((Array.isArray(loadedItems) ? loadedItems : []).map((item) => [item.path, item]));
       const syncedFiles = [];
       let hasDeleted = false;
+      let failedPersistCount = 0;
 
       if (typeof cacheBatchFn === "function") {
         const matchedEntries = [];
@@ -248,6 +338,7 @@ export function createGithubLazySync({
           });
         }
         let savedList = null;
+        let batchPersistFailed = false;
         try {
           savedList = await cacheBatchFn(
             sourceProjectId,
@@ -255,10 +346,20 @@ export function createGithubLazySync({
           );
         } catch {
           // Resiliencia ante QuotaExceededError o abort en iPad Safari: hidratar en memoria para la vista previa
+          // pero NO marcar el repositorio como cacheado offline en IndexedDB.
           savedList = null;
+          batchPersistFailed = true;
         }
         matchedEntries.forEach((m, idx) => {
-          const { deleted } = applyCachedBlobRecordToFile(m.fileObj, savedList?.[idx] || null, m.hit);
+          const savedRecord = Array.isArray(savedList) ? (savedList[idx] || null) : null;
+          const persisted = !batchPersistFailed && Boolean(savedRecord);
+          if (persisted) {
+            memoryOnlyFiles.delete(m.fileObj);
+          } else {
+            memoryOnlyFiles.set(m.fileObj, { blobSha: m.batchItem.blobSha || null, payload: m.hit });
+            failedPersistCount += 1;
+          }
+          const { deleted } = applyCachedBlobRecordToFile(m.fileObj, savedRecord, m.hit);
           if (deleted) hasDeleted = true;
           syncedFiles.push(m.fileObj);
         });
@@ -273,27 +374,33 @@ export function createGithubLazySync({
               remotePayload: hit,
               blobSha: hit.blobSha || fileObj.blobSha
             });
+            memoryOnlyFiles.delete(fileObj);
             if (deleted) {
               hasDeleted = true;
             }
           } catch {
+            memoryOnlyFiles.set(fileObj, { blobSha: hit.blobSha || fileObj.blobSha || null, payload: hit });
+            failedPersistCount += 1;
             applyCachedBlobRecordToFile(fileObj, null, hit);
           }
           syncedFiles.push(fileObj);
         }
       }
 
+      const persistedAll = failedPersistCount === 0;
       if (getActiveProject()?.id !== sourceProjectId) {
-        return;
+        return { loadedCount: syncedFiles.length, persistedAll, failedPersistCount };
       }
-      await finalizeLoadedProjectFiles(sourceProjectId, syncedFiles, hasDeleted);
+      await finalizeLoadedProjectFiles(sourceProjectId, syncedFiles, hasDeleted, { persistedAll });
+      return { loadedCount: syncedFiles.length, persistedAll, failedPersistCount };
     })();
 
     for (const f of unloaded) {
       inFlightFileFetches.set(`${sourceProjectId}::${f.path}`, batchPromise);
     }
     try {
-      await Promise.all([batchPromise, ...alreadyInFlight]);
+      const [batchResult] = await Promise.all([batchPromise, ...alreadyInFlight]);
+      return batchResult;
     } finally {
       for (const f of unloaded) {
         const key = `${sourceProjectId}::${f.path}`;
@@ -480,6 +587,8 @@ export function createGithubLazySync({
     ensureFileContentLoaded,
     ensureFilesLoaded,
     preloadForPreview,
-    cancelPreviewPreload
+    cancelPreviewPreload,
+    hasMemoryOnlyFiles,
+    persistMemoryOnlyFiles
   };
 }

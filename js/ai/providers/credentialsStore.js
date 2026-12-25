@@ -9,6 +9,8 @@ import { saveCredentialsBackup } from "../../storage/workspaceDb.js";
 const STORAGE_MODE_KEY = "ide.ai.storageMode";
 const ACTIVE_PROVIDER_KEY = "ide.ai.provider";
 const CUSTOM_MODEL_PREFIX = "ide.ai.model.";
+const CUSTOM_MODEL_FLAG_PREFIX = "ide.ai.modelCustom.";
+const CUSTOM_ENDPOINT_STORAGE_KEY = "ide.ai.custom.endpoint";
 const KEY_PREFIX = "ide.ai.key.";
 export const RATE_LIMIT_PREFIX = "ide.ai.rateLimit.";
 export const LOCAL_USAGE_PREFIX = "ide.ai.localUsage.";
@@ -24,17 +26,19 @@ const AI_BUDGET_STORAGE_KEY = "studio_ai_budget";
 const AI_THINKING_SPEED_STORAGE_KEY = "studio_ai_thinking_speed";
 
 const DEFAULT_PROVIDER_MODELS = {
-  gemini: "gemini-2.5-flash",
+  gemini: "gemini-3-flash-preview",
   groq: "openai/gpt-oss-120b",
   openrouter: "openrouter/free",
-  mistral: "codestral-latest"
+  mistral: "codestral-latest",
+  custom: "local-model"
 };
 
 const DEFAULT_PROVIDER_CADENCES = {
   gemini: "Límite por minuto (RPM/TPM) cada 60 s · cuota diaria (RPD) a medianoche PT",
   groq: "Tokens/min (TPM) cada 60 s · cuota diaria (RPD/TPD) cada 24 h (en vivo)",
-  openrouter: "20 req/min · cuota diaria de modelos :free a las 00:00 UTC",
-  mistral: "1 req/seg · cuota mensual del plan Experiment"
+  openrouter: "20 req/min · 50 RPD (<$10 créditos) o 1000 RPD (≥$10) · reset 00:00 UTC",
+  mistral: "Requiere API key habilitada o créditos en console.mistral.ai (límites según plan)",
+  custom: "Según tu servidor OpenAI-compatible (Ollama, LM Studio, vLLM, etc.)"
 };
 
 export const liveSyncedByProvider = new Map();
@@ -57,13 +61,18 @@ export function registerProviderRuntime({ catalog, getProviderModels, isValidSav
 }
 
 export function isKnownProviderId(providerId) {
-  return providerRuntime.catalog
-    ? Object.hasOwn(providerRuntime.catalog, providerId)
-    : Object.hasOwn(DEFAULT_PROVIDER_MODELS, providerId);
+  if (Object.hasOwn(DEFAULT_PROVIDER_MODELS, providerId)) {
+    return true;
+  }
+  return providerRuntime.catalog ? Object.hasOwn(providerRuntime.catalog, providerId) : false;
 }
 
 function getKnownProviderIds() {
-  return Object.keys(providerRuntime.catalog || DEFAULT_PROVIDER_MODELS);
+  const ids = new Set(Object.keys(DEFAULT_PROVIDER_MODELS));
+  if (providerRuntime.catalog) {
+    for (const k of Object.keys(providerRuntime.catalog)) ids.add(k);
+  }
+  return Array.from(ids);
 }
 
 export function getProviderQuotaCadence(providerId) {
@@ -439,13 +448,129 @@ export function getSavedModel(providerId) {
   }
 }
 
-export function saveModel(providerId, modelId) {
+export function saveModel(providerId, modelId, options = null) {
   if (!isKnownProviderId(providerId)) return;
   try {
-    getStorageArea("localStorage")?.setItem(`${CUSTOM_MODEL_PREFIX}${providerId}`, String(modelId || "").trim());
+    const clean = String(modelId || "").trim();
+    const local = getStorageArea("localStorage");
+    local?.setItem(`${CUSTOM_MODEL_PREFIX}${providerId}`, clean);
+    if (options && typeof options.custom === "boolean") {
+      if (options.custom && clean) {
+        local?.setItem(`${CUSTOM_MODEL_FLAG_PREFIX}${providerId}`, "1");
+      } else {
+        local?.removeItem(`${CUSTOM_MODEL_FLAG_PREFIX}${providerId}`);
+      }
+    }
   } catch {
     // Ignorar
   }
+}
+
+export function isCustomModel(providerId, modelId = "") {
+  if (!isKnownProviderId(providerId)) return false;
+  try {
+    const local = getStorageArea("localStorage");
+    if (local?.getItem(`${CUSTOM_MODEL_FLAG_PREFIX}${providerId}`) !== "1") {
+      return false;
+    }
+    if (!modelId) return true;
+    return (local?.getItem(`${CUSTOM_MODEL_PREFIX}${providerId}`) || "").trim() === String(modelId).trim();
+  } catch {
+    return false;
+  }
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+function isBlockedMetadataHost(hostname) {
+  const lower = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (lower === "169.254.169.254" || lower.startsWith("169.254.")) return true;
+  if (lower === "metadata.google.internal" || lower === "0.0.0.0") return true;
+  return false;
+}
+
+export function isLoopbackEndpointUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || "").trim());
+    return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Valida y normaliza una URL base OpenAI-compatible (Ollama, LM Studio, vLLM o endpoint HTTPS propio).
+ * Permite HTTP únicamente hacia loopback local (localhost, 127.0.0.1, ::1) y exige HTTPS para hosts remotos.
+ * @param {string} rawUrl
+ * @returns {{ valid: boolean, normalized: string, isLoopback: boolean, reason?: string }}
+ */
+export function validateCustomOpenAiBaseUrl(rawUrl) {
+  const raw = String(rawUrl || "").trim();
+  if (!raw) {
+    return { valid: false, normalized: "", isLoopback: false, reason: "Ingresá la URL base del servidor (ej. http://localhost:11434/v1)." };
+  }
+  if (CONTROL_CHARS_RE.test(raw) || /\s/.test(raw)) {
+    return { valid: false, normalized: "", isLoopback: false, reason: "La URL contiene espacios o caracteres de control inválidos." };
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { valid: false, normalized: "", isLoopback: false, reason: "La URL base del servidor no es válida." };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, normalized: "", isLoopback: false, reason: "No incluyas usuario ni contraseña en la URL." };
+  }
+  if (parsed.search || parsed.hash) {
+    return { valid: false, normalized: "", isLoopback: false, reason: "La URL base no debe incluir parámetros de consulta ni fragmentos." };
+  }
+  if (isBlockedMetadataHost(parsed.hostname)) {
+    return { valid: false, normalized: "", isLoopback: false, reason: "Host de red restringido por seguridad." };
+  }
+  const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  if (parsed.protocol === "http:" && !isLoopback) {
+    return { valid: false, normalized: "", isLoopback: false, reason: "Solo se permite HTTP en localhost/127.0.0.1. Para servidores remotos usá HTTPS." };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { valid: false, normalized: "", isLoopback: false, reason: "Protocolo inválido: usá HTTPS (o HTTP para localhost)." };
+  }
+  let cleanPath = parsed.pathname.replace(/\/+$/, "");
+  cleanPath = cleanPath.replace(/\/chat\/completions$/i, "");
+  const normalized = `${parsed.origin}${cleanPath}`;
+  return { valid: true, normalized, isLoopback };
+}
+
+export function getCustomOpenAiEndpoint() {
+  try {
+    const raw = getStorageArea("localStorage")?.getItem(CUSTOM_ENDPOINT_STORAGE_KEY) || "";
+    if (!raw) return "";
+    const check = validateCustomOpenAiBaseUrl(raw);
+    return check.valid ? check.normalized : "";
+  } catch {
+    return "";
+  }
+}
+
+export function setCustomOpenAiEndpoint(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  const local = getStorageArea("localStorage");
+  if (!trimmed) {
+    try {
+      local?.removeItem(CUSTOM_ENDPOINT_STORAGE_KEY);
+    } catch {
+      // entorno restringido
+    }
+    return { valid: true, normalized: "", isLoopback: false };
+  }
+  const check = validateCustomOpenAiBaseUrl(trimmed);
+  if (check.valid) {
+    try {
+      local?.setItem(CUSTOM_ENDPOINT_STORAGE_KEY, check.normalized);
+    } catch {
+      // entorno restringido
+    }
+  }
+  return check;
 }
 
 export function getAiThinkingSpeed() {

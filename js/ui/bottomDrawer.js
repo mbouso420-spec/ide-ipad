@@ -430,7 +430,7 @@ export function initBottomDrawer({
       aiBtn.type = "button";
       aiBtn.className = "preview-log-ai-btn drawer-log-ai-btn";
       aiBtn.textContent = t("drawer.aiFix");
-      aiBtn.setAttribute("title", "Enviar este error al asistente IA para analizar y corregir");
+      aiBtn.setAttribute("title", t("drawer.aiFix.title"));
       actionMeta.set(aiBtn, {
         filePath: resolvedPath,
         line: line || undefined,

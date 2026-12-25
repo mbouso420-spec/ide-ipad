@@ -22,7 +22,7 @@ const NON_SOURCE_TLD_RE = /^(?:com|org|net|gov|edu|int|arpa)$/i;
 const MASKED_URL_RE =
   /\b(?:https?|blob|data|file|filesystem|ws|wss|chrome-extension|moz-extension|safari-web-extension|safari-extension):[^\s)"'<>]+/gi;
 
-const PYTHON_FRAME_RE = /File\s+"([^"\r\n]+)",\s*line\s+(\d+)/g;
+const PYTHON_FRAME_RE = /(?:File|Archivo)\s+"([^"\r\n]+)",\s*(?:line|l[ií]nea)\s+(\d+)/g;
 
 const PAREN_LOC_RE =
   /(?:^|[\s([{"'`>,])((?:\.{1,2}[/\\]|\/)?(?:[^\s:/\\()[\]{}"'`@<>,|?*]+[/\\])*[^\s:/\\()[\]{}"'`@<>,|?*]+\.[A-Za-z][A-Za-z0-9_]{0,11})\((\d+)(?:,\s*(\d+))?\)\s*:/g;
@@ -160,7 +160,7 @@ export function parseConsoleErrorLocation(text, defaultFilePath = "") {
     ? stripLeadingPathPrefixes(defaultFilePath) || null
     : null;
 
-  // 1. Python / Pyodide tracebacks: File "/project/calc.py", line 17
+  // 1. Python / Pyodide tracebacks: File "/project/calc.py", line 17 | Archivo "utils.py", línea 12
   PYTHON_FRAME_RE.lastIndex = 0;
   const pyFrames = [];
   let match;

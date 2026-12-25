@@ -13,6 +13,7 @@ import {
   initSettingsModal
 } from "../js/ui/settingsModal.js";
 import { keyboardRouter } from "../js/ui/keyboardRouter.js";
+import { APP_VERSION as META_APP_VERSION, RUNTIME_CACHE, SHELL_CACHE, SW_CACHE_VERSION } from "./helpers/appMeta.js";
 
 function buildStorageSettingsDom() {
   const dialog = document.createElement("dialog");
@@ -53,7 +54,7 @@ function buildStorageSettingsDom() {
   return { dialog, storagePanel, pwaBlock, statusEl };
 }
 
-describe("v1.5.2: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA", () => {
+describe("Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA", () => {
   const hadCaches = "caches" in globalThis;
   const originalCaches = globalThis.caches;
 
@@ -108,13 +109,13 @@ describe("v1.5.2: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
   });
 
   test("Indicador de versión en Configuración → Almacenamiento renderiza versión y caché SW activa", async () => {
-    assert.equal(APP_VERSION, "1.9.1");
+    assert.equal(APP_VERSION, META_APP_VERSION);
 
     globalThis.caches = {
       keys: async () => [
-        "studio-ide-runtime-v2",
+        RUNTIME_CACHE,
         "studio-ide-shell-v44",
-        "studio-ide-shell-v60"
+        SHELL_CACHE
       ]
     };
 
@@ -125,22 +126,22 @@ describe("v1.5.2: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
     const badge = document.getElementById("pwa-app-version");
     assert.ok(badge, "Debe crear el indicador #pwa-app-version dentro del bloque PWA");
     assert.equal(badge.parentElement, pwaBlock);
-    assert.equal(info.version, "1.9.1");
-    assert.equal(info.swCacheVersion, "v60");
-    assert.equal(badge.textContent, "Studio IDE v1.9.1 · Caché SW v60");
-    assert.equal(badge.getAttribute("data-app-version"), "1.9.1");
-    assert.equal(badge.getAttribute("data-sw-cache"), "v60");
+    assert.equal(info.version, META_APP_VERSION);
+    assert.equal(info.swCacheVersion, SW_CACHE_VERSION);
+    assert.equal(badge.textContent, `Studio IDE v${META_APP_VERSION} · Caché SW ${SW_CACHE_VERSION}`);
+    assert.equal(badge.getAttribute("data-app-version"), META_APP_VERSION);
+    assert.equal(badge.getAttribute("data-sw-cache"), SW_CACHE_VERSION);
 
     modal.destroy();
   });
 
-  test("Indicador de versión maneja ausencia de caches y errores de caches.keys() con fallback limpio a v1.9.1", async () => {
+  test(`Indicador de versión maneja ausencia de caches y errores de caches.keys() con fallback limpio a v${META_APP_VERSION}`, async () => {
     delete globalThis.caches;
 
     const fallbackInfo = await resolveInstalledAppVersionInfo();
-    assert.equal(fallbackInfo.version, "1.9.1");
+    assert.equal(fallbackInfo.version, META_APP_VERSION);
     assert.equal(fallbackInfo.swCacheVersion, null);
-    assert.equal(fallbackInfo.label, "Studio IDE v1.9.1");
+    assert.equal(fallbackInfo.label, `Studio IDE v${META_APP_VERSION}`);
 
     const { pwaBlock } = buildStorageSettingsDom();
     const modal = initSettingsModal({ editor: null });
@@ -149,7 +150,7 @@ describe("v1.5.2: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
     const badge = document.getElementById("pwa-app-version");
     assert.ok(badge);
     assert.equal(badge.parentElement, pwaBlock);
-    assert.equal(badge.textContent, "Studio IDE v1.9.1");
+    assert.equal(badge.textContent, `Studio IDE v${META_APP_VERSION}`);
     assert.equal(badge.getAttribute("data-sw-cache"), null);
 
     // También debe recuperarse limpiamente si caches.keys() rechaza
@@ -160,7 +161,7 @@ describe("v1.5.2: Bóveda OWASP 2023 (600k PBKDF2) e Indicador de Versión PWA",
     };
     const errorFallback = await modal.refreshAppVersionInfo();
     assert.equal(errorFallback.swCacheVersion, null);
-    assert.equal(badge.textContent, "Studio IDE v1.9.1");
+    assert.equal(badge.textContent, `Studio IDE v${META_APP_VERSION}`);
 
     modal.destroy();
   });

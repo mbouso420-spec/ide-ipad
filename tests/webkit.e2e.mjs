@@ -1,49 +1,13 @@
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import http from "node:http";
-import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { webkit } from "playwright-core";
+import { SHELL_CACHE, SW_CACHE_VERSION } from "./helpers/appMeta.js";
+import { startStaticServer } from "./helpers/staticServer.js";
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(TESTS_DIR, "..");
-
-const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".mjs": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".ico": "image/x-icon"
-};
-
-function createStaticServer(rootDir) {
-  return http.createServer(async (req, res) => {
-    try {
-      const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
-      let relPath = decodeURIComponent(reqUrl.pathname);
-      if (relPath === "/") relPath = "/index.html";
-      const target = path.resolve(rootDir, "." + relPath);
-      if (!target.startsWith(rootDir)) {
-        res.writeHead(403);
-        res.end("Forbidden");
-        return;
-      }
-      const stat = await fs.stat(target);
-      const filePath = stat.isDirectory() ? path.join(target, "index.html") : target;
-      const ext = path.extname(filePath).toLowerCase();
-      const body = await fs.readFile(filePath);
-      res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
-      res.end(body);
-    } catch {
-      res.writeHead(404);
-      res.end("Not Found");
-    }
-  });
-}
 
 describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPadOS)", () => {
   let server;
@@ -52,10 +16,9 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
   let context;
 
   before(async () => {
-    server = createStaticServer(ROOT_DIR);
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const addr = server.address();
-    baseUrl = `http://127.0.0.1:${addr.port}`;
+    const started = await startStaticServer(ROOT_DIR);
+    server = started;
+    baseUrl = started.baseUrl;
 
     browser = await webkit.launch({ headless: true });
     context = await browser.newContext({
@@ -68,10 +31,10 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
   after(async () => {
     await context?.close().catch(() => {});
     await browser?.close().catch(() => {});
-    await new Promise((resolve) => server?.close(resolve));
+    await server?.close();
   });
 
-  test("Render iPadOS táctil, IndexedDB, SW v57, Formateo, Bundler ES Modules en CSP y WebCrypto en WebKit", async () => {
+  test(`Render iPadOS táctil, IndexedDB, SW ${SW_CACHE_VERSION}, Formateo, Bundler ES Modules en CSP y WebCrypto en WebKit`, async () => {
     const page = await context.newPage();
     const pageErrors = [];
     const coldBootRequests = [];
@@ -93,14 +56,14 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
       "WebKit no debe descargar runtimes pesados (Pyodide/SQLite/tsc) durante el arranque en frío"
     );
 
-    // 1. Verificar Service Worker v60 accesible y sin desborde horizontal en iPad vertical (820x1180)
-    const swAssetOk = await page.evaluate(async () => {
+    // 1. Verificar Service Worker vigente accesible y sin desborde horizontal en iPad vertical (820x1180)
+    const swAssetOk = await page.evaluate(async (expectedCache) => {
       const res = await fetch("./sw.js");
       if (!res.ok) return false;
       const text = await res.text();
-      return text.includes("studio-ide-shell-v60");
-    });
-    assert.equal(swAssetOk, true, "sw.js debe servir studio-ide-shell-v60 en WebKit");
+      return text.includes(expectedCache);
+    }, SHELL_CACHE);
+    assert.equal(swAssetOk, true, `sw.js debe servir ${SHELL_CACHE} en WebKit`);
 
     const portraitOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
@@ -664,7 +627,7 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
 
     await htmlFrame.evaluate(() => {
       document.open();
-      document.write('<!DOCTYPE html><html><body><p>reloaded</p><script>console.log("AFTER_DOC_OPEN_LEAK");<\/script></body></html>');
+      document.write('<!DOCTYPE html><html><body><p>reloaded</p><script>console.log("AFTER_DOC_OPEN_LEAK");</script></body></html>');
       document.close();
     });
     await page.waitForTimeout(300);
@@ -765,7 +728,7 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
           iframe.srcdoc =
             "<!DOCTYPE html><html><head><script>" +
             buildLoopGuardRuntime(120) +
-            "<\/script></head><body><script>" +
+            "</script></head><body><script>" +
             "Promise.resolve().then(async function () {" +
             "  try {" +
             "    await (async function () { " + instrumented + " })();" +
@@ -774,7 +737,7 @@ describe("Studio IDE — Pruebas E2E Cross-Engine en WebKit (Motor Safari / iPad
             "    parent.postMessage({ source: 'lg-e2e', ok: Boolean(err && err.isLoopGuardError), msg: String(err && err.message || err) }, '*');" +
             "  }" +
             "});" +
-            "<\/script></body></html>";
+            "</script></body></html>";
           document.body.appendChild(iframe);
         });
 

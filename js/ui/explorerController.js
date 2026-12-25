@@ -4,6 +4,7 @@ import { inferFileMeta, normalizePath, validateUserPath } from "../storage/works
 import { decodeImportedFile, MAX_IMPORT_FILE_BYTES } from "../storage/fileImport.js";
 import { getStorageQuotaEstimate } from "../storage/storageQuota.js";
 import { escapeHtml } from "../utils/dom.js";
+import { t } from "../i18n/i18n.js";
 
 /**
  * Genera una ruta única para un duplicado insertando ".copia" antes de la extensión.
@@ -80,7 +81,7 @@ export function collectMoveTargetFolders(entries, sourcePath, isFolder = false) 
     .sort((a, b) => a.localeCompare(b));
 
   return [
-    { value: "", label: "Raíz /", isCurrent: currentParent === "" },
+    { value: "", label: t("explorer.rootFolder"), isCurrent: currentParent === "" },
     ...folders.map((folderPath) => ({
       value: folderPath,
       label: folderPath,
@@ -337,7 +338,7 @@ export function initExplorerController({
     contextMenuEl.id = "tree-context-menu";
     contextMenuEl.className = "tree-context-menu";
     contextMenuEl.setAttribute("role", "menu");
-    contextMenuEl.setAttribute("aria-label", "Acciones de archivo o carpeta");
+    contextMenuEl.setAttribute("aria-label", t("explorer.ctx.aria"));
     contextMenuEl.hidden = true;
     document.body.appendChild(contextMenuEl);
     return contextMenuEl;
@@ -385,7 +386,7 @@ export function initExplorerController({
     renameItem.type = "button";
     renameItem.className = "tree-context-item";
     renameItem.setAttribute("role", "menuitem");
-    renameItem.innerHTML = `${icon("edit")}<span>Renombrar</span>`;
+    renameItem.innerHTML = `${icon("edit")}<span>${escapeHtml(t("explorer.ctx.rename"))}</span>`;
     renameItem.addEventListener("click", () => {
       closeContextMenu();
       pendingDeletePath = null;
@@ -398,7 +399,7 @@ export function initExplorerController({
     moveItem.type = "button";
     moveItem.className = "tree-context-item";
     moveItem.setAttribute("role", "menuitem");
-    moveItem.innerHTML = `${icon("folder")}<span>Mover a…</span>`;
+    moveItem.innerHTML = `${icon("folder")}<span>${escapeHtml(t("explorer.ctx.moveTo"))}</span>`;
     moveItem.addEventListener("click", () => {
       closeContextMenu();
       pendingDeletePath = null;
@@ -413,7 +414,7 @@ export function initExplorerController({
         dupItem.type = "button";
         dupItem.className = "tree-context-item";
         dupItem.setAttribute("role", "menuitem");
-        dupItem.innerHTML = `${icon("copy")}<span>Duplicar</span>`;
+        dupItem.innerHTML = `${icon("copy")}<span>${escapeHtml(t("explorer.ctx.duplicate"))}</span>`;
         dupItem.addEventListener("click", () => {
           closeContextMenu();
           onDuplicateEntry(node.path);
@@ -426,7 +427,7 @@ export function initExplorerController({
         dlItem.type = "button";
         dlItem.className = "tree-context-item";
         dlItem.setAttribute("role", "menuitem");
-        dlItem.innerHTML = `${icon("download")}<span>Descargar</span>`;
+        dlItem.innerHTML = `${icon("download")}<span>${escapeHtml(t("explorer.ctx.download"))}</span>`;
         dlItem.addEventListener("click", () => {
           closeContextMenu();
           onDownloadFile(node.path);
@@ -439,7 +440,7 @@ export function initExplorerController({
     delItem.type = "button";
     delItem.className = "tree-context-item is-danger";
     delItem.setAttribute("role", "menuitem");
-    delItem.innerHTML = `${icon("trash")}<span>Eliminar</span>`;
+    delItem.innerHTML = `${icon("trash")}<span>${escapeHtml(t("common.delete"))}</span>`;
     delItem.addEventListener("click", () => {
       closeContextMenu();
       renamingTarget = null;
@@ -469,9 +470,9 @@ export function initExplorerController({
       return;
     }
     openInlineCreator({
-      placeholder: "nombre-del-proyecto",
+      placeholder: t("explorer.project.newPlaceholder"),
       initialValue: "",
-      ariaLabel: "Nombre del nuevo proyecto local",
+      ariaLabel: t("explorer.project.newAria"),
       onSubmit: async (rawVal) => {
         const clean = rawVal.trim();
         if (clean) {
@@ -507,21 +508,21 @@ export function initExplorerController({
     if (!btnDeleteProject) return;
     if (pendingProjectDelete) {
       btnDeleteProject.className = "ide-overflow-item is-danger is-confirming";
-      btnDeleteProject.setAttribute("aria-label", "Confirmar eliminación del proyecto");
-      btnDeleteProject.innerHTML = `${icon("alertTriangle")}<span>Confirmar eliminación</span>`;
+      btnDeleteProject.setAttribute("aria-label", t("explorer.project.confirmDeleteAria"));
+      btnDeleteProject.innerHTML = `${icon("alertTriangle")}<span>${escapeHtml(t("explorer.project.confirmDelete"))}</span>`;
     } else {
       btnDeleteProject.className = "ide-overflow-item is-danger";
-      btnDeleteProject.setAttribute("aria-label", "Eliminar proyecto actual");
-      btnDeleteProject.innerHTML = `${icon("trash")}<span>Eliminar proyecto</span>`;
+      btnDeleteProject.setAttribute("aria-label", t("explorer.deleteProject.aria"));
+      btnDeleteProject.innerHTML = `${icon("trash")}<span>${escapeHtml(t("explorer.deleteProject"))}</span>`;
     }
   }
 
   btnNewFile?.addEventListener("click", () => {
     const prefix = selectedFolderPath ? `${selectedFolderPath}/` : "";
     openInlineCreator({
-      placeholder: "src/archivo.cpp",
+      placeholder: t("explorer.newFile.placeholder"),
       initialValue: prefix,
-      ariaLabel: "Ruta del nuevo archivo",
+      ariaLabel: t("explorer.newFile.promptAria"),
       onSubmit: async (val) => {
         const clean = validateUserPath(val);
         await onCreateEntry(clean, false);
@@ -532,9 +533,9 @@ export function initExplorerController({
   btnNewFolder?.addEventListener("click", () => {
     const prefix = selectedFolderPath ? `${selectedFolderPath}/` : "";
     openInlineCreator({
-      placeholder: "nueva-carpeta",
+      placeholder: t("explorer.newFolder.placeholder"),
       initialValue: prefix,
-      ariaLabel: "Ruta de la nueva carpeta",
+      ariaLabel: t("explorer.newFolder.promptAria"),
       onSubmit: async (val) => {
         const clean = validateUserPath(val);
         await onCreateEntry(clean, true);
@@ -557,7 +558,7 @@ export function initExplorerController({
     const rejected = [];
     for (const file of fileList) {
       if (typeof file.size === "number" && file.size > MAX_IMPORT_FILE_BYTES) {
-        rejected.push(`${file.name} (supera el límite de 5 MB por archivo)`);
+        rejected.push(t("explorer.import.tooLarge", { name: file.name }));
         continue;
       }
       const targetPath = selectedFolderPath ? `${selectedFolderPath}/${file.name}` : file.name;
@@ -565,7 +566,7 @@ export function initExplorerController({
       try {
         cleanPath = validateUserPath(targetPath);
       } catch {
-        rejected.push(`${file.name} (el nombre tiene caracteres no permitidos)`);
+        rejected.push(t("explorer.import.invalidName", { name: file.name }));
         continue;
       }
       let decoded;
@@ -576,7 +577,7 @@ export function initExplorerController({
           allowBinaryAssets: true
         });
       } catch {
-        rejected.push(`${file.name} (no se pudo leer el archivo)`);
+        rejected.push(t("explorer.import.readError", { name: file.name }));
         continue;
       }
       if (!decoded.ok) {
@@ -592,7 +593,7 @@ export function initExplorerController({
     }
 
     if (currentRenderedProjectId !== sourceProjectId) return;
-    const rejectedMsg = rejected.length > 0 ? `No se importó: ${rejected.join(", ")}` : "";
+    const rejectedMsg = rejected.length > 0 ? t("explorer.import.rejectedSummary", { list: rejected.join(", ") }) : "";
     if (imported.length === 0) {
       if (rejectedMsg) setAutosaveStatus(rejectedMsg);
       return;
@@ -653,16 +654,16 @@ export function initExplorerController({
     const box = document.createElement("div");
     box.className = "explorer-import-confirm";
     box.setAttribute("role", "alertdialog");
-    box.setAttribute("aria-label", "Confirmar reemplazo de archivos");
+    box.setAttribute("aria-label", t("explorer.import.confirmAria"));
 
     const msg = document.createElement("p");
     msg.className = "explorer-inline-error";
     const shown = conflictPaths.slice(0, 3).join(", ");
-    const more = conflictPaths.length > 3 ? ` y ${conflictPaths.length - 3} más` : "";
+    const more = conflictPaths.length > 3 ? t("explorer.import.conflictMore", { count: conflictPaths.length - 3 }) : "";
     msg.textContent =
       conflictPaths.length === 1
-        ? `Ya existe "${shown}". ¿Reemplazarlo con el archivo importado?`
-        : `Ya existen ${shown}${more}. ¿Reemplazarlos con los archivos importados?`;
+        ? t("explorer.import.conflictOne", { shown })
+        : t("explorer.import.conflictMany", { shown, more });
 
     const actions = document.createElement("div");
     actions.className = "tree-confirm-bar";
@@ -670,12 +671,12 @@ export function initExplorerController({
     const replaceBtn = document.createElement("button");
     replaceBtn.type = "button";
     replaceBtn.className = "tree-confirm-delete";
-    replaceBtn.textContent = "Reemplazar";
+    replaceBtn.textContent = t("explorer.import.replace");
 
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "tree-icon-btn";
-    cancelBtn.setAttribute("aria-label", "Cancelar importación");
+    cancelBtn.setAttribute("aria-label", t("explorer.import.cancelAria"));
     cancelBtn.innerHTML = icon("x");
 
     const close = () => {
@@ -688,7 +689,9 @@ export function initExplorerController({
     });
     const handleCancel = () => {
       close();
-      setAutosaveStatus(rejectedMsg ? `Importación cancelada. ${rejectedMsg}` : "Importación cancelada");
+      setAutosaveStatus(
+        rejectedMsg ? t("explorer.import.cancelledWithRejected", { rejected: rejectedMsg }) : t("explorer.import.cancelled")
+      );
     };
     cancelBtn.addEventListener("click", handleCancel);
     box.addEventListener("keydown", (event) => {
@@ -765,13 +768,13 @@ export function initExplorerController({
     const okBtn = document.createElement("button");
     okBtn.type = "submit";
     okBtn.className = "tree-icon-btn";
-    okBtn.setAttribute("aria-label", "Confirmar");
+    okBtn.setAttribute("aria-label", t("common.confirm"));
     okBtn.innerHTML = icon("check");
 
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "tree-icon-btn";
-    cancelBtn.setAttribute("aria-label", "Cancelar");
+    cancelBtn.setAttribute("aria-label", t("common.cancel"));
     cancelBtn.innerHTML = icon("x");
 
     const errEl = document.createElement("p");
@@ -854,22 +857,22 @@ export function initExplorerController({
     const folders = collectMoveTargetFolders(currentEntries, node.path, node.isFolder);
     const form = document.createElement("form");
     form.className = "explorer-move-form";
-    form.setAttribute("aria-label", `Mover ${node.name} a otra carpeta`);
+    form.setAttribute("aria-label", t("explorer.move.formAria", { name: node.name }));
 
     const header = document.createElement("div");
     header.className = "explorer-move-header";
     const titleEl = document.createElement("span");
     titleEl.className = "explorer-move-title";
-    titleEl.textContent = `Mover "${node.name}" a:`;
+    titleEl.textContent = t("explorer.move.title", { name: node.name });
     header.appendChild(titleEl);
 
     const select = document.createElement("select");
     select.className = "inline-edit-select";
-    select.setAttribute("aria-label", "Elegir carpeta destino");
+    select.setAttribute("aria-label", t("explorer.move.selectAria"));
     for (const folder of folders) {
       const opt = document.createElement("option");
       opt.value = folder.value;
-      opt.textContent = folder.isCurrent ? `${folder.label} (actual)` : folder.label;
+      opt.textContent = folder.isCurrent ? t("explorer.move.currentSuffix", { label: folder.label }) : folder.label;
       if (folder.isCurrent) {
         opt.selected = true;
       }
@@ -879,11 +882,11 @@ export function initExplorerController({
     const customInput = document.createElement("input");
     customInput.type = "text";
     customInput.className = "inline-edit-input";
-    customInput.placeholder = "O escribir subcarpeta (ej. src/utils)";
+    customInput.placeholder = t("explorer.move.customPlaceholder");
     customInput.spellcheck = false;
     customInput.autocapitalize = "off";
     customInput.autocomplete = "off";
-    customInput.setAttribute("aria-label", "Escribir subcarpeta destino");
+    customInput.setAttribute("aria-label", t("explorer.move.customAria"));
 
     select.addEventListener("change", () => {
       customInput.value = "";
@@ -895,13 +898,13 @@ export function initExplorerController({
     const moveBtn = document.createElement("button");
     moveBtn.type = "submit";
     moveBtn.className = "btn btn-primary btn-sm explorer-move-submit";
-    moveBtn.innerHTML = `${icon("check")}<span>Mover</span>`;
+    moveBtn.innerHTML = `${icon("check")}<span>${escapeHtml(t("explorer.move.submit"))}</span>`;
 
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "btn btn-ghost btn-sm";
-    cancelBtn.setAttribute("aria-label", "Cancelar movimiento");
-    cancelBtn.textContent = "Cancelar";
+    cancelBtn.setAttribute("aria-label", t("explorer.move.cancelAria"));
+    cancelBtn.textContent = t("common.cancel");
 
     const errEl = document.createElement("p");
     errEl.className = "explorer-inline-error";
@@ -926,7 +929,7 @@ export function initExplorerController({
         targetPath = buildMovedEntryPath(node.path, chosenFolder, node.isFolder);
       } catch (error) {
         errEl.hidden = false;
-        errEl.textContent = error instanceof Error ? error.message : "Carpeta destino inválida.";
+        errEl.textContent = error instanceof Error ? error.message : t("explorer.move.invalidDest");
         customInput.focus();
         return;
       }
@@ -940,10 +943,10 @@ export function initExplorerController({
         await onRenameEntry(node.path, targetPath, node.isFolder);
         syncFolderStateAfterRename(node.path, targetPath, node.isFolder);
         close();
-        setAutosaveStatus(`Movido a "${targetPath}"`);
+        setAutosaveStatus(t("explorer.move.movedStatus", { path: targetPath }));
       } catch (error) {
         errEl.hidden = false;
-        errEl.textContent = error instanceof Error ? error.message : "No se pudo mover el elemento.";
+        errEl.textContent = error instanceof Error ? error.message : t("explorer.move.error");
         select.focus();
       } finally {
         submitting = false;
@@ -999,7 +1002,7 @@ export function initExplorerController({
     const githubProjects = projects.filter((p) => p.kind === "github");
 
     const localGroup = document.createElement("optgroup");
-    localGroup.label = "En este iPad";
+    localGroup.label = t("explorer.project.localGroup");
     for (const proj of localProjects) {
       const opt = document.createElement("option");
       opt.value = proj.id;
@@ -1010,7 +1013,7 @@ export function initExplorerController({
 
     if (githubProjects.length > 0 || lastRemoteRepos.length > 0) {
       const ghGroup = document.createElement("optgroup");
-      ghGroup.label = "Mis repos de GitHub";
+      ghGroup.label = t("explorer.project.githubGroup");
 
       const seenRepos = new Set();
       for (const proj of githubProjects) {
@@ -1118,6 +1121,48 @@ export function initExplorerController({
       clearLongPress();
       activeLongPressTriggered = false;
     }, passiveOpts);
+
+    treeContainer.addEventListener("keydown", (event) => {
+      const key = event?.key;
+      if (!["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"].includes(key)) return;
+      if (event.target?.tagName === "INPUT" || event.target?.tagName === "SELECT") return;
+      const buttons = Array.from(treeContainer.querySelectorAll(".tree-node-btn"));
+      if (buttons.length === 0) return;
+      const currentBtn = event.target?.closest?.(".tree-node-btn") || buttons.find((b) => b.getAttribute("aria-current") === "page") || buttons[0];
+      const idx = Math.max(0, buttons.indexOf(currentBtn));
+      const row = currentBtn?.closest?.(".tree-row");
+      const entry = row ? rowRefsByPath.get(row.dataset.path) : null;
+
+      if (key === "ArrowDown") {
+        event.preventDefault();
+        buttons[Math.min(buttons.length - 1, idx + 1)]?.focus?.();
+      } else if (key === "ArrowUp") {
+        event.preventDefault();
+        buttons[Math.max(0, idx - 1)]?.focus?.();
+      } else if (key === "Home") {
+        event.preventDefault();
+        buttons[0]?.focus?.();
+      } else if (key === "End") {
+        event.preventDefault();
+        buttons[buttons.length - 1]?.focus?.();
+      } else if (key === "ArrowRight" && entry?.node?.isFolder) {
+        if (collapsedFolders.has(entry.node.path)) {
+          event.preventDefault();
+          collapsedFolders.delete(entry.node.path);
+          selectedFolderPath = entry.node.path;
+          renderTree(currentEntries, currentActiveFileId);
+          rowRefsByPath.get(entry.node.path)?.mainBtnEl?.focus?.();
+        } else if (idx + 1 < buttons.length) {
+          event.preventDefault();
+          buttons[idx + 1]?.focus?.();
+        }
+      } else if (key === "ArrowLeft" && entry?.node?.isFolder && !collapsedFolders.has(entry.node.path)) {
+        event.preventDefault();
+        collapsedFolders.add(entry.node.path);
+        renderTree(currentEntries, currentActiveFileId);
+        rowRefsByPath.get(entry.node.path)?.mainBtnEl?.focus?.();
+      }
+    }, listenOpts);
 
     treeContainer.addEventListener("click", async (event) => {
       const actionEl = event.target?.closest?.("[data-tree-action]");
@@ -1311,14 +1356,14 @@ export function initExplorerController({
         yesBtn.type = "button";
         yesBtn.className = "tree-confirm-delete";
         yesBtn.dataset.treeAction = "confirm-delete";
-        yesBtn.setAttribute("aria-label", `Confirmar borrado de ${node.name}`);
-        yesBtn.textContent = "Borrar";
+        yesBtn.setAttribute("aria-label", t("explorer.delete.confirmAria", { name: node.name }));
+        yesBtn.textContent = t("explorer.delete.confirmBtn");
 
         const noBtn = document.createElement("button");
         noBtn.type = "button";
         noBtn.className = "tree-icon-btn";
         noBtn.dataset.treeAction = "cancel-delete";
-        noBtn.setAttribute("aria-label", "Cancelar borrado");
+        noBtn.setAttribute("aria-label", t("explorer.delete.cancelAria"));
         noBtn.innerHTML = icon("x");
 
         confirmBar.append(yesBtn, noBtn);
@@ -1331,16 +1376,16 @@ export function initExplorerController({
         renameBtn.type = "button";
         renameBtn.className = "tree-icon-btn";
         renameBtn.dataset.treeAction = "rename";
-        renameBtn.setAttribute("aria-label", `Renombrar ${node.name}`);
-        renameBtn.title = "Renombrar";
+        renameBtn.setAttribute("aria-label", t("explorer.rename.btnAria", { name: node.name }));
+        renameBtn.title = t("explorer.ctx.rename");
         renameBtn.innerHTML = icon("edit");
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "tree-icon-btn";
         delBtn.dataset.treeAction = "delete";
-        delBtn.setAttribute("aria-label", `Eliminar ${node.name}`);
-        delBtn.title = "Eliminar";
+        delBtn.setAttribute("aria-label", t("explorer.delete.btnAria", { name: node.name }));
+        delBtn.title = t("common.delete");
         delBtn.innerHTML = icon("trash");
 
         actions.append(renameBtn, delBtn);
@@ -1370,18 +1415,18 @@ export function initExplorerController({
     input.spellcheck = false;
     input.autocapitalize = "off";
     input.autocomplete = "off";
-    input.setAttribute("aria-label", `Nueva ruta para ${node.name}`);
+    input.setAttribute("aria-label", t("explorer.rename.inputAria", { name: node.name }));
 
     const okBtn = document.createElement("button");
     okBtn.type = "submit";
     okBtn.className = "tree-icon-btn";
-    okBtn.setAttribute("aria-label", "Guardar nuevo nombre");
+    okBtn.setAttribute("aria-label", t("explorer.rename.saveAria"));
     okBtn.innerHTML = icon("check");
 
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "tree-icon-btn";
-    cancelBtn.setAttribute("aria-label", "Cancelar renombrado");
+    cancelBtn.setAttribute("aria-label", t("explorer.rename.cancelAria"));
     cancelBtn.innerHTML = icon("x");
 
     const cancel = () => {
@@ -1456,7 +1501,10 @@ export function initExplorerController({
     }
   }
 
+  let lastOfflineRepoState = null;
+
   function setOfflineRepoState({ visible, isOfflineReady = false, pendingCount = 0, busy = false }) {
+    lastOfflineRepoState = { visible, isOfflineReady, pendingCount, busy };
     if (btnCloudBackup) {
       btnCloudBackup.hidden = Boolean(visible);
     }
@@ -1467,16 +1515,40 @@ export function initExplorerController({
     btnOfflineRepo.disabled = busy;
     btnOfflineRepo.classList.toggle("is-offline-ready", Boolean(isOfflineReady));
     const statusLabel = isOfflineReady
-      ? "Copia completa guardada en el iPad (disponible sin internet)"
+      ? t("explorer.offlineRepo.readyTitle")
       : pendingCount > 0
-        ? `Guardar copia offline en el iPad (${pendingCount} archivos restantes)`
-        : "Guardar copia offline en el iPad";
+        ? t("explorer.offlineRepo.pendingTitle", { count: pendingCount })
+        : t("explorer.offlineRepo.saveTitle");
     btnOfflineRepo.title = statusLabel;
     btnOfflineRepo.setAttribute("aria-label", statusLabel);
     const offlineLabelEl = btnOfflineRepo.querySelector?.(".explorer-menu-label");
     if (offlineLabelEl) {
-      offlineLabelEl.textContent = isOfflineReady ? "Copia offline lista" : "Guardar copia offline";
+      offlineLabelEl.textContent = isOfflineReady
+        ? t("explorer.offlineRepo.readyLabel")
+        : t("explorer.offlineRepo.saveLabel");
     }
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("studio:language-change", () => {
+      syncProjectDeleteButton();
+      if (lastOfflineRepoState) {
+        setOfflineRepoState(lastOfflineRepoState);
+      }
+      if (projectSelect) {
+        const groups = projectSelect.querySelectorAll?.("optgroup") || [];
+        if (groups[0]) groups[0].label = t("explorer.project.localGroup");
+        if (groups[1]) groups[1].label = t("explorer.project.githubGroup");
+      }
+      if (contextMenuEl) {
+        contextMenuEl.setAttribute("aria-label", t("explorer.ctx.aria"));
+      }
+      lastProjectsSignature = null;
+      lastStructureSignature = null;
+      if (currentEntries?.length) {
+        renderTree(currentEntries, currentActiveFileId);
+      }
+    }, listenOpts);
   }
 
   return {

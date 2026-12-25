@@ -268,6 +268,7 @@ async function initApp() {
 
   async function handleAskAiFix({ filePath, line, column, message } = {}) {
     if (appDestroyed) return;
+    const sourceProjectId = activeProject?.id || null;
     const normalizedTarget = filePath ? normalizePath(filePath) : "";
     const targetFile =
       (normalizedTarget
@@ -283,7 +284,7 @@ async function initApp() {
         /* continuar con el contenido disponible en memoria */
       }
     }
-    if (appDestroyed) return;
+    if (appDestroyed || (activeProject?.id || null) !== sourceProjectId) return;
 
     if (livePreviewInstance?.isOpen?.() && !livePreviewInstance?.isDocked?.()) {
       livePreviewInstance.closePreview?.();

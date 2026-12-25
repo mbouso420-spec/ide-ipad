@@ -9,6 +9,7 @@ import {
 import { buildErrorFixPrompt } from "../preview/consoleErrorParser.js";
 import {
   AuthLockoutError,
+  collectActiveKnownSecrets,
   CREDENTIALS_UPDATED_EVENT,
   redactSensitiveTokens
 } from "../security/credentialGuard.js";
@@ -508,6 +509,7 @@ export function initChatController({
     onResolveFileContent,
     getActiveProviderId: () => settingsPanel.getActiveProviderId(),
     getActiveModelId: () => settingsPanel.getActiveModelId(),
+    getConversation: () => conversation,
     hasActiveApiKey: () => settingsPanel.hasActiveApiKey(),
     isDestroyed: () => destroyed,
     isPanelVisible: () => panelVisible,
@@ -751,9 +753,20 @@ export function initChatController({
         snapshot = getContextSnapshot();
       }
       const systemPrompt = promptContext.buildSystemPrompt(snapshot);
-      const promptToSend = promptContext.expandSlashCommand(userText);
+      const rawPromptToSend = promptContext.expandSlashCommand(userText);
 
-      const messagesForAi = cleanHistoryForAi(convo.slice(0, -2));
+      const knownSecretsSet = new Set(collectActiveKnownSecrets());
+      if (typeof apiKey === "string" && apiKey.trim().length >= 8) {
+        knownSecretsSet.add(apiKey.trim());
+      }
+      const knownSecrets = Array.from(knownSecretsSet);
+      const scrubUserText = (text) => redactSensitiveTokens(String(text ?? ""), knownSecrets);
+
+      const promptToSend = scrubUserText(rawPromptToSend);
+      const messagesForAi = cleanHistoryForAi(convo.slice(0, -2)).map((m) => ({
+        ...m,
+        content: scrubUserText(m.content)
+      }));
       messagesForAi.push({ role: "user", content: promptToSend });
 
       await streamAiCompletion({
@@ -772,6 +785,13 @@ export function initChatController({
           currentStreamStatus = safeNotice;
           settingsPanel.handleFallbackNotice(streamProviderId, safeNotice);
           scheduleRender();
+        },
+        onReasoning() {
+          if (streamSettled || !isVisible() || assistantEntry.content.length > 0) return;
+          if (currentStreamStatus !== "Razonando…") {
+            currentStreamStatus = "Razonando…";
+            scheduleRender();
+          }
         },
         onChunk(delta) {
           if (streamSettled) return;

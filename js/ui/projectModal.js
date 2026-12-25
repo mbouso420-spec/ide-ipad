@@ -28,6 +28,7 @@ export function initProjectModal({ onCreateProject } = {}) {
       const isSelected = card.dataset.templateId === selectedTemplateId;
       card.classList.toggle("is-selected", isSelected);
       card.setAttribute("aria-checked", isSelected ? "true" : "false");
+      card.setAttribute("tabindex", isSelected ? "0" : "-1");
     }
   };
 
@@ -36,6 +37,31 @@ export function initProjectModal({ onCreateProject } = {}) {
     if (!target || !target.dataset?.templateId) return;
     selectedTemplateId = target.dataset.templateId;
     syncSelectedTemplateCards();
+  }, listenOpts);
+
+  gridEl?.addEventListener("keydown", (event) => {
+    const key = event?.key;
+    if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"].includes(key)) return;
+    const cards = Array.from(gridEl.querySelectorAll(".template-card"));
+    if (cards.length === 0) return;
+    const currentIdx = Math.max(0, cards.indexOf(event.target?.closest?.(".template-card")));
+    let nextIdx = currentIdx;
+    if (key === "ArrowRight" || key === "ArrowDown") {
+      nextIdx = (currentIdx + 1) % cards.length;
+    } else if (key === "ArrowLeft" || key === "ArrowUp") {
+      nextIdx = (currentIdx - 1 + cards.length) % cards.length;
+    } else if (key === "Home") {
+      nextIdx = 0;
+    } else if (key === "End") {
+      nextIdx = cards.length - 1;
+    }
+    event.preventDefault();
+    const nextCard = cards[nextIdx];
+    if (nextCard?.dataset?.templateId) {
+      selectedTemplateId = nextCard.dataset.templateId;
+      syncSelectedTemplateCards();
+      nextCard.focus?.();
+    }
   }, listenOpts);
 
   const renderTemplates = (force = false) => {
@@ -52,6 +78,7 @@ export function initProjectModal({ onCreateProject } = {}) {
       card.className = `template-card${tpl.id === selectedTemplateId ? " is-selected" : ""}`;
       card.setAttribute("role", "radio");
       card.setAttribute("aria-checked", tpl.id === selectedTemplateId ? "true" : "false");
+      card.setAttribute("tabindex", tpl.id === selectedTemplateId ? "0" : "-1");
       card.dataset.templateId = tpl.id;
 
       const nameKey = `project.tpl.${tpl.id}.name`;

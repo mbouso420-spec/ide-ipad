@@ -135,11 +135,16 @@ export function buildStandaloneJsPreview(jsFile, transformJs = (code) => code, o
     }
   }
 
+  const strictOffline = options?.strictOffline === true;
+  const cspContent = strictOffline
+    ? "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline' data:; img-src data: blob:; connect-src data: blob:; font-src data:; base-uri 'none'; object-src 'none'; form-action 'none';"
+    : "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https: blob:; style-src 'unsafe-inline' https: data:; img-src data: blob: https:; connect-src https: data: blob:; font-src data: https:; base-uri 'none'; object-src 'none'; form-action 'none';";
+
   const docPrefix = `<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https: blob:; style-src 'unsafe-inline' https: data:; img-src data: blob: https:; connect-src https: data: blob:; font-src data: https:; base-uri 'none'; object-src 'none'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="${cspContent}">
   <title>Vista previa de JS: ${safeName}</title>
   <style>
     :root {

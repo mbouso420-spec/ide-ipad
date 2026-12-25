@@ -6,6 +6,8 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import * as acorn from "acorn";
+import { SHELL_CACHE, SW_CACHE_VERSION } from "./helpers/appMeta.js";
+import { createSwHarness } from "./helpers/swHarness.js";
 
 import {
   bundleHtmlWithFolderAssets,
@@ -770,10 +772,12 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       assert.equal(written.get("good2.js"), "V2");
       assert.equal(written.has("../../evil.js"), false);
 
-      // >2MB limpia el respaldo pequeño previo
+      // >2MB rechaza el respaldo excesivo y preserva el respaldo pequeño previo válido
       assert.equal(writeEmergencyBackup([{ projectId: pid, filePath: "a.js", content: "STALE" }], storage, pid, "t1"), true);
       assert.equal(writeEmergencyBackup([{ projectId: pid, filePath: "a.js", content: "X".repeat(2_100_000) }], storage, pid, "t1"), false);
-      assert.equal(readEmergencyBackup(storage, pid, "t1").length, 0);
+      const preserved = readEmergencyBackup(storage, pid, "t1");
+      assert.equal(preserved.length, 1);
+      assert.equal(preserved[0].content, "STALE");
 
       // clearTimersForProject limpia el respaldo huérfano
       const am = createAutosaveManager({
@@ -1072,37 +1076,16 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
       }
     });
 
-    test("sw.js (v60) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa", async () => {
+    test(`sw.js (${SW_CACHE_VERSION}) evita envenenamiento de caché en navigate no-HTML y bloquea redirección CDN externa`, async () => {
       const swCode = fs.readFileSync(path.join(ROOT_DIR, "sw.js"), "utf8");
-      assert.ok(swCode.includes('const SHELL_CACHE = "studio-ide-shell-v60";'));
+      assert.ok(swCode.includes(`const SHELL_CACHE = "${SHELL_CACHE}";`));
 
-      const listeners = new Map();
-      const cacheStore = new Map();
-      const fakeCache = {
-        match: async (k) => cacheStore.get(typeof k === "string" ? k : k?.url),
-        put: async (k, v) => { cacheStore.set(typeof k === "string" ? k : k?.url, v); },
-        keys: async () => Array.from(cacheStore.keys()),
-        delete: async (k) => cacheStore.delete(k)
-      };
-      const sandbox = {
-        self: null,
-        location: { origin: "https://ide.local", href: "https://ide.local/sw.js" },
-        URL,
-        Headers,
-        Request: class FakeReq {
-          constructor(url, init = {}) {
-            this.url = url;
-            this.method = init.method || "GET";
-            this.mode = init.mode || "cors";
-            this.cache = init.cache || "default";
-          }
-        },
-        Response,
-        AbortController,
-        setTimeout,
-        clearTimeout,
-        console: { warn() {}, error() {}, log() {} },
-        caches: { open: async () => fakeCache, keys: async () => ["studio-ide-shell-v60"], delete: async () => true },
+      const harness = createSwHarness({
+        rootDir: ROOT_DIR,
+        origin: "https://ide.local",
+        initialCacheNames: [SHELL_CACHE],
+        useNativeResponse: true,
+        selfAsSandbox: true,
         fetch: async (input) => {
           const u = typeof input === "string" ? input : input.url;
           if (u.endsWith("/manifest.json")) {
@@ -1123,27 +1106,22 @@ describe("Red Team Hardening — Regresiones Integrales (8 Dominios)", () => {
           }
           return new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } });
         }
-      };
-      sandbox.self = sandbox;
-      sandbox.self.addEventListener = (type, fn) => listeners.set(type, fn);
-      vm.runInNewContext(swCode, sandbox);
-
-      const fetchHandler = listeners.get("fetch");
-      let navManifestPromise;
-      fetchHandler({
-        request: { method: "GET", mode: "navigate", url: "https://ide.local/manifest.json" },
-        respondWith: (p) => { navManifestPromise = p; }
       });
-      await navManifestPromise;
+      const cacheStore = harness.getBucket(SHELL_CACHE).store;
+
+      await harness.triggerFetch({
+        method: "GET",
+        mode: "navigate",
+        url: "https://ide.local/manifest.json"
+      }).responsePromise;
       assert.equal(cacheStore.has("./"), false, "navigate a /manifest.json no debe envenenar './'");
       assert.equal(cacheStore.has("./index.html"), false, "navigate a /manifest.json no debe envenenar './index.html'");
 
-      let cdnPromise;
-      fetchHandler({
-        request: { method: "GET", mode: "cors", url: "https://esm.sh/evil-redirect.js" },
-        respondWith: (p) => { cdnPromise = p; }
-      });
-      const cdnRes = await cdnPromise;
+      const cdnRes = await harness.triggerFetch({
+        method: "GET",
+        mode: "cors",
+        url: "https://esm.sh/evil-redirect.js"
+      }).responsePromise;
       assert.equal(cdnRes.status, 502, "Redirección CDN a origen no confiable debe responder 502");
     });
 
